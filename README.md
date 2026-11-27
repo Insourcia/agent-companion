@@ -1,0 +1,244 @@
+<div align="center">
+  <img src="Resources/icon/AppIcon.svg" width="128" height="128" alt="Agent Companion icon: a lantern whose flame is a terminal prompt">
+  <h1>Agent Companion</h1>
+  <p><strong>Every Claude Code session on your Mac, in your menu bar.</strong></p>
+  <p>Find any session, put idle ones to sleep, wake them where they left off, and keep an eye on your usage limits.</p>
+
+  ![macOS 14+](https://img.shields.io/badge/macOS-14%2B-0a0a0c?style=flat-square)
+  ![Swift 6](https://img.shields.io/badge/Swift-6-f05138?style=flat-square)
+  [![License: MIT](https://img.shields.io/badge/license-MIT-6e5aff?style=flat-square)](LICENSE)
+</div>
+
+<p align="center">
+  <img src="docs/screenshots/sessions.png" width="900" alt="The main window: five live sessions, two of which are waiting for a reply, and the selected session's summary card">
+</p>
+
+Agent Companion is a macOS app for people who run Claude Code in a terminal, with one Claude account or several. It lives in the menu bar, with a main window and a command line tool, `agco`. It reads the session files Claude Code already writes, keeps its own index on your Mac, and sends nothing to its authors.
+
+Agent Companion is an Insourcia project released under the MIT license. It is not affiliated with or endorsed by Anthropic.
+
+## Why
+
+- **Find the session you need.** One live list for every profile (`~/.claude`, `~/.claude-*`), with full-text search across prompts, answers and tool calls. You can also describe a session in your own words and let the model find it.
+- **Get your memory back.** A sleeping session frees its `claude` process, its MCP servers and its shells. Waking it resumes at the same point, in a new tab or in the terminal you are in.
+- **Plan around your limits.** The 5-hour window and the weekly window for each account, a projection up to the reset, and a hint to switch to the account with the most headroom.
+- **Use several Claude accounts without logging in and out.** One folder per account, a shared configuration, and a `claude` shell function that starts each new session on the account with the most headroom.
+- **Stay in control.** Everything stays on your Mac. Each feature that writes to a Claude Code profile or talks to a server is something you turn on.
+
+<p align="center">
+  <img src="docs/screenshots/popover.png" width="270" alt="The menu bar window: sessions waiting for a reply, usage limits, and live sessions">
+  <img src="docs/screenshots/quotas.png" width="540" alt="The Quotas view: the 5-hour and weekly windows with their projections, a tip, and activity per day">
+</p>
+<p align="center"><sub>Screenshots show made-up sessions and accounts.</sub></p>
+
+## Install
+
+Requires macOS 14 Sonoma or later (Apple Silicon or Intel), Claude Code, and iTerm2 or Terminal.
+
+### With Homebrew
+
+```sh
+brew trust --cask insourcia/tap/agent-companion
+brew install --cask insourcia/tap/agent-companion
+```
+
+Homebrew only loads a cask from a third-party tap once you trust it, hence the first line. The cask installs the app in `/Applications`, clears the quarantine flag (see step 3 below), and links the `agco` command. The app then updates itself, so `brew upgrade` leaves it alone. Continue with step 4.
+
+### By hand
+
+1. Download `Agent-Companion-<version>.zip` and its `.sha256` file from the [Releases](../../releases) page, then check the download:
+
+   ```sh
+   shasum -a 256 -c Agent-Companion-<version>.zip.sha256
+   ```
+
+2. Unzip it and move `Agent Companion.app` to `/Applications`. Leave it there: the shell function and the statusline relay point to that location.
+3. Clear the macOS quarantine flag. The app is not signed with an Apple Developer ID and is not notarized, so macOS refuses to open it when it comes from a browser:
+
+   ```sh
+   xattr -dr com.apple.quarantine "/Applications/Agent Companion.app"
+   ```
+
+   You can also try to open it once, then click "Open Anyway" in System Settings › Privacy & Security.
+
+   You only do this for a copy you download yourself. Versions installed by automatic updates (see [Updating](#updating)) are not blocked.
+4. Open the app. It registers its daemon, `agcod`, as a background item, and macOS shows a notification about it. If Settings › Daemon says "needs approval", allow it in System Settings › General › Login Items.
+
+## First launch
+
+A setup assistant covers the essentials in five screens. You can reopen it from Help › Setup Assistant.
+
+1. What the app reads and where it keeps its data.
+2. Which Claude Code profiles to follow. A profile you leave unchecked is never read.
+3. Which terminal to drive, and whether to allow notifications.
+4. What to do with idle sessions: put them to sleep when memory runs short, observe first, or never put them to sleep.
+5. The `agco` command, and the `claude` shell function if you have several accounts.
+
+To install the command by hand:
+
+```sh
+mkdir -p ~/.local/bin
+ln -sf "/Applications/Agent Companion.app/Contents/Helpers/agco" ~/.local/bin/agco
+agco daemon status
+```
+
+## Features
+
+### Sessions
+
+A live list of the Claude Code sessions of every followed profile. Each session has a summary card, its transcript, and a log generated on request. The search field looks in session names and, as full text, in prompts, answers and tool calls. You can also describe a session ("the one where I was setting up Reaper"): the model picks the search terms, reads the sessions it finds and keeps the ones that match.
+
+### Sleep and wake
+
+Stopping a session frees its memory. It later resumes at the same point, in a new tab or in the current terminal (`agco wake <id> --here`). The app can also put idle sessions to sleep by itself when memory runs short. It offers this at first launch and never does it unasked. With iTerm2, the tabs you had before a restart are recreated with their sessions.
+
+### Usage limits
+
+The 5-hour window and the weekly window for each account, with a projection up to the reset and a hint to switch to the account with the most headroom.
+
+### Several Claude accounts
+
+One folder per account (`~/.claude-<name>`), a configuration shared between them, and a `claude` shell function that starts each new session on the account with the most headroom. Details in [Working with several Claude accounts](#working-with-several-claude-accounts).
+
+### Optional features
+
+These are off until you turn them on.
+
+- **Shared MCP servers.** The daemon runs a single copy of a stdio MCP server and serves it to every session, in place of one copy per session. In Tools, enable the bridge and tick a server. Its declaration then goes through the `agco mcp-relais` relay, which is still an ordinary stdio server. A session uses the shared copy when its declaration matches, and runs its own copy otherwise.
+- **Team space.** A server hosted by your team (Docker, in `deploy/`). You sign in with a code sent by email, then join a team with the invitation code an admin gives you. Everything that goes through it is end-to-end encrypted by the members' Macs: session cards, messages, the team kit, sessions sent to a colleague, rooms. A session card tells you a colleague is already working on the same topic. It carries the repository, branch, title, a two-sentence redacted summary, changed files, ticket and state, and never the transcript.
+- **Bus and destinations.** The bus lets sessions talk to each other. Destinations send a session summary to Obsidian or Notion.
+
+## What the app does without being asked
+
+It reads `~/.claude*` and never writes there. It indexes the transcripts of the profiles you follow in its own database, in `~/Library/Application Support/AgentCompanion/`. It writes to a profile only when you ask for it: statusline relay, shell function, adding an account, sharing configuration, hooks.
+
+It reads your usage limits using Claude Code's token. Every 5 minutes it reads that token from the keychain and calls an Anthropic usage endpoint that is not documented. Claude Code's [legal page](https://code.claude.com/docs/en/legal-and-compliance) forbids third-party tools from collecting these tokens, so the risk falls on your Claude account. Turn it off in Settings › Profiles › Quota reading, or with `agco quotas direct off`. If that reading stops working, Settings › Profiles offers a second channel for each profile: a relay that keeps your statusline and receives the limits after each Claude Code answer.
+
+It watches idle sessions. On a fresh install it records what it would have put to sleep and stops nothing. The report is in Settings › Hibernation.
+
+Everything else waits until you turn it on: automatic hibernation, background session logs (Settings › LLM engine), shared MCP servers, the team space and session cards, the bus, and destinations.
+
+## Privacy
+
+The app has no account and no analytics. What it derives from your sessions stays on your Mac. Reading usage limits calls Anthropic using Claude Code's token. The LLM engine, Notion, the bus and the team space receive data only if you turn them on. [docs/privacy.md](docs/privacy.md) lists every file the app reads and every recipient.
+
+## macOS permissions
+
+| Permission | Why |
+|---|---|
+| Background item | The daemon, `agcod`, indexes sessions and keeps running when the window is closed. |
+| Automation (iTerm2 or Terminal) | Going to the tab of a session, waking a session, adding an account. Asked the first time you use one of them. |
+| Notifications | A session that waits for you, a session put to sleep, a usage alert. |
+| Keychain | Claude Code's token for usage limits, and the keys you give the app (LLM providers, Notion, team space). |
+
+The app does not ask for Full Disk Access, Accessibility or Screen Recording.
+
+## Automatic hibernation
+
+Once enabled, hibernation follows the memory of your machine. Sessions may use a quarter of the RAM. Above that, sessions idle for at least 2 hours are put to sleep, the most idle first. A Mac with plenty of memory almost never puts a session to sleep, and a small one acts quickly. A session idle for more than a week is put to sleep in any case.
+
+Every minute the app reads the free memory reported by macOS. As it drops, the idle delay shortens (down to 30 minutes), the memory budget and the number of protected sessions go down, and the checks get closer together (down to every 2 minutes).
+
+These sessions are never put to sleep: the most recent ones (5 when memory is calm), those working or waiting for your answer, pinned ones, those running a command, and those with a scheduled wake-up (`CronCreate`, `/loop`), which going to sleep would cancel. `agco keep <id>` protects one more session.
+
+Settings › Hibernation sets the rule (a share of the RAM from 10 to 50 %, or a fixed delay in hours) and how strongly it reacts to memory pressure. The page shows the current pressure, and the Performance view keeps its history.
+
+## Working with several Claude accounts
+
+In Settings › Profiles, "Add a Claude account" creates `~/.claude-<name>`, shares the configuration of an existing profile with it, then opens a terminal tab on `CLAUDE_CONFIG_DIR=~/.claude-<name> claude`, where you sign in with the other account.
+
+Sharing never replaces what is already there:
+
+- linked: skills, agents, commands, `CLAUDE.md` and project memory
+- copied: `settings.json`
+- added: the MCP servers that are missing.
+
+"Shell claude function" adds a block to `~/.zshrc`, removed in one click. After that, `claude` starts on the pinned profile, or on the one with the most headroom. A `CLAUDE_CONFIG_DIR` that is already set is respected. Editor extensions and the Claude desktop app do not go through the shell.
+
+A running session does not change account. Once it is asleep or stopped, `agco move` copies it to another profile, where it resumes. The prompt cache does not follow: the first turn on the other account reads the whole context again.
+
+If you switch accounts with `/logout` and `/login` in the same folder, the app notices and offers to split them. A banner creates the folder for the second account, where you sign in one last time.
+
+From the command line: `agco profiles`, `agco profiles add <name>`, `agco profiles pick`, `agco shell install`.
+
+## Command line
+
+```sh
+agco sessions               # sessions of every profile
+agco search "keyword"       # full-text search
+agco search --nl "the session where I was setting up Reaper"   # search by the model
+agco sleep <id>             # put a session to sleep
+agco wake <id> --here       # resume it in this terminal
+agco restore                # recreate the iTerm tabs from before the restart
+agco quotas                 # usage limits per account, and the switch hint
+agco help <command>         # detailed help
+```
+
+## LLM engine
+
+It writes titles, logs and retrospectives, and runs the search by the model.
+
+- Titles and logs go through OpenRouter if a key is saved in Settings › LLM engine.
+- Without a key they go through `claude -p` (Haiku), on the Claude subscription of the most recently used profile.
+- Retrospectives and reports go through `claude -p` (Sonnet) first.
+
+## Security
+
+The app trusts programs running under your macOS account, which can already read your transcripts and your keychain. It treats anything that comes from a transcript, a colleague, the team server or a web page as data and never as a command.
+
+- On the Mac: the daemon's socket is restricted to your account, but it does not check which program is connecting. Keychain secrets can be read back by a program running as you. The local bus has no authentication.
+- In the team space: content is end-to-end encrypted and the member registry is signed. The server still sees who is in which team, email addresses, who writes, when and how much. It can refuse to deliver, and an admin is still an admin.
+- The package is not notarized, and the project has had no independent audit.
+
+The full list is in [docs/threat-model.md](docs/threat-model.md). To report a vulnerability, see [SECURITY.md](SECURITY.md).
+
+## Hosting a team space
+
+`deploy/` holds the Docker stack: a `nats-server` and the accounts service (`server/agco-comptes`, in Go). [deploy/README.md](deploy/README.md) describes the settings and how to start it. For remote connections, the app only accepts a server on `https://` and a NATS address on `tls://` or `wss://`, so plan for a proxy that terminates TLS in front of both ports.
+
+## Updating
+
+The app checks for a new version every day on the [Releases](../../releases) page. It offers the update in a window with its release notes, then installs it and restarts. Settings › Updates controls the daily check and unattended installation, and "Check Now" is there too, as in the Agent Companion menu.
+
+Every version is signed. The app refuses a package that does not carry its publisher's signature. After an update it restarts the daemon on the new version. The database, the settings and the macOS permissions stay in place.
+
+A team that builds and publishes its own copy can serve its updates from its team space server instead ([docs/releasing.md](docs/releasing.md)).
+
+## Uninstalling
+
+1. In Settings › Profiles, remove what was installed: the shell function, and the statusline relay of each profile (which restores your original statusline).
+2. Quit the app, and remove it from System Settings › General › Login Items.
+3. Move these to the Trash:
+   - `/Applications/Agent Companion.app`
+   - `~/.local/bin/agco`
+   - `~/Library/Application Support/AgentCompanion/`, if you keep nothing
+   - `~/Library/LaunchAgents/app.agentcompanion.daemon.plist`, if it exists (a fallback used when macOS refuses the background item).
+
+## Build from source
+
+You need Xcode 16 or later (Swift 6).
+
+```sh
+scripts/fetch-nats.sh       # optional: local bus binaries, checked against their SHA-256
+scripts/build-app.sh        # build, sign and install in ~/Applications, then register the daemon
+scripts/package-release.sh  # build the zip to distribute in build/release/, without installing
+swift test                  # tests
+```
+
+`build-app.sh` signs with the local certificate created by `scripts/make-cert.sh` if there is one, and ad hoc otherwise. A copy built this way is updated with `git pull` and `build-app.sh`: automatic updates are not enabled in it. [docs/releasing.md](docs/releasing.md) describes how to publish a version and serve its updates from a team space.
+
+## Known limitations
+
+- No Developer ID signature and no notarization, hence the `xattr` step for a copy you download.
+- The installation has not yet been tested on a fresh macOS account. If something gets in the way, open an issue.
+- Claude Code only. iTerm2 and Terminal are the terminals it drives, and restoring tabs works with iTerm2 only.
+- Reading usage limits relies on an Anthropic endpoint that is not documented. It may stop answering without notice.
+- The interface is in English and French. Code comments and commit messages are in French.
+
+## Contributing
+
+[Issues](../../issues) and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) explains how to build, test and propose a change.
+
+## License
+
+MIT, see [LICENSE](LICENSE). Third-party code and its licenses are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md), and the package ships them in `Contents/Resources/Licenses`.

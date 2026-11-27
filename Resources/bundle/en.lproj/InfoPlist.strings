@@ -1,0 +1,2 @@
+/* English interface: this folder declares the localization so that macOS translates system labels. */
+"CFBundleDisplayName" = "Agent Companion";

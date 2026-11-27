@@ -1,0 +1,17 @@
+bench/data
+.build
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+bench/rust/target
+build/
+.DS_Store
+.swiftpm/
+
+# Réglages et secrets de l espace (deploy/.env.exemple est le modèle)
+deploy/.env
+# Mises à jour servies par un essai local du serveur (deploy/docker-compose.yml)
+deploy/mises-a-jour/
+
+# Fichiers d état des extensions de l éditeur (port et jeton locaux)
+.vscode/

@@ -1,0 +1,79 @@
+import AgtCore
+import AgtIngest
+import AgtLifecycle
+import AgtLive
+import Foundation
+import GRDB
+
+typealias GRDBPool = DatabasePool
+nonisolated(unsafe) var signalSources: [DispatchSourceSignal] = []
+
+/// Démarre les services du démon au fil des jalons.
+enum Services {
+    nonisolated(unsafe) static var ingest: IngestService!
+
+    static func start(_ d: Daemon) {
+        let source = ClaudeCodeSource()
+        let ingester = Ingester(db: d.db, source: source, paths: d.paths)
+        ingester.onChange = { d.server.notifyChanged($0) }
+        let svc = IngestService(ingester: ingester)
+        ingest = svc
+        d.ingestStatus = { svc.currentStatus() }
+        let interval = Double(ProcessInfo.processInfo.environment["AGT_SCAN_INTERVAL"] ?? "") ?? 60
+        svc.start(scanInterval: interval)
+        startLifecycle(d, ingest: svc)
+        startLLM(d)
+        startMerge(d)
+        startBus(d)
+        startQuota(d)
+        startDest(d)
+        registerToolsMethods(d)
+        registerProfileMethods(d)
+        registerAskMethods(d)
+        registerHookMethods(d)
+        registerRoomInboxMethods(d)
+        startMCPBridge(d)
+
+        d.server.register("daemon.reindex") { p in
+            let sid = try p?["session"]?.stringValue.map { try d.resolveSession($0) }
+            let t0 = Date()
+            let c = try svc.reindex(sessionID: sid)
+            d.server.notifyChanged(["sessions", "messages", "search_docs"])
+            return ["files": .int(Int64(c.files)), "inserted": .int(Int64(c.inserted)), "errors": .int(Int64(c.errors)),
+                    "elapsed_ms": .int(Int64(Date().timeIntervalSince(t0) * 1000))]
+        }
+        d.server.register("daemon.scan") { _ in
+            let sem = DispatchSemaphore(value: 0)
+            var st = IngestStatus()
+            svc.scanNow { st = $0; sem.signal() }
+            sem.wait()
+            return try JSONValue.from(st)
+        }
+        d.server.register("profiles.set") { p in
+            guard let id = p?["id"]?.intValue else { throw AgtError.invalid("id attendu") }
+            try d.db.write { db in
+                if let e = p?["enabled"]?.boolValue {
+                    try db.execute(sql: "UPDATE profiles SET enabled=? WHERE id=?", arguments: [e ? 1 : 0, id])
+                }
+                if let l = p?["label"]?.stringValue {
+                    try db.execute(sql: "UPDATE profiles SET label=? WHERE id=?", arguments: [l, id])
+                }
+            }
+            d.server.notifyChanged(["profiles"])
+            svc.scanNow { _ in }
+            return ["ok": true]
+        }
+    }
+}
+
+extension Daemon {
+    /// Identifiant complet, ou préfixe unique.
+    func resolveSession(_ s: String) throws -> String {
+        let ids = try db.read { db in
+            try String.fetchAll(db, sql: "SELECT id FROM sessions WHERE id LIKE ? || '%' AND deleted_at IS NULL LIMIT 2", arguments: [s])
+        }
+        if ids.count == 1 { return ids[0] }
+        if ids.isEmpty { throw AgtError.notFound("session \(s) inconnue") }
+        throw AgtError.invalid("préfixe \(s) ambigu")
+    }
+}

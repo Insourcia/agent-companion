@@ -1,0 +1,2 @@
+/* Interface en français : ce dossier déclare la localisation pour que macOS traduise les libellés système. */
+"CFBundleDisplayName" = "Agent Companion";

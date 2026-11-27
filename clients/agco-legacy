@@ -1,0 +1,336 @@
+#!/usr/bin/env -S python3 -I
+"""Clients fins des anciens utilitaires (spec §13) : ccs, ccsleep, ccwake, ccrestore, ccmove, cc-tabs-snapshot, bus-go.
+
+Un seul fichier, installé sous chaque nom par `scripts/install-clients.sh`. Le nom d'appel choisit la commande.
+Tout le travail est fait par `agco` (démon Agent Companion) ; ce script ne fait que traduire les options principales.
+Les originaux sont gardés dans ~/.local/bin/.avant-agt/ (retour : `scripts/install-clients.sh --restore`).
+"""
+import json
+import os
+import shutil
+import subprocess
+import sys
+
+APP_AGT = os.path.expanduser("~/Applications/Agent Companion.app/Contents/Helpers/agco")
+AGT = os.environ.get("AGT") or (APP_AGT if os.path.exists(APP_AGT) else shutil.which("agco") or "agco")
+NAME = os.path.basename(sys.argv[0])
+ARGS = sys.argv[1:]
+DIM, RESET = ("\033[2m", "\033[0m") if sys.stdout.isatty() else ("", "")
+
+
+def agco(*args: str) -> int:
+    """Lance agco en gardant le terminal (sortie, confirmation, codes de sortie)."""
+    sys.stdout.flush()
+    return subprocess.call([AGT, *args])
+
+
+def agt_json(*args: str):
+    r = subprocess.run([AGT, *args, "--json"], capture_output=True, text=True)
+    if r.returncode != 0:
+        sys.stderr.write(r.stderr or r.stdout)
+        sys.exit(r.returncode)
+    return json.loads(r.stdout)
+
+
+def fail(msg: str, code: int = 1):
+    sys.stderr.write(f"{NAME}: {msg}\n")
+    sys.exit(code)
+
+
+def sessions(*filters: str) -> list:
+    return agt_json("sessions", "--limit", "2000", *filters).get("sessions", [])
+
+
+def matches(s: dict, query: str) -> bool:
+    if not query:
+        return True
+    hay = " ".join(str(s.get(k) or "") for k in ("id", "title", "project", "cwd", "note")).lower()
+    words = query.lower().split()
+    return s.get("id", "").startswith(query) or all(w in hay for w in words)
+
+
+def line(i: int, s: dict) -> str:
+    title = (s.get("title") or "")[:60]
+    proj = os.path.basename(s.get("project") or s.get("cwd") or "")
+    state = s.get("state") or ""
+    return f"{i:3d}  {s['id'][:8]}  {title:60s}  {proj:22s}  {state}"
+
+
+def resume_here(sid: str) -> int:
+    """Reprend dans ce terminal ; dans Claude Code (outil Bash) ou pour une session vivante, passe par `agco open`."""
+    live = any(s["id"] == sid for s in sessions("--live"))
+    if live or os.environ.get("CLAUDECODE"):
+        return agco("open", sid)
+    cmd = agt_json("resume-command", sid).get("command")
+    if not cmd:
+        fail("commande de reprise introuvable", 3)
+    print(f"{DIM}→ {cmd}{RESET}", file=sys.stderr)
+    sys.stdout.flush()
+    os.execvp("zsh", ["zsh", "-i", "-c", cmd])
+    return 1
+
+
+def pick(candidates: list, prompt: str):
+    if not candidates:
+        return None
+    if shutil.which("fzf") and sys.stdin.isatty() and sys.stdout.isatty():
+        text = "\n".join(line(i, s) for i, s in enumerate(candidates, 1))
+        r = subprocess.run(["fzf", "--no-sort", "--prompt", prompt], input=text, capture_output=True, text=True)
+        if r.returncode != 0 or not r.stdout.strip():
+            return None
+        return candidates[int(r.stdout.split()[0]) - 1]
+    for i, s in enumerate(candidates[:30], 1):
+        print(line(i, s))
+    if not sys.stdin.isatty():
+        return candidates[0]
+    a = input(f"{prompt}[1] ").strip() or "1"
+    return candidates[int(a) - 1] if a.isdigit() and 0 < int(a) <= len(candidates) else None
+
+
+# ---------------------------------------------------------------- ccs
+
+def ccs() -> int:
+    a = ARGS
+    if a and a[0] in ("-h", "--help", "help"):
+        print("ccs                liste (sélecteur fzf dans un terminal)\n"
+              "ccs ls [N]         N dernières sessions\n"
+              "ccs <mots>         sessions dont le titre, le projet ou l'id contient ces mots\n"
+              "ccs r <mots> [n]   reprend la n-ième (1 par défaut)\n"
+              "ccs preview <mots> fiche de la première\n"
+              "ccs p [mots]       sélecteur\n"
+              "client fin de agco (agco sessions, agco search, agco open)")
+        return 0
+    if a and a[0] == "refresh":
+        print("à jour : le démon indexe en continu (agco daemon reindex pour tout reprendre)")
+        return 0
+    if a and a[0] == "ls":
+        return agco("sessions", "--limit", a[1] if len(a) > 1 and a[1].isdigit() else "20")
+    if a and a[0] == "r":
+        rest = a[1:]
+        n = 1
+        if len(rest) > 1 and rest[-1].isdigit():
+            n = int(rest.pop())
+        found = [s for s in sessions() if matches(s, " ".join(rest))]
+        if not found:
+            fail(f"aucune session pour {' '.join(rest)!r}")
+        if not 0 < n <= len(found):
+            fail(f"rang {n} hors limites ({len(found)} sessions)")
+        return resume_here(found[n - 1]["id"])
+    if a and a[0] == "preview":
+        found = [s for s in sessions() if matches(s, " ".join(a[1:]))]
+        if not found:
+            fail("aucune session")
+        return agco("show", found[0]["id"])
+    if a and a[0] in ("p", "pick") or not a and sys.stdout.isatty() and shutil.which("fzf"):
+        q = " ".join(a[1:]) if a else ""
+        s = pick([s for s in sessions() if matches(s, q)], "session> ")
+        return resume_here(s["id"]) if s else 1
+    if not a:
+        return agco("sessions", "--limit", "20")
+    q = " ".join(a)
+    found = [s for s in sessions() if matches(s, q)]
+    if not found:
+        print(f"{DIM}aucune session pour {q!r}{RESET}")
+        return 1
+    for i, s in enumerate(found[:20], 1):
+        print(line(i, s))
+    print(f"\n{DIM}`ccs r {q}` reprend la première, `ccs r {q} <n>` une autre.{RESET}")
+    return 0
+
+
+# ---------------------------------------------------------------- ccsleep
+
+def hours(d: str) -> float:
+    unit = d[-1]
+    v = float(d[:-1])
+    return {"m": v / 60, "h": v, "d": v * 24}.get(unit) or fail(f"durée invalide : {d} (90m, 12h, 3d)", 2)
+
+
+def ccsleep() -> int:
+    import argparse
+    ap = argparse.ArgumentParser(prog="ccsleep", description="Endort des sessions Claude Code (client fin de agco sleep).")
+    ap.add_argument("sessions", nargs="*")
+    ap.add_argument("--self", dest="self_", action="store_true")
+    ap.add_argument("--idle-over")
+    ap.add_argument("--list", action="store_true")
+    ap.add_argument("--auto", choices=["observe", "act"])
+    ap.add_argument("--under-pressure")
+    ap.add_argument("--keep-recent", type=int)
+    ap.add_argument("--auto-report", action="store_true")
+    ap.add_argument("--keep", nargs="+")
+    ap.add_argument("--unkeep", nargs="+")
+    ap.add_argument("--note", default="")
+    ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--yes", action="store_true")
+    ap.add_argument("--force", action="store_true")
+    ap.add_argument("--watch", nargs=2, help=argparse.SUPPRESS)
+    a = ap.parse_args(ARGS)
+    note = ["--note", a.note] if a.note else []
+    if a.watch:
+        return 0  # le démon surveille lui-même la fin du tour
+    if a.list:
+        return agco("sessions", "--live")
+    if a.auto_report:
+        return agco("hibernate", "--report")
+    if a.auto:
+        print("ccsleep --auto est remplacé par l'hibernation du démon (agco hibernate, Réglages › Hibernation)")
+        return 0
+    if a.keep or a.unkeep:
+        ids = a.keep or a.unkeep
+        verb = "keep" if a.keep else "unkeep"
+        return agco(verb, "--self") if ids == ["self"] else agco(verb, *[i for i in ids if i != "self"])
+    if a.self_:
+        return agco("sleep", "--self", *note)
+    if a.idle_over:
+        args = ["hibernate", "--idle-hours", str(hours(a.idle_over)), "--keep-recent", str(a.keep_recent or 0)]
+        plan = agt_json(*args)
+        chosen = [c for c in plan.get("candidates", []) if c.get("reason") is None]
+        for c in chosen:
+            print(f"  {c['session_id'][:8]}  {c['idle_h']:6.1f} h  {c['rss_bytes'] // 1048576:6d} Mo  {c['title'][:60]}")
+        if not chosen:
+            print("aucune session au-delà du seuil")
+            return 0
+        if a.dry_run:
+            print(f"{len(chosen)} sessions seraient endormies (--dry-run)")
+            return 0
+        if not a.yes:
+            if not sys.stdin.isatty():
+                fail("confirmation requise : --yes hors d'un terminal", 2)
+            if input(f"Endormir ces {len(chosen)} sessions ? [o/N] ").strip().lower() not in ("o", "oui", "y", "yes"):
+                return 1
+        return agco("sleep", *[c["session_id"] for c in chosen], *note)
+    if a.sessions:
+        return agco("sleep", *a.sessions, *note, *(["--force"] if a.force else []))
+    ap.print_help()
+    return 2
+
+
+# ---------------------------------------------------------------- ccwake
+
+def ccwake() -> int:
+    import argparse
+    ap = argparse.ArgumentParser(prog="ccwake", description="Réveille une session endormie (client fin de agco wake).")
+    ap.add_argument("query", nargs="*")
+    ap.add_argument("--tab", action="store_true", help="dans un nouvel onglet iTerm")
+    ap.add_argument("--list", action="store_true")
+    ap.add_argument("--forget", metavar="ID")
+    a = ap.parse_args(ARGS)
+    if a.list:
+        return agco("sessions", "--asleep")
+    if a.forget:
+        return agco("wake", a.forget, "--forget")
+    q = " ".join(a.query)
+    asleep = [s for s in sessions("--asleep") if matches(s, q)]
+    if not asleep:
+        fail("aucune session endormie" + (f" pour {q!r}" if q else ""))
+    s = asleep[0] if q or len(asleep) == 1 else pick(asleep, "réveiller> ")
+    if not s:
+        return 1
+    if a.tab or os.environ.get("CLAUDECODE"):
+        return agco("wake", s["id"])
+    print(f"réveil de {s['id'][:8]} : {s.get('title') or ''}")
+    cmd = agt_json("resume-command", s["id"]).get("command")
+    if not cmd:
+        fail("commande de reprise introuvable", 3)
+    subprocess.run([AGT, "wake", s["id"], "--forget"], capture_output=True)
+    sys.stdout.flush()
+    os.execvp("zsh", ["zsh", "-i", "-c", cmd])
+    return 1
+
+
+# ---------------------------------------------------------------- ccrestore
+
+def ccrestore() -> int:
+    import argparse
+    ap = argparse.ArgumentParser(prog="ccrestore", description="Recrée les onglets iTerm d'avant le redémarrage (client fin de agco restore).")
+    ap.add_argument("--list", action="store_true")
+    ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--type-only", action="store_true")
+    ap.add_argument("--busy-only", action="store_true")
+    ap.add_argument("--stagger", type=int, default=3)
+    ap.add_argument("--from", dest="source")
+    ap.add_argument("--current", action="store_true")
+    ap.add_argument("--asleep-over")
+    ap.add_argument("--keep-recent", type=int)
+    ap.add_argument("--all", action="store_true")
+    ap.add_argument("-y", "--yes", action="store_true")
+    a = ap.parse_args(ARGS)
+    if a.source:
+        fail("--from n'existe plus : les instantanés sont dans le démon (agco restore --snapshot <id>)", 2)
+    if a.busy_only or a.asleep_over or a.keep_recent is not None:
+        sys.stderr.write("ccrestore: --busy-only, --asleep-over et --keep-recent sont réglés par le démon (Réglages › Hibernation) ; ignorés\n")
+    args = ["restore", "--stagger", str(a.stagger)]
+    if a.list or a.dry_run:
+        args.append("--dry-run")
+    if a.type_only:
+        args.append("--type-only")
+    if a.current:
+        args.append("--current")
+    if a.all:
+        args.append("--all")
+    return agco(*args)
+
+
+# ---------------------------------------------------------------- ccmove
+
+def ccmove() -> int:
+    rest = [x for x in ARGS if x != "--sync"]
+    open_after = "--no-open" not in rest
+    rest = [x for x in rest if x != "--no-open"]
+    if len(rest) != 1:
+        fail("usage : ccmove [--no-open] <session-id>", 2)
+    sid = rest[0]
+    found = [s for s in sessions() if s["id"].startswith(sid)]
+    if len(found) != 1:
+        fail(f"{'aucune session' if not found else 'préfixe ambigu'} : {sid}")
+    s = found[0]
+    if s.get("state") == "vivante":
+        print("session ouverte : je l'endors d'abord")
+        if agco("sleep", s["id"]) != 0:
+            return 1
+    current = (s.get("profiles") or [None])[0]
+    known = sorted({p for x in sessions() for p in (x.get("profiles") or [])})
+    others = [p for p in known if p != current]
+    if len(others) != 1:
+        fail(f"profil cible ambigu ({', '.join(others) or 'aucun'}) : utiliser agco move {s['id'][:8]} --to <profil>", 2)
+    r = agt_json("move", s["id"], "--to", others[0])
+    print(f"{r.get('action', 'copie')} vers {others[0]} : {r.get('transcript', '')}")
+    if open_after and r.get("resume_command"):
+        if os.environ.get("CLAUDECODE") or not sys.stdin.isatty():
+            return agco("open", s["id"])
+        print(f"{DIM}→ {r['resume_command']}{RESET}", file=sys.stderr)
+        sys.stdout.flush()
+        os.execvp("zsh", ["zsh", "-i", "-c", r["resume_command"]])
+    return 0
+
+
+# ---------------------------------------------------------------- cc-tabs-snapshot
+
+def cc_tabs_snapshot() -> int:
+    if "--init-notion" in ARGS:
+        fail("le miroir Notion des onglets n'est plus alimenté (capture par le démon : agco iterm capture)", 2)
+    if "--print" in ARGS:
+        return agco("iterm", "capture", "--json")
+    return agco("iterm", "capture")
+
+
+# ---------------------------------------------------------------- bus-go
+
+def bus_go() -> int:
+    if not ARGS or ARGS[0] in ("-h", "--help"):
+        print("bus-go '#<fil>'  va à la session du dernier message de ce fil (client fin de agco bus go)")
+        return 0 if ARGS else 2
+    return agco("bus", "go", ARGS[0].lstrip("#"), *ARGS[1:])
+
+
+COMMANDS = {"ccs": ccs, "ccsleep": ccsleep, "ccwake": ccwake, "ccrestore": ccrestore, "ccmove": ccmove,
+            "cc-tabs-snapshot": cc_tabs_snapshot, "bus-go": bus_go}
+
+if __name__ == "__main__":
+    f = COMMANDS.get(NAME)
+    if not f:
+        fail(f"nom d'appel inconnu ; attendu : {', '.join(COMMANDS)}", 2)
+    try:
+        sys.exit(f())
+    except KeyboardInterrupt:
+        sys.exit(130)

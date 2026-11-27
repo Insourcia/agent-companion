@@ -1,0 +1,62 @@
+# Privacy
+
+What Agent Companion reads, where it keeps it, and what leaves your Mac. The app does not require an account with its authors and has no analytics: nothing is sent to them. On its own behalf, it only contacts GitHub, once a day, to look for a new version, and the team space server if you join one.
+
+## What the app reads
+
+The app reads data only from the profiles you choose to follow (Settings › Profiles, or the setup assistant). A profile you do not follow is never read.
+
+| What | Where | Why |
+|---|---|---|
+| Session transcripts | `~/.claude*/projects/**/*.jsonl` | List, search, titles, cost, session card |
+| Registry of open sessions | `~/.claude*/sessions/` | Knowing which sessions are running |
+| Signed-in account | `~/.claude.json`, `<profile>/.claude.json` | Identifier and email address of the account (`oauthAccount`), nothing else |
+| Claude Code settings | `<profile>/settings.json` | Statusline, hooks, declared MCP servers |
+| Processes | the macOS process table | Memory and activity of live sessions |
+| Terminal tabs | iTerm2 or Terminal, through AppleScript | Going to the tab of a session, only with your macOS authorization |
+| Claude Code's token | the macOS keychain | Reading usage limits, on by default. Turn it off in Settings › Profiles |
+
+No transcript is ever modified.
+
+## Where the app keeps what it derives
+
+Everything stays on your Mac, in `~/Library/Application Support/AgentCompanion/`:
+
+- the SQLite database: index of sessions and messages, titles and summaries, usage readings, accounts seen in each folder
+- the logs of the daemon and of the app
+- the keys for LLM providers, destinations and the team space, which are in the keychain, never in the database or in a file.
+
+Deleting that folder erases everything the app produced. Your Claude Code folders do not depend on it.
+
+## What the app writes elsewhere, and only when you ask
+
+| Action | File |
+|---|---|
+| Statusline relay for usage limits | `<profile>/settings.json` (a backup copy is kept) |
+| Hooks editor | `<profile>/settings.json` (a `settings.json.agt-bak` copy before the first write) |
+| Adding an account, sharing configuration | a new `~/.claude-<name>` folder, with links to the shared configuration |
+| `claude` shell function | a marked block in `~/.zshrc` or `~/.bashrc`, removed in one click |
+| `agco` command | a link in `~/.local/bin` |
+| Deleting a session | the transcript goes to the macOS Trash |
+| Sending to Obsidian | a note in the vault you chose |
+
+## What goes over the network
+
+Usage readings go to Anthropic as soon as you follow a profile, and the update check goes to GitHub. Everything else leaves only if you turn it on:
+
+| Setting | Recipient | What is sent |
+|---|---|---|
+| LLM engine (titles, logs, analyses) | The provider you chose: `claude -p` (your Claude subscription), the Anthropic API, OpenRouter, or an OpenAI-compatible server (local or remote) | Excerpts of the session being analyzed. Background tasks are off by default, and an on-demand analysis is only sent when you click |
+| Search by the model | The same provider | Your question, the list of project folders, then the card (title, summary, first and last prompt) and three excerpts from each of about thirty candidate sessions. Only when you ask the model a question (the "Model" mode of the session search, `agco search --nl`) |
+| Notion destination | The Notion API | Title, summary, log and open points of the session you send |
+| Update check (on by default) | GitHub, which hosts the releases | The app requests the update feed once a day, then downloads the package when you accept a new version. GitHub sees your IP address and the app's version. Turn the daily check off in Settings › Updates |
+| Usage readings (on by default) | Anthropic's usage endpoint, with Claude Code's token | Nothing but the usage request. Claude Code's legal page forbids third-party tools from collecting these tokens: turn it off in Settings › Profiles |
+| Team bus | The NATS server declared in `~/.agent-bus` | The messages you send on the bus |
+| Team space | The server your team hosts | Your email address, the name and public keys of your Mac, then content that is end-to-end encrypted by the members' Macs: session cards, messages, the kit, sessions you send to a colleague, rooms. The server cannot read it. It sees who is in which team, who writes, when and how much |
+| Session cards (Team) | The team space, or the declared bus | For each session in a team repository: repository, branch, title, a two-sentence redacted summary, changed files, ticket, state. Never the transcript |
+
+The statusline relay does not leave your Mac: Claude Code passes the limits to its statusline, which forwards them to the daemon over a local socket.
+
+## Diagnostic
+
+Settings › Daemon › "Export a diagnostic…" (or `agco daemon diagnostic`) writes a text file you can read before you send it. It holds versions, the state of profiles and settings, and the end of the logs, with no transcript, token or email address: paths reduced to `~`, secrets masked, long values summarized.

@@ -1,0 +1,178 @@
+import AgtCore
+import Foundation
+
+/// Serveur de la socket Unix (spec §6). Une connexion peut envoyer des requêtes et s'abonner aux événements.
+final class SocketServer: @unchecked Sendable {
+    typealias Handler = (JSONValue?) throws -> JSONValue
+
+    private let path: String
+    private let acceptQueue = DispatchQueue(label: "agcod.accept")
+    private let workQueue = DispatchQueue(label: "agcod.work", attributes: .concurrent)
+    private var listenFD: Int32 = -1
+    private var acceptSource: DispatchSourceRead?
+    private var handlers: [String: Handler] = [:]
+    private let lock = NSLock()
+    private var connections: [ObjectIdentifier: Connection] = [:]
+
+    // Regroupement des événements db.changed sur 250 ms.
+    private var pendingTables = Set<String>()
+    private var flushScheduled = false
+    private let eventQueue = DispatchQueue(label: "agcod.events")
+    /// Débit et files d'écriture, lus par `daemon.metrics` et le diagnostic.
+    let metrics = StreamMetrics()
+
+    init(path: String) { self.path = path }
+
+    func register(_ method: String, _ h: @escaping Handler) { handlers[method] = h }
+
+    func start() throws {
+        unlink(path)
+        let fd = socket(AF_UNIX, SOCK_STREAM, 0)
+        guard fd >= 0, var addr = UnixSocket.makeAddress(path) else { throw AgtError.internalError("socket") }
+        let r = withUnsafePointer(to: &addr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(fd, $0, socklen_t(MemoryLayout<sockaddr_un>.size)) }
+        }
+        guard r == 0 else { close(fd); throw AgtError.internalError("bind \(path): \(String(cString: strerror(errno)))") }
+        chmod(path, 0o600)
+        guard listen(fd, 32) == 0 else { close(fd); throw AgtError.internalError("listen") }
+        listenFD = fd
+        let src = DispatchSource.makeReadSource(fileDescriptor: fd, queue: acceptQueue)
+        src.setEventHandler { [weak self] in self?.acceptOne() }
+        acceptSource = src
+        src.resume()
+    }
+
+    func stop() {
+        acceptSource?.cancel()
+        if listenFD >= 0 { close(listenFD) }
+        unlink(path)
+    }
+
+    private func acceptOne() {
+        let cfd = accept(listenFD, nil, nil)
+        guard cfd >= 0 else { return }
+        var one: Int32 = 1
+        setsockopt(cfd, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size))
+        let conn = Connection(fd: cfd, server: self)
+        lock.lock(); connections[ObjectIdentifier(conn)] = conn; lock.unlock()
+        conn.start()
+    }
+
+    fileprivate func closed(_ c: Connection) {
+        lock.lock(); connections.removeValue(forKey: ObjectIdentifier(c)); lock.unlock()
+        metrics.closed(ObjectIdentifier(c))
+    }
+
+    fileprivate func handle(_ line: Data, from conn: Connection) {
+        guard let req = try? JSONDecoder().decode(AgtRequest.self, from: line) else {
+            conn.send(AgtResponse(id: 0, error: AgtError("requete", "JSON illisible")))
+            return
+        }
+        guard req.v == AgtProtocol.version else {
+            conn.send(AgtResponse(id: req.id, error: AgtError("version", "version de protocole \(req.v) inconnue, attendu \(AgtProtocol.version)")))
+            return
+        }
+        if req.method == "events.subscribe" {
+            conn.subscribed = true
+            conn.send(AgtResponse(id: req.id, result: ["subscribed": true]))
+            return
+        }
+        guard let h = handlers[req.method] else {
+            conn.send(AgtResponse(id: req.id, error: AgtError("methode", "méthode inconnue : \(req.method)")))
+            return
+        }
+        workQueue.async {
+            do {
+                let res = try h(req.params)
+                conn.send(AgtResponse(id: req.id, result: res))
+            } catch let e as AgtError {
+                conn.send(AgtResponse(id: req.id, error: e))
+            } catch {
+                AgtLog.shared.error("méthode \(req.method) : \(error)")
+                conn.send(AgtResponse(id: req.id, error: AgtError.internalError("\(error)")))
+            }
+        }
+    }
+
+    /// Signale que des tables ont changé ; les abonnés reçoivent un événement regroupé sur 250 ms.
+    func notifyChanged(_ tables: [String]) {
+        metrics.notified(tables: tables.count)
+        eventQueue.async {
+            self.pendingTables.formUnion(tables)
+            guard !self.flushScheduled else { return }
+            self.flushScheduled = true
+            self.eventQueue.asyncAfter(deadline: .now() + 0.25) {
+                let t = Array(self.pendingTables).sorted()
+                self.pendingTables.removeAll(); self.flushScheduled = false
+                self.broadcast(AgtEvent(event: "db.changed", tables: t))
+            }
+        }
+    }
+
+    var hasSubscribers: Bool {
+        lock.lock(); defer { lock.unlock() }
+        return connections.values.contains { $0.subscribed }
+    }
+
+    func broadcast(_ e: AgtEvent) {
+        lock.lock(); let subs = connections.values.filter { $0.subscribed }; lock.unlock()
+        guard var data = try? JSONEncoder.agtLine.encode(e) else { return }
+        data.append(0x0A)
+        metrics.emitted(e.event, size: data.count, subscribers: subs.count)
+        for c in subs { c.sendRaw(data) }
+    }
+}
+
+private final class Connection: @unchecked Sendable {
+    let fd: Int32
+    weak var server: SocketServer?
+    private let queue = DispatchQueue(label: "agcod.conn")
+    private var source: DispatchSourceRead?
+    /// 32 Mo par requête, comme le corps d'une requête du pont MCP.
+    private var lb = LineBuffer(limit: 32 << 20)
+    var subscribed = false
+    private var isClosed = false
+
+    init(fd: Int32, server: SocketServer) { self.fd = fd; self.server = server }
+
+    func start() {
+        let src = DispatchSource.makeReadSource(fileDescriptor: fd, queue: queue)
+        src.setEventHandler { [weak self] in self?.readAvailable() }
+        src.setCancelHandler { [fd] in close(fd) }
+        source = src
+        src.resume()
+    }
+
+    private func readAvailable() {
+        var buf = [UInt8](repeating: 0, count: 65536)
+        let n = read(fd, &buf, buf.count)
+        if n <= 0 { shutdown(); return }
+        for line in lb.append(Data(buf[0..<n])) { server?.handle(line, from: self) }
+        if lb.overflowed { AgtLog.shared.warn("socket : requête de plus de 32 Mo sans fin de ligne, connexion fermée"); shutdown() }
+    }
+
+    private func shutdown() {
+        guard !isClosed else { return }
+        isClosed = true
+        source?.cancel()
+        server?.closed(self)
+    }
+
+    func send(_ r: AgtResponse) {
+        guard var data = try? JSONEncoder.agtLine.encode(r) else { return }
+        data.append(0x0A)
+        server?.metrics.responded(size: data.count)
+        sendRaw(data)
+    }
+
+    /// L'écriture est bloquante : un abonné qui ne lit plus retient ici les envois suivants, comptés en attente.
+    func sendRaw(_ data: Data) {
+        let id = ObjectIdentifier(self)
+        server?.metrics.enqueued(id, size: data.count)
+        queue.async {
+            defer { self.server?.metrics.dequeued(id, size: data.count) }
+            guard !self.isClosed else { return }
+            if !UnixSocket.writeAll(self.fd, data) { self.shutdown() }
+        }
+    }
+}

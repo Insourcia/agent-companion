@@ -1,0 +1,50 @@
+// swift-tools-version:6.0
+import PackageDescription
+
+let package = Package(
+    name: "AgentCompanion",
+    platforms: [.macOS(.v14)],
+    products: [
+        .executable(name: "agcod", targets: ["agcod"]),
+        .executable(name: "agco", targets: ["agco"]),
+        .executable(name: "AgtApp", targets: ["AgtApp"]),
+    ],
+    dependencies: [
+        .package(url: "https://github.com/groue/GRDB.swift.git", from: "7.0.0"),
+        .package(url: "https://github.com/apple/swift-argument-parser.git", from: "1.5.0"),
+        // Mises à jour de l'app (flux signé EdDSA) : framework binaire, embarqué par scripts/build-app.sh.
+        .package(url: "https://github.com/sparkle-project/Sparkle.git", from: "2.10.1"),
+    ],
+    targets: [
+        .target(name: "AgtCore", dependencies: [.product(name: "GRDB", package: "GRDB.swift")]),
+        .target(name: "AgtIngest", dependencies: ["AgtCore", .product(name: "GRDB", package: "GRDB.swift")]),
+        .target(name: "AgtLive", dependencies: ["AgtCore", .product(name: "GRDB", package: "GRDB.swift")]),
+        .target(name: "AgtLifecycle", dependencies: ["AgtCore", "AgtLive", .product(name: "GRDB", package: "GRDB.swift")]),
+        .target(name: "AgtLLM", dependencies: ["AgtCore", .product(name: "GRDB", package: "GRDB.swift")],
+                resources: ["journal", "titre", "retrospective", "rapport", "nettoyage", "doublons", "export", "recherche", "recherche_tri"].map {
+                    .embedInCode("Resources/prompts/\($0).md")
+                }),
+        .target(name: "AgtBus", dependencies: ["AgtCore", .product(name: "GRDB", package: "GRDB.swift")]),
+        .target(name: "AgtQuota", dependencies: ["AgtCore", .product(name: "GRDB", package: "GRDB.swift")]),
+        .target(name: "AgtTools", dependencies: ["AgtCore", .product(name: "GRDB", package: "GRDB.swift")]),
+        .target(name: "AgtMCPBridge", dependencies: ["AgtCore"]),
+        .target(name: "AgtDest", dependencies: ["AgtCore", "AgtLLM", .product(name: "GRDB", package: "GRDB.swift")]),
+        .executableTarget(name: "agcod", dependencies: ["AgtCore", "AgtIngest", "AgtLive", "AgtLifecycle", "AgtLLM", "AgtBus", "AgtQuota", "AgtDest", "AgtTools", "AgtMCPBridge", .product(name: "GRDB", package: "GRDB.swift")]),
+        .executableTarget(name: "agco", dependencies: [
+            "AgtCore", "AgtLive", "AgtLifecycle", "AgtLLM", "AgtQuota", "AgtMCPBridge", "AgtTools", .product(name: "GRDB", package: "GRDB.swift"),
+            .product(name: "ArgumentParser", package: "swift-argument-parser"),
+        ]),
+        .executableTarget(name: "AgtApp", dependencies: ["AgtCore", "AgtLLM", "AgtQuota", .product(name: "GRDB", package: "GRDB.swift"),
+                                                         .product(name: "Sparkle", package: "Sparkle")]),
+        .testTarget(name: "AgtCoreTests", dependencies: ["AgtCore"]),
+        .testTarget(name: "AgtIngestTests", dependencies: ["AgtCore", "AgtIngest"]),
+        .testTarget(name: "AgtLLMTests", dependencies: ["AgtCore", "AgtLLM", "AgtIngest", .product(name: "GRDB", package: "GRDB.swift")]),
+        .testTarget(name: "AgtToolsTests", dependencies: ["AgtCore", "AgtTools", "AgtQuota", .product(name: "GRDB", package: "GRDB.swift")]),
+        .testTarget(name: "AgtDestTests", dependencies: ["AgtCore", "AgtDest", "AgtLLM", "AgtIngest", .product(name: "GRDB", package: "GRDB.swift")]),
+        .testTarget(name: "AgtQuotaTests", dependencies: ["AgtCore", "AgtQuota", .product(name: "GRDB", package: "GRDB.swift")]),
+        .testTarget(name: "AgtMCPBridgeTests", dependencies: ["AgtCore", "AgtMCPBridge"], exclude: ["faux_serveur_mcp.py"]),
+        .testTarget(name: "AgtBusTests", dependencies: ["AgtCore", "AgtBus", .product(name: "GRDB", package: "GRDB.swift")]),
+        .testTarget(name: "AgtLifecycleTests", dependencies: ["AgtCore", "AgtLive", "AgtLifecycle", "AgtIngest", .product(name: "GRDB", package: "GRDB.swift")]),
+    ],
+    swiftLanguageModes: [.v5]
+)

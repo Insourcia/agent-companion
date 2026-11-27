@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <!-- Exécutable principal seulement ; les outils de Contents/Helpers gardent AgentCompanion.entitlements. -->
+  <!-- Runtime renforcé : sans cette clé, les AppleScripts vers iTerm sont refusés avant même la demande d'autorisation. -->
+  <key>com.apple.security.automation.apple-events</key><true/>
+  <!-- Sparkle.framework est chargé au lancement. Le runtime renforcé n'accepte une bibliothèque que si elle porte
+       le même Team ID que l'app, et un certificat auto-signé n'en a pas : dyld refuserait Sparkle et l'app ne
+       démarrerait pas. Clé à retirer avec un certificat Developer ID (écart 97). -->
+  <key>com.apple.security.cs.disable-library-validation</key><true/>
+</dict>
+</plist>
