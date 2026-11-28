@@ -7,6 +7,7 @@
   ![macOS 14+](https://img.shields.io/badge/macOS-14%2B-0a0a0c?style=flat-square)
   ![Swift 6](https://img.shields.io/badge/Swift-6-f05138?style=flat-square)
   [![License: MIT](https://img.shields.io/badge/license-MIT-6e5aff?style=flat-square)](LICENSE)
+  [![PRs welcome](https://img.shields.io/badge/PRs-welcome-2ea44f?style=flat-square)](CONTRIBUTING.md)
 </div>
 
 <p align="center">
@@ -16,6 +17,8 @@
 Agent Companion is a macOS app for people who run Claude Code in a terminal, with one Claude account or several. It lives in the menu bar, with a main window and a command line tool, `agco`. It reads the session files Claude Code already writes, keeps its own index on your Mac, and sends nothing to its authors.
 
 Agent Companion is an Insourcia project released under the MIT license. It is not affiliated with or endorsed by Anthropic.
+
+Pull requests are welcome, in English or in French: [CONTRIBUTING.md](CONTRIBUTING.md) explains how to build the app, run the tests and get a change merged.
 
 ## Why
 
@@ -216,7 +219,7 @@ A team that builds and publishes its own copy can serve its updates from its tea
 
 ## Build from source
 
-You need Xcode 16 or later (Swift 6).
+You need Xcode 16 or later (Swift 6), and Go 1.27 or later for the peer-to-peer node (`brew install go`).
 
 ```sh
 scripts/fetch-nats.sh       # optional: local bus binaries, checked against their SHA-256
@@ -233,11 +236,11 @@ swift test                  # tests
 - The installation has not yet been tested on a fresh macOS account. If something gets in the way, open an issue.
 - Claude Code only. iTerm2 and Terminal are the terminals it drives, and restoring tabs works with iTerm2 only.
 - Reading usage limits relies on an Anthropic endpoint that is not documented. It may stop answering without notice.
-- The interface is in English and French. Code comments and commit messages are in French.
+- The interface is in English and French. Some code comments are still in French: they are being translated to English.
 
 ## Contributing
 
-[Issues](../../issues) and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) explains how to build, test and propose a change.
+[Issues](../../issues) and pull requests are welcome, in English or in French. [CONTRIBUTING.md](CONTRIBUTING.md) explains how to build, test and propose a change, and [how a pull request is merged](CONTRIBUTING.md#how-pull-requests-are-merged): it is applied to the development repository with your authorship kept, ships in the next version, and the commit of that version lists you as co-author.
 
 ## License
 

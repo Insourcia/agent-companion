@@ -319,6 +319,32 @@ Apache License
    limitations under the License.
 ```
 
+## mnemonicode
+
+Les mots anglais des codes d'appariement (`englishWords` dans `node/internal/pairing/words.go`) sont 256 mots pris dans la liste de mnemonicode (Oren Tirosh, liste 0.7, `singpolyma/mnemonicode`, MIT), faite pour être dite au téléphone.
+
+```
+Copyright (c) 2000  Oren Tirosh <oren@hishome.net>
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.  IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+```
+
 ## Nœud pair à pair (modules Go)
 
 Le nœud `Contents/Helpers/agco-node` est compilé depuis `node/` avec go-libp2p (Protocol Labs, MIT) et ses dépendances, aux versions de `node/go.mod`. Leurs licences sont MIT, Apache-2.0, BSD-2 et BSD-3, ISC, et MPL-2.0 pour `github.com/libp2p/go-yamux/v5`, livré sans modification (source : le module public figé dans `node/go.sum`). Le texte de chaque licence est copié à la construction dans `Contents/Resources/Licenses/go-<module>-LICENSE`.

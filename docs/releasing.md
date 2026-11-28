@@ -18,16 +18,32 @@ A published package reads its update feed from one of two places, chosen when it
 
 These settings, and the location of the server, are specific to the publishing Mac. They are read from the environment or from `~/.config/agent-companion/publication.env`, which is never committed. `scripts/publication-env.sh` lists them.
 
+## Pull requests from GitHub
+
+GitHub only receives the public copy, so a pull request opened there is applied to the development repository, then credited and closed when the next version is published.
+
+1. Review the pull request on GitHub.
+2. Run `scripts/importer-pr-github.sh <number>` in the development repository. It fetches the pull request and GitHub's `main`, takes the commits of the pull request that `main` does not have, and applies them with `git am -3` to a new branch `github/pr-<number>` that starts from the current commit. Each commit keeps its author and its dates, and gets a `GitHub-PR: #<number>` trailer. The script works in a throwaway worktree: the current checkout does not change, nothing is pushed, and on a conflict or a merge commit in the pull request it stops and leaves no branch behind. It then prints the `git push` and `glab mr create` commands to run.
+3. Review the branch, push it and open the merge request on the development repository. Merge it without squashing: a squashed commit loses the contributor's authorship and the `GitHub-PR` trailer, and the next step would then neither credit nor close the pull request.
+4. At the next release, `scripts/publier-copie-github.sh` (step 2 below) credits and closes it, as described there.
+
 ## GitHub release steps
 
 1. Change `AgtIdentity.version` in `Sources/AgtCore/Paths.swift`, and commit.
-2. Run `scripts/publier-copie-github.sh "Agent Companion <version>"`. It pushes the public copy of the current commit (`scripts/export-public.sh`) to `main` on GitHub as a single commit by `AGT_GITHUB_AUTEUR`, without the development history. The release tag is created on that commit.
+2. Run `scripts/publier-copie-github.sh "Agent Companion <version>"`. It pushes the public copy of the current commit (`scripts/export-public.sh`) to `main` on GitHub as a single commit by `AGT_GITHUB_AUTEUR`, without the development history. The release tag is created on that commit. The commit message ends with trailers:
+   - `Source-Commit: <commit>`, the development commit it copies. The next publication reads it back from GitHub's `main` to know where the previous copy stopped. When it is missing, the whole history is read instead.
+   - `GitHub-PR: #<number>` for each pull request imported since the previous copy (the `GitHub-PR` trailers of the development commits), except those an earlier copy already cites.
+   - `Co-authored-by: <name> <email>` for the authors of those commits, once per email address and without the publisher, so that GitHub shows them among the authors of the commit. The author and committer of the commit stay `AGT_GITHUB_AUTEUR`, and the script still refuses to push if any commit in `main` has another identity.
+
+   After the push, each credited pull request that is still open is closed with a comment that links to the new commit. A pull request already closed is left as it is.
 3. Run `AGT_NOTES=notes.md scripts/package-release.sh`. It builds the signed universal zip and its SHA-256 checksum in `build/release/`, then fills `build/release/github/` with what the release needs: the zip, its checksum, the signed feed `appcast.xml` that points to this version, and the Homebrew cask `agent-companion.rb`. The release notes are optional Markdown, shown in the update window.
 4. Run `AGT_NOTES=notes.md scripts/publier-release-github.sh`. It creates the release `v<version>` with these three files, checks the files GitHub serves, then updates `Casks/agent-companion.rb` in the tap (`AGT_HOMEBREW_TAP`, `<organization>/homebrew-tap` by default) if that repository exists. It never replaces an existing release: a rebuilt package needs a new version number.
 
 Publishing the release announces the version to every Mac: they read the feed of the latest release.
 
-GitHub shows the account that pushes and publishes in the repository's activity. Both scripts refuse to run unless `gh` is signed in as `AGT_GITHUB_COMPTE`, so that they always act under the publisher's own account (`gh auth switch -u <account>`).
+GitHub shows the account that pushes and publishes in the repository's activity. `publier-copie-github.sh`, `publier-release-github.sh` and `importer-pr-github.sh` refuse to run unless `gh` is signed in as `AGT_GITHUB_COMPTE`, so that they always act under the publisher's own account (`gh auth switch -u <account>`).
+
+To try `publier-copie-github.sh` or `importer-pr-github.sh`, set `AGT_GITHUB_URL` to a local bare repository: both scripts then read from it, and `publier-copie-github.sh` pushes to it, instead of GitHub. `gh` is still called, to check the account and, in `importer-pr-github.sh`, to read the title of the pull request. With `AGT_GITHUB_URL` set, `publier-copie-github.sh` only lists the pull requests it would close. `AGT_GITHUB_PR_ESSAI=1` makes it run `gh pr view` and `gh pr close` all the same, and is meant for a trial with a fake `gh` first in `PATH`, so that nothing reaches GitHub.
 
 ## Team space server steps
 

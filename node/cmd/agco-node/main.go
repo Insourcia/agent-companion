@@ -39,8 +39,9 @@ Usage:
 Clients of a running node (testing):
   agco-node status                      addresses, relays, connected peers
   agco-node allow <id>...               replace the list of allowed peers
-  agco-node invite [--duration 10m]     print an eight-word code and wait for the arrival
-  agco-node join [--peer ID] <code>     join with the code of an inviting machine
+  agco-node invite [--duration 10m] [--language en|fr]
+                                        print an eight-word code and wait for the arrival
+  agco-node join [--peer ID] <code>     join with the code of an inviting machine, in any language
   agco-node connect <id> [address]...   reach an allowed peer, say whether direct or relayed
 
 Locations: AGCO_NODE_DATA (data directory), AGCO_NODE_SOCKET (local socket).
@@ -183,18 +184,29 @@ func register(srv *socket.Server, s *service.Service) {
 			Secret    string `json:"secret,omitempty"`
 			Deferred  bool   `json:"deferred,omitempty"`
 			Link      bool   `json:"link,omitempty"`
+			// Language of the eight words ("en" by default, "fr"). The joining
+			// machine reads the words of every language.
+			Language string `json:"language,omitempty"`
 		}
 		if len(raw) > 0 {
 			if err := json.Unmarshal(raw, &q); err != nil {
 				return nil, err
 			}
 		}
+		lang, err := pairing.ParseLanguage(q.Language)
+		if err != nil {
+			return nil, err
+		}
 		code, err := s.Invite(ctx, service.Invitation{Nameplate: q.Nameplate, Secret: q.Secret, Payload: q.Payload,
 			Deferred: q.Deferred, Link: q.Link, Duration: time.Duration(q.Seconds) * time.Second})
 		if err != nil {
 			return nil, err
 		}
-		return map[string]string{"code": code.String(), "nameplate": code.Nameplate, "peer": s.ID.ID.String()}, nil
+		out := map[string]string{"nameplate": code.Nameplate, "peer": s.ID.ID.String()}
+		if words, ok := code.Words(lang); ok {
+			out["code"] = words
+		}
+		return out, nil
 	})
 	srv.Handle("arrival", func(ctx context.Context, _ json.RawMessage) (any, error) { return s.NextArrival(ctx) })
 	srv.Handle("handover", func(_ context.Context, raw json.RawMessage) (any, error) {
@@ -362,11 +374,15 @@ func cmdAllow(args []string) error {
 func cmdInvite(args []string) error {
 	fs := flag.NewFlagSet("invite", flag.ContinueOnError)
 	duration := fs.Duration("duration", service.InviteDuration, "lifetime of the invitation")
+	language := fs.String("language", string(environmentLanguage()), "language of the code words: en or fr")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
+	if _, err := pairing.ParseLanguage(*language); err != nil {
+		return err
+	}
 	var r struct{ Code, Peer string }
-	if err := call("invite", map[string]int{"seconds": int(duration.Seconds())}, &r); err != nil {
+	if err := call("invite", map[string]any{"seconds": int(duration.Seconds()), "language": *language}, &r); err != nil {
 		return err
 	}
 	fmt.Printf("code: %s\non the other machine:  agco-node join %s\n  or, through the link: agco-node join --peer %s %s\n", r.Code, r.Code, r.Peer, r.Code)
@@ -376,6 +392,19 @@ func cmdInvite(args []string) error {
 	}
 	fmt.Printf("arrived: %s (%s, %s)\n", a.Name, a.ID, a.System)
 	return nil
+}
+
+// environmentLanguage: the language of the code words when --language is not
+// given. AGT_LANG forces it, as for the app, then the locale variables; English
+// for any language other than French.
+func environmentLanguage() pairing.Language {
+	for _, v := range []string{"AGT_LANG", "LC_ALL", "LC_MESSAGES", "LANG"} {
+		if tag := os.Getenv(v); tag != "" {
+			l, _ := pairing.ParseLanguage(tag)
+			return l
+		}
+	}
+	return pairing.English
 }
 
 func cmdJoin(args []string) error {

@@ -103,7 +103,8 @@ func TestObservedAddrThreshold(t *testing.T) {
 }
 
 // Pairing with the code alone: the nameplate, put on the relay, gives the
-// inviting machine's ID. The two machines do not know each other.
+// inviting machine's ID. The two machines do not know each other. The code is
+// typed in French, whatever language the inviting machine shows it in.
 func TestJoinByNameplate(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
@@ -124,7 +125,11 @@ func TestJoinByNameplate(t *testing.T) {
 		}
 		arrival <- ar
 	}()
-	p, payload, err := b.Join(ctx, parse(t, code.String()), "", nil, nil)
+	words, ok := code.Words(pairing.French)
+	if !ok {
+		t.Fatalf("no words for %v", code)
+	}
+	p, payload, err := b.Join(ctx, parse(t, words), "", nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
