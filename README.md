@@ -49,7 +49,7 @@ Homebrew only loads a cask from a third-party tap once you trust it, hence the f
 
 ### By hand
 
-1. Download `Agent-Companion-<version>.zip` and its `.sha256` file from the [Releases](../../releases) page, then check the download:
+1. Download `Agent-Companion-<version>.zip` and its `.sha256` file from the [Releases](https://github.com/Insourcia/agent-companion-releases/releases/latest) page, then check the download:
 
    ```sh
    shasum -a 256 -c Agent-Companion-<version>.zip.sha256
@@ -201,7 +201,7 @@ The full list is in [docs/threat-model.md](docs/threat-model.md). To report a vu
 
 ## Updating
 
-The app checks for a new version every day on the [Releases](../../releases) page. It offers the update in a window with its release notes, then installs it and restarts. Settings › Updates controls the daily check and unattended installation, and "Check Now" is there too, as in the Agent Companion menu.
+The app checks for a new version every day, through `https://agentcompanion.app/appcast.xml`, which points to the latest [release](https://github.com/Insourcia/agent-companion-releases/releases/latest). It offers the update in a window with its release notes, then installs it and restarts. Settings › Updates controls the daily check and unattended installation, and "Check Now" is there too, as in the Agent Companion menu.
 
 Every version is signed. The app refuses a package that does not carry its publisher's signature. After an update it restarts the daemon on the new version. The database, the settings and the macOS permissions stay in place.
 

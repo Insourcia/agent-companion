@@ -8,7 +8,8 @@
 #   scripts/publier-mise-a-jour.sh  les envoie ensuite au serveur de l'espace d'équipe.
 # Le flux cite l'adresse où les paquets seront servis : AGT_MAJ_URL, lue dans l'environnement ou dans
 # ~/.config/agent-companion/publication.env (scripts/publication-env.sh). Sans elle, le zip est construit, pas le flux.
-# Avec AGT_GITHUB_DEPOT (organisation/nom), le paquet lit son flux sur la dernière release de ce dépôt, et
+# Avec AGT_GITHUB_RELEASES ou AGT_GITHUB_DEPOT (organisation/nom), le paquet lit son flux sur la dernière release de
+# ce dépôt (ou sur AGT_FLUX_PUBLIC, qui y redirige), et
 # build/release/github/ reçoit ce qu'il faut y joindre : le zip, appcast.xml, et le cask Homebrew du tap
 # (scripts/publier-release-github.sh les publie).
 # Signature par le certificat local, jamais ad hoc : elle ne change pas d'une version à l'autre, donc macOS garde les
@@ -22,11 +23,11 @@ SPARKLE=.build/artifacts/sparkle/Sparkle
 SPARKLE_KEY_ACCOUNT=agent-companion   # compte de la clé EdDSA dans le trousseau, comme dans build-app.sh
 source scripts/publication-env.sh
 MAJ_URL=${AGT_MAJ_URL:-}
-DEPOT=${AGT_GITHUB_DEPOT:-}
+DEPOT=${AGT_GITHUB_RELEASES:-${AGT_GITHUB_DEPOT:-}}
 if [[ -n $DEPOT ]]; then
-  [[ $DEPOT =~ '^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$' ]] || { echo "✗ AGT_GITHUB_DEPOT : organisation/nom attendu ($DEPOT)" >&2; exit 1; }
+  [[ $DEPOT =~ '^[A-Za-z0-9-]+/[A-Za-z0-9._-]+$' ]] || { echo "✗ dépôt des releases : organisation/nom attendu ($DEPOT)" >&2; exit 1; }
   # « latest » suit la dernière release publiée, hors brouillons et préversions.
-  export AGT_FLUX_PUBLIC=https://github.com/$DEPOT/releases/latest/download/appcast.xml
+  export AGT_FLUX_PUBLIC=${AGT_FLUX_PUBLIC:-https://github.com/$DEPOT/releases/latest/download/appcast.xml}
 fi
 if [[ -n $(git status --porcelain --untracked-files=no) ]]; then
   echo "✗ fichiers suivis modifiés : committer d'abord, pour que le paquet corresponde à un commit" >&2; exit 1

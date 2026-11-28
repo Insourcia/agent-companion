@@ -1,5 +1,6 @@
 #!/bin/zsh
-# Publie sur GitHub ce que package-release.sh a préparé dans build/release/github/ (AGT_GITHUB_DEPOT posé) :
+# Publie sur GitHub ce que package-release.sh a préparé dans build/release/github/ (AGT_GITHUB_RELEASES ou
+# AGT_GITHUB_DEPOT posé) :
 #   scripts/publier-release-github.sh                       release v<version> avec le zip, sa somme et appcast.xml
 #   AGT_NOTES=notes.md scripts/publier-release-github.sh    mêmes notes que celles du flux, en texte de la release
 # puis met à jour Casks/agent-companion.rb dans le tap Homebrew (AGT_HOMEBREW_TAP, défaut <organisation>/homebrew-tap)
@@ -9,8 +10,8 @@
 set -eu
 cd "${0:A:h}/.."
 source scripts/publication-env.sh
-DEPOT=${AGT_GITHUB_DEPOT:-}
-[[ -n $DEPOT ]] || { echo "✗ AGT_GITHUB_DEPOT absent (voir scripts/publication-env.sh)" >&2; exit 1; }
+DEPOT=${AGT_GITHUB_RELEASES:-${AGT_GITHUB_DEPOT:-}}
+[[ -n $DEPOT ]] || { echo "✗ AGT_GITHUB_RELEASES et AGT_GITHUB_DEPOT absents (voir scripts/publication-env.sh)" >&2; exit 1; }
 source scripts/github-compte.sh
 TAP=${AGT_HOMEBREW_TAP:-${DEPOT%%/*}/homebrew-tap}
 GH=build/release/github
@@ -40,12 +41,14 @@ gh release download "$TAG" --repo "$DEPOT" --dir "$CHECK" --pattern '*.sha256' -
 cmp -s "$CHECK/appcast.xml" "$GH/appcast.xml" || { echo "✗ appcast.xml de la release différent du fichier local" >&2; exit 1; }
 cmp -s "$CHECK/${ZIP:t}.sha256" "$ZIP.sha256" || { echo "✗ somme de la release différente de la somme locale" >&2; exit 1; }
 trash "$CHECK"
-FLUX=https://github.com/$DEPOT/releases/latest/download/appcast.xml
-if curl -fsSL -o /dev/null "$FLUX"; then
-  echo "✓ $FLUX répond sans compte"
+FLUXF=$(mktemp)
+FLUX=${AGT_FLUX_PUBLIC:-https://github.com/$DEPOT/releases/latest/download/appcast.xml}
+if curl -fsSL -o "$FLUXF" "$FLUX" && cmp -s "$FLUXF" "$GH/appcast.xml"; then
+  echo "✓ $FLUX répond sans compte et sert le flux de $TAG"
 else
-  echo "· $FLUX ne répond pas sans compte (dépôt privé ?) : les Mac n'y trouveront pas cette version"
+  echo "· $FLUX ne sert pas le flux de $TAG sans compte (dépôt privé, redirection absente ?) : les Mac n'y trouveront pas cette version"
 fi
+trash "$FLUXF"
 
 if gh repo view "$TAP" >/dev/null 2>&1; then
   CHEMIN=Casks/agent-companion.rb

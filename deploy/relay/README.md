@@ -34,14 +34,14 @@ runtime dependency.
 | Who puts a rendezvous nameplate | Only machines on the list | Any machine |
 | Circuit limits | 1 h and 2 GiB | 15 min and 64 MiB (the node reopens one when it expires) |
 | Slots per IP address / per network (ASN) | 16 / 128 | 8 / 64 |
-| Use | Current deployment | Public release |
+| Use | Closed testing | Current deployment, public release |
 
-**Private** is the current mode. Since only listed machines hold a slot, only they can be reached through the
+**Private** was used during closed testing. Since only listed machines hold a slot, only they can be reached through the
 relay. Anyone can open a circuit to them: this is what lets a new, still unknown Mac join with a code. The node
 that receives the circuit admits only its fleet or a pairing in progress, so a stranger gets no further than
 the handshake.
 
-**Open** is for the public release. Any machine holds a slot, and the limits above are what protect the relay.
+**Open** is the current mode (since 2026-11-28) and the one of the public release. Any machine holds a slot, and the limits above are what protect the relay. A new user installs the app, follows an invitation link, and needs no step on the relay.
 
 In both modes: libp2p memory is capped (256 MiB by default), the rendezvous accepts 30 requests per minute and
 per address (per /64 for IPv6), 4 pending nameplates per machine, and a nameplate can be read only once.
