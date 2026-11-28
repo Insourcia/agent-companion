@@ -2519,7 +2519,7 @@
 "Recipient (name, or all)." = "Destinataire (nom, ou all).";
 "Scope (slug, or all; absent: the repository's)." = "Périmètre (slug, ou all ; absent : celui du dépôt).";
 "Seconds between two checks." = "Secondes entre deux relevés.";
-"Send a message (or a file) through agent-bus-say.sh / agent-bus-file.sh." = "Envoie un message (ou un fichier) par agent-bus-say.sh / agent-bus-file.sh.";
+"Send a message (or a file) to a team: peer to peer, team space, or the local bus." = "Envoie un message (ou un fichier) à une équipe : pair à pair, espace d'équipe ou bus local.";
 "Sending session (ID or prefix)." = "Session émettrice (identifiant ou préfixe).";
 "Session %@: %@" = "Session %@ : %@";
 "Session (ID or prefix)." = "Session (identifiant ou préfixe).";

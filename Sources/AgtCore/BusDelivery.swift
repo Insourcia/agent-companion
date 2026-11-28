@@ -64,8 +64,11 @@ public enum BusDelivery {
     /// - a thread claimed by a closed session can be taken over, a thread this Mac already replied in can no longer
     ///   be claimed, and a thread the auto-reply took stays with it;
     /// - a broadcast goes to every session, once each.
+    ///
+    /// `rivals`: the sessions that can take a message right now (this one included, `BusElection`). Given, a thread
+    /// nobody follows goes to the elected one rather than to the first to ask. nil: the first to ask.
     public static func claim(_ db: Database, bus: String, identity: String, session: String, scopes: Set<String>?,
-                             cwd: String? = nil, now: Int64 = nowMs()) throws -> Int {
+                             cwd: String? = nil, rivals: [BusElection.Rival]? = nil, now: Int64 = nowMs()) throws -> Int {
         let rows = try Row.fetchAll(db, sql: """
             SELECT m.stream, m.seq, m.sender, m.recipient, m.thread, m.ts, m.text, m.scope, t.claimed_by
             FROM bus_messages m LEFT JOIN bus_threads t ON t.bus_id=m.bus_id AND t.thread=m.thread
@@ -88,7 +91,7 @@ public enum BusDelivery {
                     mine = known
                 } else {
                     mine = try follows(db, bus: bus, identity: identity, thread: thread, holder: r["claimed_by"], session: session,
-                                       scopes: scopes, scope: r["scope"], cwd: cwd)
+                                       scopes: scopes, scope: r["scope"], cwd: cwd, text: r["text"] ?? "", rivals: rivals)
                     held[thread] = mine
                     if mine {
                         try db.execute(sql: "UPDATE bus_threads SET claimed_by=? WHERE bus_id=? AND thread=?",
@@ -110,10 +113,11 @@ public enum BusDelivery {
     /// 1. the session following the thread (`candidates`, the first one) receives it, whatever its scope;
     /// 2. if that one is closed, only a session in the same folder takes it over, and the log says so (unknown
     ///    folder: like a thread nobody follows);
-    /// 3. a thread nobody follows keeps the old bus's rule: declared scope, then the first session to
-    ///    take a turn (`mayHold`).
+    /// 3. a thread nobody follows keeps the old bus's rule: declared scope, a session that may hold it (`mayHold`),
+    ///    and among the `rivals`, the elected one (`BusElection`), otherwise the first session to ask.
     static func follows(_ db: Database, bus: String, identity: String, thread: String, holder: String?, session: String,
-                        scopes: Set<String>?, scope: String?, cwd: String?) throws -> Bool {
+                        scopes: Set<String>?, scope: String?, cwd: String?, text: String = "",
+                        rivals: [BusElection.Rival]? = nil) throws -> Bool {
         if let first = try candidates(db, bus: bus, identity: identity, thread: thread).first {
             if first == session { return true }
             if try live(db, first) { return false }
@@ -124,8 +128,10 @@ public enum BusDelivery {
                 return true
             }
         }
-        guard let scopes, inScope(scope, scopes) else { return false }
-        return try mayHold(db, bus: bus, identity: identity, thread: thread, holder: holder, session: session)
+        guard let scopes, inScope(scope, scopes),
+              try mayHold(db, bus: bus, identity: identity, thread: thread, holder: holder, session: session) else { return false }
+        guard let rivals else { return true }
+        return BusElection.elect(rivals, scope: scope, text: text) == session
     }
 
     /// True if `session` can hold this thread: it is its own, or nobody's, or a closed session's, with no reply from this

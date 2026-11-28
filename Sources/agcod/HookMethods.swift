@@ -10,6 +10,8 @@ import GRDB
 /// profile, on request only (`HookInstaller`).
 extension Services {
     static let hookQueue = DispatchQueue(label: "agcod.hooks", qos: .userInitiated)
+    /// Idle sessions whose watch is running: they can be elected for a new message (`BusElection`).
+    static let busWatchers = BusWatchers()
 
     /// PID of the `claude` process that ran the hook: the live session carrying this identifier, otherwise the
     /// hook's first ancestor (`ppid`, walking up) that is a live session or a `claude` process.
@@ -36,17 +38,21 @@ extension Services {
             let pid = hookPID(sessionID: e.sessionID, ppid: p["ppid"]?.intValue)
             var outcome = HookState.Outcome.none
             var state = HookState(sessionID: e.sessionID)
+            var previous: [String] = []
             try d.db.write { db in
                 var st = try HookState.fetchOne(db, key: e.sessionID) ?? HookState(sessionID: e.sessionID)
                 if let dir = p["config_dir"]?.stringValue, !dir.isEmpty { st.configDir = normalizeCwd(dir) }
                 if let pid { st.pid = pid }
-                // `/clear` or a compaction: the same process carries a new identifier. The old one is no longer
-                // waiting for anything, and its room messages move to the new one.
+                // `/clear`, a compaction or `/resume`: the same process carries a new identifier. The old one is no
+                // longer waiting for anything, and its undelivered messages move to the new one, as the old bus's
+                // `bus_record_session` did on any change of identifier: otherwise they wait for a session that
+                // nobody will prompt again.
                 if e.event == "SessionStart", let pid {
                     let olds = try String.fetchAll(db, sql: "SELECT session_id FROM session_hooks WHERE pid=? AND session_id<>?",
                                                    arguments: [pid, e.sessionID])
                     for old in olds {
-                        if e.source == "clear" || e.source == "compact" {
+                        if e.source == "clear" || e.source == "compact" || e.source == "resume" {
+                            previous.append(old)
                             try db.execute(sql: "UPDATE room_inbox SET session_id=? WHERE session_id=? AND delivered_at IS NULL",
                                            arguments: [e.sessionID, old])
                             if st.focusedAt == nil {
@@ -62,7 +68,11 @@ extension Services {
                 state = st
             }
             var out: [String: JSONValue] = ["ok": true]
-            if e.event == "UserPromptSubmit" { claimSpaceMessages(d, session: e.sessionID, cwd: e.cwd) }
+            if !previous.isEmpty { moveChannels(d, from: previous, to: e.sessionID) }
+            if e.event == "UserPromptSubmit" {
+                busWatchers.left(e.sessionID)
+                claimSpaceMessages(d, session: e.sessionID, cwd: e.cwd)
+            }
             if e.event == "UserPromptSubmit",
                let ctx = try d.db.read({ try RoomInbox.context(RoomInbox.pending($0, session: e.sessionID)) }) {
                 // Marked delivered only on acknowledgement (`rooms.inbox.ack`): a hook that could not write its
@@ -102,20 +112,26 @@ extension Services {
         }
     }
 
-    /// First team-space messages addressed to this Mac, and broadcasts: the session starting a turn claims them if
-    /// its repository is in the right scope (`BusDelivery.claim`), before reading its queue. The directory is the
-    /// hook's, failing that the one the daemon knows for the session.
+    /// First team-space messages addressed to this Mac, and broadcasts: the session starting a turn, or an idle
+    /// session's watch (`agco hook rewake`), claims them if its repository is in the right scope
+    /// (`BusDelivery.claim`), before reading its queue. A thread nobody follows goes to the session elected among it
+    /// and the idle sessions watching (`BusElection`): the others leave it, the elected one's watch takes it within
+    /// seconds. The directory is the hook's, failing that the one the daemon knows for the session.
     static func claimSpaceMessages(_ d: Daemon, session sid: String, cwd given: String?) {
         guard let svc = Services.bus else { return }
         let configs = svc.activeConfigs().filter(\.isTeamChannel)
         guard !configs.isEmpty else { return }
         let cwd = given.flatMap { $0.isEmpty ? nil : $0 } ?? (try? sessionCwd(d, sid)) ?? nil
-        let channels = d.setting(BusChannels.settingKey, as: BusChannels.self)?.channels(of: sid, now: nowMs()) ?? []
+        let now = nowMs()
+        let tuned = d.setting(BusChannels.settingKey, as: BusChannels.self) ?? BusChannels()
+        let channels = tuned.channels(of: sid, now: now)
         let scopes = BusChannels.merge(BusDelivery.scopes(from: cwd), channels)
         do {
             let n = try d.db.write { db in
-                try configs.reduce(0) { sum, c in
-                    sum + (try BusDelivery.claim(db, bus: c.name, identity: c.identity, session: sid, scopes: scopes, cwd: cwd))
+                let rivals = try busRivals(db, me: (sid, cwd), tuned: tuned, now: now)
+                return try configs.reduce(0) { sum, c in
+                    sum + (try BusDelivery.claim(db, bus: c.name, identity: c.identity, session: sid, scopes: scopes, cwd: cwd,
+                                                 rivals: rivals))
                 }
             }
             if n > 0 {
@@ -124,6 +140,45 @@ extension Services {
             }
         } catch {
             AgtLog.shared.error("espace : réservation des messages pour \(sid.prefix(8)) : \(error)")
+        }
+    }
+
+    /// The sessions that can take a new message now: `me`, and the idle sessions whose watch is running and whose
+    /// process is alive. For each, its scopes, channels, title and folder (`BusElection.Rival`).
+    static func busRivals(_ db: Database, me: (session: String, cwd: String?), tuned: BusChannels,
+                          now: Int64) throws -> [BusElection.Rival] {
+        var who = [me]
+        for w in busWatchers.active(now: now) where w.session != me.session {
+            guard try Bool.fetchOne(db, sql: "SELECT 1 FROM live_processes WHERE session_id=? LIMIT 1",
+                                    arguments: [w.session]) == true else { continue }
+            who.append(w)
+        }
+        return try who.map { s in
+            let row = try Row.fetchOne(db, sql: """
+                SELECT coalesce(cc_custom_title, cc_ai_title, first_prompt, '') AS title, coalesce(last_message_at, 0) AS at,
+                       coalesce((SELECT cwd FROM live_processes WHERE session_id=s.id LIMIT 1), s.cwd, p.cwd) AS cwd
+                FROM sessions s LEFT JOIN projects p ON p.id=s.project_id WHERE s.id=?
+                """, arguments: [s.session])
+            let known: String? = row?["cwd"]
+            let title: String = row?["title"] ?? ""
+            let at: Int64 = row?["at"] ?? 0
+            let cwd = s.cwd.flatMap { $0.isEmpty ? nil : $0 } ?? known
+            let channels = tuned.channels(of: s.session, now: now)
+            return BusElection.Rival(session: s.session, scopes: BusChannels.merge(BusDelivery.scopes(from: cwd), channels),
+                                     channels: channels, about: "\(title) \(cwd ?? "")", lastActive: at)
+        }
+    }
+
+    /// `/clear`, a compaction or `/resume`: the channels of the process's previous identifier go to the new one
+    /// (`agco bus tune`), otherwise the session stops hearing them without having asked to.
+    static func moveChannels(_ d: Daemon, from olds: [String], to sid: String) {
+        guard var tuned = d.setting(BusChannels.settingKey, as: BusChannels.self) else { return }
+        guard tuned.move(from: olds, to: sid, now: nowMs()) else { return }
+        do {
+            try Services.setSetting(d, BusChannels.settingKey, try JSONValue.from(tuned))
+            AgtLog.shared.info("espace : canaux repris par la session \(sid.prefix(8))")
+        } catch {
+            AgtLog.shared.error("espace : reprise des canaux pour \(sid.prefix(8)) : \(error)")
         }
     }
 

@@ -45,9 +45,10 @@ extension Services {
         // Listening by an idle session (`agco bus listen`): what the UserPromptSubmit hook would give it on the next
         // turn, space claims included, to be acknowledged afterwards through `rooms.inbox.ack`. A session not yet
         // indexed is accepted under its full identifier: its messages are already waiting for it in the queue.
-        // Watch (`agco hook rewake`, `wake`): with no claim (a first message waits for a user turn, as in the legacy
-        // bus), only what already belongs to the session (held thread, room), never for `[info]` messages alone,
-        // and preceded by the auto-wake safeguard.
+        // Watch (`agco hook rewake`, `wake`): the idle session is recorded as watching, then claims like a turn
+        // does. A first message wakes the session elected among those that can take it (`BusElection`), as the old
+        // bus's watcher did, instead of waiting for a human prompt. Never for `[info]` messages alone, and preceded
+        // by the auto-wake safeguard.
         s.register("rooms.inbox.take") { p in
             guard let raw = p?["session"]?.stringValue, !raw.isEmpty else { throw AgtError.invalid(L("session expected")) }
             let sid: String
@@ -55,7 +56,8 @@ extension Services {
             else if raw.range(of: "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$", options: .regularExpression) != nil { sid = raw }
             else { throw AgtError.notFound(L(format: "unknown session %@", raw)) }
             let wake = p?["wake"]?.boolValue == true
-            if !wake { claimSpaceMessages(d, session: sid, cwd: p?["cwd"]?.stringValue) }
+            if wake { busWatchers.polled(sid, cwd: p?["cwd"]?.stringValue) }
+            claimSpaceMessages(d, session: sid, cwd: p?["cwd"]?.stringValue)
             let pending = try d.db.read { try RoomInbox.pending($0, session: sid) }
             guard let ctx = wake ? RoomInbox.wakeContext(pending) : RoomInbox.context(pending) else {
                 return ["session": .string(sid)]

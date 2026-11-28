@@ -40,6 +40,17 @@ public struct BusChannels: Codable, Equatable, Sendable {
         sessions[session] = nil
     }
 
+    /// A process's new identifier (`/clear`, compaction, `/resume`) takes over the channels of its previous ones.
+    /// Returns true if something moved.
+    @discardableResult
+    public mutating func move(from olds: [String], to session: String, now: Int64) -> Bool {
+        let moved = olds.flatMap { channels(of: $0, now: now) }
+        olds.forEach { forget(session: $0) }
+        guard !moved.isEmpty else { return false }
+        tune(session: session, channels: moved, now: now)
+        return true
+    }
+
     public func channels(of session: String, now: Int64) -> [String] {
         guard let e = sessions[session], now - e.updated < Self.ttl else { return [] }
         return e.channels

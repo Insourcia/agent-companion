@@ -267,7 +267,7 @@ struct BusDraftCommand: ParsableCommand {
 
 struct BusSendCommand: ParsableCommand {
     static let configuration = CommandConfiguration(commandName: "send",
-        abstract: L("Send a message (or a file) through agent-bus-say.sh / agent-bus-file.sh."),
+        abstract: L("Send a message (or a file) to a team: peer to peer, team space, or the local bus."),
         discussion: L("""
         Without --session, the message is sent on behalf of the Claude Code session the command runs in, otherwise of the session linked to the thread (--thread), otherwise without a session.
         Without --scope, the message takes the first scope the repository declares (.agent-bus-scope): --scope all for everyone.
