@@ -3,6 +3,9 @@ import SwiftUI
 
 /// Arrivée dans une équipe : coller le lien d'invitation, saisir le code reçu par e-mail, puis attendre l'accord, que
 /// le Mac de qui invite donne tout seul. Ou créer une équipe sur un serveur.
+///
+/// En pair à pair, sans serveur : le lien suffit. On choisit son nom, le Mac s'apparie avec celui de qui invite et
+/// reçoit le registre de l'équipe. Créer une équipe ne demande que son nom et le sien.
 struct EquipeOnboarding: View {
     @EnvironmentObject var model: AppModel
     var demo: EquipeDemo?
@@ -12,6 +15,8 @@ struct EquipeOnboarding: View {
     let done: () -> Void
 
     enum Mode { case rejoindre, creer }
+    /// Où vit l'équipe créée : sur les Mac (pair à pair) ou sur un serveur d'équipe (espace).
+    enum Where { case pair, serveur }
 
     @State private var mode: Mode?
     @State private var linkText = ""
@@ -20,10 +25,13 @@ struct EquipeOnboarding: View {
     @State private var code = ""
     @State private var codeSent = false
     @State private var teamName = ""
+    @State private var myName = NSFullUserName()
+    @State private var place: Where = .pair
     @State private var busy = false
     @State private var message: String?
 
     var link: InvitationLink? { InvitationLink(text: linkText) }
+    var pairLink: PairInvitationLink? { PairInvitationLink(text: linkText) }
 
     var body: some View {
         Form {
@@ -60,7 +68,7 @@ struct EquipeOnboarding: View {
                 choiceCard(.rejoindre, "envelope.open.fill", L("J'ai reçu un lien d'invitation"),
                            L("Un collègue t'a envoyé un lien agentcompanion://… par message."))
                 choiceCard(.creer, "plus.circle.fill", L("Créer une équipe"),
-                           L("Sur le serveur de ton équipe, pour inviter ensuite tes collègues."))
+                           L("Sans serveur : ton Mac tient le registre de l'équipe, tes collègues arrivent par un lien."))
             }
             .padding(.vertical, 4)
         }
@@ -84,10 +92,12 @@ struct EquipeOnboarding: View {
 
     /// Étapes de l'arrivée : lien, code reçu par e-mail, accord.
     var steps: some View {
-        let current = link == nil ? 0 : (codeSent ? 1 : 0)
+        let current = pairLink != nil ? 1 : (link == nil ? 0 : (codeSent ? 1 : 0))
+        let titles = pairLink != nil || link == nil ? [L("Lien"), L("Ton nom"), L("Entrée dans l'équipe")]
+                                                    : [L("Lien"), L("Code reçu par e-mail"), L("Accord de qui invite")]
         return Section {
             HStack(spacing: 0) {
-                ForEach(Array([L("Lien"), L("Code reçu par e-mail"), L("Accord de qui invite")].enumerated()), id: \.offset) { i, title in
+                ForEach(Array(titles.enumerated()), id: \.offset) { i, title in
                     HStack(spacing: 6) {
                         ZStack {
                             Circle().fill(i < current ? Color.green : (i == current ? Color.accentColor : Color.primary.opacity(0.12)))
@@ -107,8 +117,10 @@ struct EquipeOnboarding: View {
 
     @ViewBuilder var joinRows: some View {
             TextField("Lien d'invitation", text: $linkText, prompt: Text("agentcompanion://rejoindre?…"))
-                .disabled(codeSent)
-            if let l = link {
+                .disabled(codeSent || busy)
+            if let l = pairLink {
+                pairJoinRows(l)
+            } else if let l = link {
                 LabeledContent("Équipe", value: l.team ?? "?")
                 LabeledContent("Invité par", value: l.inviter ?? "?")
                 LabeledContent("Ton adresse", value: l.email)
@@ -135,6 +147,29 @@ struct EquipeOnboarding: View {
             }
     }
 
+    @ViewBuilder func pairJoinRows(_ l: PairInvitationLink) -> some View {
+        LabeledContent("Équipe", value: l.team ?? "?")
+        LabeledContent("Invité par", value: l.inviter ?? "?")
+        LabeledContent("Valable jusqu'au", value: Format.day(l.expire))
+        if l.expired() {
+            Text("Ce lien a expiré. Demande un nouveau lien à qui t'a invité.").font(Typo.secondary).foregroundStyle(.orange)
+        } else {
+            TextField("Ton nom", text: $myName, prompt: Text("Prénom Nom"))
+            Text("C'est le nom que verront tes collègues, et qui invite le voit à ton arrivée.")
+                .font(Typo.secondary).foregroundStyle(.secondary)
+            HStack {
+                Button("Rejoindre l'équipe") { joinPair(l) }
+                    .buttonStyle(.borderedProminent).disabled(busy || EspaceCode.normalizedName(myName) == nil)
+                if busy {
+                    ProgressView().controlSize(.small)
+                    Text(L(format: "Connexion au Mac de %@…", l.inviter ?? L("qui invite"))).font(Typo.secondary).foregroundStyle(.secondary)
+                }
+            }
+            Text("Le Mac de qui invite doit être allumé. Ton Mac le joint directement ou par un relais, qui ne voit rien du contenu.")
+                .font(Typo.secondary).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
     func waitingSection(_ inv: ReceivedInvitation) -> some View {
         Section(L(format: "Équipe « %@ »", inv.nom)) {
             HStack(alignment: .top, spacing: 10) {
@@ -151,6 +186,27 @@ struct EquipeOnboarding: View {
     // MARK: Créer
 
     @ViewBuilder var createRows: some View {
+        Picker("Où", selection: $place) {
+            Text("Sans serveur (pair à pair)").tag(Where.pair)
+            Text("Sur un serveur d'équipe").tag(Where.serveur)
+        }
+        .pickerStyle(.segmented).disabled(codeSent)
+        if place == .pair { pairCreateRows } else { serverCreateRows }
+    }
+
+    @ViewBuilder var pairCreateRows: some View {
+        TextField("Nom de l'équipe", text: $teamName, prompt: Text("Acme"))
+        TextField("Ton nom", text: $myName, prompt: Text("Prénom Nom"))
+        Button("Créer l'équipe") {
+            act("pair.equipe.creer", ["nom": .string(teamName), "moi": .string(myName)]) { _ in done() }
+        }
+        .buttonStyle(.borderedProminent)
+        .disabled(busy || EspaceCode.normalizedName(teamName) == nil || EspaceCode.normalizedName(myName) == nil)
+        Text("Ton Mac garde le registre signé de l'équipe et le copie chez chaque membre. Un relais du projet met les Mac en contact quand ils ne se joignent pas en direct, sans rien voir du contenu.")
+            .font(Typo.secondary).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+    }
+
+    @ViewBuilder var serverCreateRows: some View {
         TextField("Adresse du serveur", text: $server, prompt: Text("https://equipe.exemple.ts.net")).disabled(codeSent)
         TextField("Ton e-mail", text: $email, prompt: Text("prenom@exemple.fr")).disabled(codeSent)
         TextField("Nom de l'équipe", text: $teamName, prompt: Text("Acme"))
@@ -189,6 +245,14 @@ struct EquipeOnboarding: View {
                 linkText = ""; code = ""; codeSent = false
                 done()
             }
+        }
+    }
+
+    /// Arrivée sans serveur : un seul appel, qui dure le temps de l'appariement avec le Mac de qui invite.
+    func joinPair(_ l: PairInvitationLink) {
+        act("pair.rejoindre", ["lien": .string(l.url), "nom": .string(myName)]) { _ in
+            linkText = ""
+            done()
         }
     }
 

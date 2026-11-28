@@ -25,7 +25,9 @@ extension Services {
         svc.onChange = { d.server.notifyChanged($0) }
         svc.onIncoming = { c, thread, env, ts, ref in
             // Message de salle entre collègues : traité à part, sans notification ordinaire ni réponse automatique.
-            if roomIncoming(d, c, thread, env, sentAt: ts) { return }
+            let room = roomIncoming(d, c, thread, env, sentAt: ts)
+            publishBusMessage(c, thread: thread, env, room: room)
+            if room { return }
             deliverToSession(d, c, thread, env, sentAt: ts, ref: ref)
             notifyIncoming(d, c, thread, env)
             autoReply(d, svc, c, thread, env)

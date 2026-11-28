@@ -9,7 +9,7 @@ import UniformTypeIdentifiers
 /// fenêtre de 640 points débordaient et ne disaient pas ce qui va ensemble. La clé enregistrée (`settingsTab`)
 /// reste celle des anciens onglets, et les noms ceux que citent le README et la doc (« Réglages › Profils »).
 enum SettingsPane: String, CaseIterable, Identifiable {
-    case apparence, profils, hibernation, terminal, notifications, llm, projets, destinations, equipe, demon, misesajour
+    case apparence, profils, hibernation, terminal, notifications, llm, projets, integrations, equipe, demon, misesajour
     var id: String { rawValue }
 
     enum Group: CaseIterable {
@@ -29,8 +29,8 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         switch self {
         case .apparence, .profils: .general
         case .hibernation, .terminal, .notifications: .sessions
-        case .llm, .projets, .destinations: .analyses
-        case .equipe: .collaboration
+        case .llm, .projets: .analyses
+        case .integrations, .equipe: .collaboration
         case .demon, .misesajour: .systeme
         }
     }
@@ -44,7 +44,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .notifications: L("Notifications")
         case .llm: L("Moteur LLM")
         case .projets: L("Projets")
-        case .destinations: L("Destinations")
+        case .integrations: L("Intégrations")
         case .equipe: L("Équipe")
         case .demon: L("Démon")
         case .misesajour: L("Mises à jour")
@@ -60,7 +60,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .notifications: "bell.badge.fill"
         case .llm: "sparkles"
         case .projets: "folder.fill"
-        case .destinations: "paperplane.fill"
+        case .integrations: "puzzlepiece.extension.fill"
         case .equipe: "person.3.fill"
         case .demon: "gearshape.2.fill"
         case .misesajour: "arrow.down.circle.fill"
@@ -77,7 +77,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .notifications: .red
         case .llm: .orange
         case .projets: .teal
-        case .destinations: .pink
+        case .integrations: .cyan
         case .equipe: .green
         case .demon: .gray
         case .misesajour: .mint
@@ -94,9 +94,9 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .notifications: "notification bannière hook hooks permission tour fini inactivité doublon settings.json claude code alert banner turn idle duplicate"
         case .llm: "fournisseur clé api openrouter anthropic openai claude -p routage chaîne modèle journal titre plafond tâche de fond provider key routing model"
         case .projets: "projet fournisseurs autorisés restriction client project providers"
-        case .destinations: "obsidian notion envoi rétrospective note coffre jeton destination export"
+        case .integrations: "notion intégration miroir base jeton journal résumé points ouverts disposition iterm rétrospective envoi destination integration mirror database token export webhook home assistant n8n node-red zapier événements events signature"
         case .equipe: "équipe espace serveur e-mail code invitation lien rejoindre inviter membres empreinte clé de secours kit appareil mac même sujet cartes messages bus dépôts collègue team space server invite link join members fingerprint cards"
-        case .demon: "démon daemon index réindexer diagnostic signature base version schéma fonctions avancées anciens outils erreurs transcript reindex"
+        case .demon: "démon daemon index réindexer diagnostic signature base version schéma erreurs transcript reindex"
         case .misesajour: "mise à jour version build sparkle télécharger installer automatique nouvelle version flux update download install automatic feed"
         }
     }
@@ -114,7 +114,7 @@ struct SettingsView: View {
     @AppStorage("settingsTab") private var tab = SettingsPane.apparence.rawValue
     @State private var query = ""
 
-    var pane: SettingsPane { SettingsPane(rawValue: tab == "espace" ? "equipe" : tab) ?? .apparence }
+    var pane: SettingsPane { SettingsPane(rawValue: tab == "espace" ? "equipe" : tab == "destinations" ? "integrations" : tab) ?? .apparence }
     var found: [SettingsPane] { query.isEmpty ? SettingsPane.allCases : SettingsPane.allCases.filter { $0.matches(query) } }
 
     var body: some View {
@@ -158,7 +158,7 @@ struct SettingsView: View {
         case .notifications: NotificationSettings()
         case .llm: LLMSettings()
         case .projets: ProjectsSettings()
-        case .destinations: DestinationsSettings()
+        case .integrations: DestinationsSettings()
         case .equipe: EquipeView()
         case .demon: DaemonSettings()
         case .misesajour: UpdateSettings()
@@ -1350,16 +1350,6 @@ struct DaemonSettings: View {
                     Text("Diagnostic")
                     Text("Pour signaler un problème : versions, profils, réglages et fin des journaux, sans transcript, jeton ni e-mail.")
                 }
-            }
-            Section {
-                Toggle(isOn: Binding(
-                    get: { UserDefaults.standard.object(forKey: AdvancedFeatures.key) as? Bool ?? AdvancedFeatures.enabled },
-                    set: { UserDefaults.standard.set($0, forKey: AdvancedFeatures.key) })) {
-                    Text("Montrer les fonctions des anciens outils")
-                    Text("Reprise de cc-notion-logger, recopie de la disposition iTerm dans Notion, lecture d'un bus d'équipe ~/.agent-bus. Utiles seulement si ces outils sont installés.")
-                }
-            } header: {
-                Text("Fonctions avancées")
             }
             Section {
                 if errors.isEmpty { Text("Aucune.").foregroundStyle(.secondary) }

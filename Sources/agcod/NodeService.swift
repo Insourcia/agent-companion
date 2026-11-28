@@ -1,0 +1,218 @@
+import AgtCore
+import Foundation
+
+/// Le nœud pair à pair (`Contents/Helpers/agco-node`, Go) lancé, surveillé et relancé par le démon.
+/// Le démon lui parle par sa socket locale, un message JSON par ligne.
+///
+/// - Pas d'orphelin : le démon tient l'entrée standard du nœud par un tube. Le nœud sort quand elle se ferme, ce qui
+///   arrive aussi quand le démon est tué net. À l'arrêt normal, le démon le termine en plus.
+/// - Relance : avec un délai qui double à chaque sortie rapprochée (1 s, puis jusqu'à 1 min).
+/// - Après chaque démarrage, `onReady` repose ce que le nœud ne garde pas : pairs admis et liens ouverts.
+final class NodeService: @unchecked Sendable {
+    let binary: String?
+    let dataDir: URL
+    let socketPath: String
+    let logURL: URL
+    /// Relais choisis dans les réglages. Vide : ceux du projet, compilés dans le nœud.
+    var relays: () -> [String] = { [] }
+    var machineName: () -> String = { Host.current().localizedName ?? ProcessInfo.processInfo.hostName }
+    var onReady: (() -> Void)?
+
+    private let lock = NSLock()
+    private var process: Process?
+    private var stdin: Pipe?
+    private var wanted = false
+    private var delay: TimeInterval = 1
+    private var startedAt = Date.distantPast
+    private let queue = DispatchQueue(label: "agcod.node")
+    private var lastError: String?
+
+    init(supportDir: URL, helpersDir: URL?) {
+        let env = ProcessInfo.processInfo.environment
+        let dir = supportDir.appendingPathComponent("pair-a-pair", isDirectory: true)
+        dataDir = dir.appendingPathComponent("node", isDirectory: true)
+        logURL = supportDir.appendingPathComponent("logs/node.log")
+        if let p = env["AGT_NODE"], FileManager.default.isExecutableFile(atPath: p) {
+            binary = p
+        } else if let h = helpersDir?.appendingPathComponent("agco-node").path, FileManager.default.isExecutableFile(atPath: h) {
+            binary = h
+        } else {
+            binary = nil
+        }
+        // Une socket Unix tient en 103 caractères : sous un dossier de données trop profond (essais), elle passe
+        // dans /tmp, à un nom propre à ce compte. Le nœud la crée en 600 et refuse d'en prendre une déjà servie.
+        let preferred = dir.appendingPathComponent("node.sock").path
+        socketPath = preferred.utf8.count <= 103 ? preferred : "/tmp/agco-node-\(getuid()).sock"
+    }
+
+    var available: Bool { binary != nil }
+
+    var running: Bool { lock.withLock { process?.isRunning ?? false } }
+
+    var status: (running: Bool, error: String?) { lock.withLock { (process?.isRunning ?? false, lastError) } }
+
+    /// Lance le nœud s'il ne tourne pas, et le garde en marche.
+    func ensureRunning() {
+        lock.withLock { wanted = true }
+        queue.async { self.launch() }
+    }
+
+    /// Relance le nœud (relais changés) : il sort, la surveillance le relance aussitôt.
+    func restart() {
+        lock.withLock { delay = 0.2 }
+        if let p = lock.withLock({ process }), p.isRunning { p.terminate() } else { ensureRunning() }
+    }
+
+    func stop() {
+        let p: Process? = lock.withLock {
+            wanted = false
+            let p = process
+            try? stdin?.fileHandleForWriting.close()
+            stdin = nil
+            return p
+        }
+        if let p, p.isRunning { p.terminate() }
+    }
+
+    private func launch() {
+        lock.lock()
+        guard wanted, process?.isRunning != true else { lock.unlock(); return }
+        guard let binary else {
+            lastError = "nœud pair à pair absent de l'app (Contents/Helpers/agco-node)"
+            lock.unlock()
+            AgtLog.shared.error("pair à pair : \(lastError!)")
+            return
+        }
+        lock.unlock()
+        do {
+            try FileManager.default.createDirectory(at: dataDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+            try FileManager.default.createDirectory(at: logURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+        } catch {
+            AgtLog.shared.error("pair à pair : dossier du nœud : \(error)")
+        }
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: binary)
+        p.arguments = ["start", "--name", oneLine(machineName(), max: 80)]
+        var env = ProcessInfo.processInfo.environment
+        env["AGCO_NODE_DATA"] = dataDir.path
+        env["AGCO_NODE_SOCKET"] = socketPath
+        let r = relays()
+        if r.isEmpty { env.removeValue(forKey: "AGCO_NODE_RELAYS") } else { env["AGCO_NODE_RELAYS"] = r.joined(separator: ",") }
+        p.environment = env
+        let pipe = Pipe()
+        p.standardInput = pipe
+        FileManager.default.createFile(atPath: logURL.path, contents: nil)
+        if let h = try? FileHandle(forWritingTo: logURL) { h.seekToEndOfFile(); p.standardOutput = h; p.standardError = h }
+        p.terminationHandler = { [weak self] proc in self?.exited(proc) }
+        do {
+            try p.run()
+        } catch {
+            lock.withLock { lastError = "lancement du nœud : \(error)" }
+            AgtLog.shared.error("pair à pair : lancement du nœud refusé (\(binary)) : \(error)")
+            scheduleRelaunch()
+            return
+        }
+        lock.withLock { process = p; stdin = pipe; startedAt = Date(); lastError = nil }
+        AgtLog.shared.info("pair à pair : nœud lancé (pid \(p.processIdentifier)), socket \(socketPath)")
+        if waitReady(timeout: 15) {
+            onReady?()
+        } else {
+            lock.withLock { lastError = "le nœud ne répond pas sur sa socket (voir logs/node.log)" }
+            AgtLog.shared.error("pair à pair : le nœud ne répond pas sur \(socketPath)")
+        }
+    }
+
+    private func exited(_ proc: Process) {
+        let again: Bool = lock.withLock {
+            guard process === proc else { return false }
+            process = nil
+            try? stdin?.fileHandleForWriting.close()
+            stdin = nil
+            if Date().timeIntervalSince(startedAt) > 120 { delay = 1 }
+            lastError = "nœud sorti (code \(proc.terminationStatus))"
+            return wanted
+        }
+        AgtLog.shared.info("pair à pair : nœud sorti (code \(proc.terminationStatus))\(again ? ", relance" : "")")
+        if again { scheduleRelaunch() }
+    }
+
+    private func scheduleRelaunch() {
+        let d: TimeInterval = lock.withLock {
+            let d = delay
+            delay = min(max(delay * 2, 1), 60)
+            return d
+        }
+        queue.asyncAfter(deadline: .now() + d) { self.launch() }
+    }
+
+    func waitReady(timeout: TimeInterval) -> Bool {
+        let end = Date().addingTimeInterval(timeout)
+        while Date() < end {
+            if (try? call("status", timeout: 2)) != nil { return true }
+            guard lock.withLock({ wanted }) else { return false }
+            Thread.sleep(forTimeInterval: 0.2)
+        }
+        return false
+    }
+
+    enum Failure: Error, CustomStringConvertible {
+        case unreachable(String), remote(String), protocolError(String)
+        var description: String {
+            switch self {
+            case .unreachable(let s): "nœud pair à pair injoignable (\(s))"
+            case .remote(let s): NodeService.userMessage(s)
+            case .protocolError(let s): "réponse du nœud illisible : \(s)"
+            }
+        }
+    }
+
+    /// Une requête, une réponse. Une attente longue (`arrival`) prend fin si la connexion se ferme.
+    func call(_ method: String, _ params: [String: Any]? = nil, timeout: TimeInterval = 20) throws -> [String: Any] {
+        guard let fd = UnixSocket.connect(path: socketPath, timeout: 2) else { throw Failure.unreachable(socketPath) }
+        defer { close(fd) }
+        let t = max(timeout, 0.001)
+        var tv = timeval(tv_sec: Int(t), tv_usec: Int32((t - t.rounded(.down)) * 1_000_000))
+        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, socklen_t(MemoryLayout<timeval>.size))
+        var req: [String: Any] = ["id": 1, "method": method]
+        if let params { req["params"] = params }
+        var data = try JSONSerialization.data(withJSONObject: req)
+        data.append(0x0A)
+        guard UnixSocket.writeAll(fd, data) else { throw Failure.unreachable(socketPath) }
+        var lb = LineBuffer(limit: 16 << 20)
+        var buf = [UInt8](repeating: 0, count: 65536)
+        while true {
+            let n = read(fd, &buf, buf.count)
+            if n < 0 && errno == EINTR { continue }
+            if n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK) { throw Failure.unreachable("délai dépassé pour \(method)") }
+            if n <= 0 { throw Failure.protocolError("connexion fermée sans réponse") }
+            for line in lb.append(Data(buf[0..<n])) {
+                guard let o = try JSONSerialization.jsonObject(with: line) as? [String: Any] else { throw Failure.protocolError("pas un objet") }
+                if let e = o["error"] as? String, !e.isEmpty { throw Failure.remote(e) }
+                return o["result"] as? [String: Any] ?? [:]
+            }
+            if lb.overflowed { throw Failure.protocolError("réponse trop longue") }
+        }
+    }
+
+    /// Les erreurs du nœud sont en anglais. Celles qui peuvent arriver jusqu'à l'app (arrivée par un lien, surtout)
+    /// passent ici par une clé française, comme le reste du démon ; les autres restent telles quelles.
+    static func userMessage(_ s: String) -> String {
+        for (prefix, key) in userMessages where s.hasPrefix(prefix) {
+            let rest = s.dropFirst(prefix.count)
+            return rest.isEmpty ? L(key) : L(key) + rest
+        }
+        return s
+    }
+
+    static let userMessages: [(String, String)] = [
+        ("wrong pairing code", "code d'appariement incorrect"),
+        ("this machine is not waiting for this nameplate", "cette machine n'attend pas ce lien"),
+        ("invitation already used or expired", "invitation déjà utilisée ou expirée"),
+        ("the inviting machine's daemon is not responding", "le démon du Mac qui invite ne répond pas"),
+        ("the inviting machine did not prepare the entry in time", "le Mac qui invite n'a pas préparé l'entrée à temps"),
+        ("inviting machine unreachable", "Mac qui invite injoignable"),
+        ("no machine is waiting for this code", "aucun Mac n'attend ce code"),
+        ("unreadable payload", "clés illisibles pour le Mac qui invite"),
+        ("connection refused by the peer: it does not allow us", "connexion refusée : ce Mac ne nous admet pas"),
+    ]
+}

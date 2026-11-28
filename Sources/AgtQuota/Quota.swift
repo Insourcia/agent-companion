@@ -312,6 +312,8 @@ public final class QuotaService: @unchecked Sendable {
     public var onAlert: (QuotaAlert) -> Void = { _ in }
     /// Compte de nouveau disponible : une fenêtre épuisée vient de se réinitialiser (`QuotaRecovery`).
     public var onRecovery: (QuotaRecovery.Event) -> Void = { _ in }
+    /// Every stored reading, with its profile (outbound events: thresholds crossed, resets).
+    public var onReading: (Int64, [QuotaWindow]) -> Void = { _, _ in }
     /// Relevé direct (jeton du trousseau + endpoint d'usage) permis ? Lu à chaque passage : voir `QuotaDirect`.
     public var directEnabled: () -> Bool = { true }
 
@@ -466,6 +468,7 @@ public final class QuotaService: @unchecked Sendable {
             }
         }
         checkAlerts(profile, windows)
+        onReading(profile, windows)
     }
 
     static func setting(_ db: Database, _ key: String) throws -> JSONValue? {

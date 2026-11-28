@@ -318,3 +318,9 @@ Apache License
    See the License for the specific language governing permissions and
    limitations under the License.
 ```
+
+## Nœud pair à pair (modules Go)
+
+Le nœud `Contents/Helpers/agco-node` est compilé depuis `node/` avec go-libp2p (Protocol Labs, MIT) et ses dépendances, aux versions de `node/go.mod`. Leurs licences sont MIT, Apache-2.0, BSD-2 et BSD-3, ISC, et MPL-2.0 pour `github.com/libp2p/go-yamux/v5`, livré sans modification (source : le module public figé dans `node/go.sum`). Le texte de chaque licence est copié à la construction dans `Contents/Resources/Licenses/go-<module>-LICENSE`.
+
+L'appariement (`node/internal/pairing`) suit SPAKE2 (RFC 9382) sur ristretto255 (`github.com/gtank/ristretto255`, BSD-3) et chiffre par `golang.org/x/crypto/nacl/secretbox` (BSD-3) : implémentation propre, pas de code repris.

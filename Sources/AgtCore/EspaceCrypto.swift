@@ -49,9 +49,13 @@ public struct RegistryDevice: Codable, Equatable, Sendable {
     public var compte: String
     public var cle_accord: String
     public var cle_signature: String
+    /// Identifiant de pair libp2p du nœud de cet appareil, pour une équipe en pair à pair : c'est lui que les
+    /// autres membres admettent. Absent dans un espace (le serveur fait le lien).
+    public var pair: String?
 
-    public init(id: String, compte: String, cle_accord: String, cle_signature: String) {
+    public init(id: String, compte: String, cle_accord: String, cle_signature: String, pair: String? = nil) {
         self.id = id; self.compte = compte; self.cle_accord = cle_accord; self.cle_signature = cle_signature
+        self.pair = pair
     }
 
     public func agreementKey() throws -> P256.KeyAgreement.PublicKey {
@@ -72,7 +76,9 @@ public struct RegistryDevice: Codable, Equatable, Sendable {
     public var fingerprint: String { EspaceCode.fingerprint(agreement: cle_accord, signing: cle_signature) }
 
     /// Identifiant et compte entrent dans des octets signés séparés par « | » : ils n'en contiennent pas.
-    public var wellFormed: Bool { EspaceCode.isIdentifier(id) && EspaceCode.isIdentifier(compte) }
+    public var wellFormed: Bool {
+        EspaceCode.isIdentifier(id) && EspaceCode.isIdentifier(compte) && (pair.map(EspaceCode.isIdentifier) ?? true)
+    }
 }
 
 public func verifySignature(_ signature: Data, of message: Data, by device: RegistryDevice) -> Bool {
@@ -147,6 +153,25 @@ public enum EspaceCode {
     public static func normalizedEmail(_ s: String) -> String? {
         let e = s.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         return isRegistryEmail(e) ? e : nil
+    }
+
+    /// Nom d'affichage choisi par la personne (équipe en pair à pair, sans adresse) : espaces resserrés, de 1 à 60
+    /// caractères, sans caractère de contrôle. Nil s'il n'en reste rien.
+    public static func normalizedName(_ s: String) -> String? {
+        let n = s.split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+        guard !n.isEmpty, n.count <= 60, !n.unicodeScalars.contains(where: { CharacterSet.controlCharacters.contains($0) }) else { return nil }
+        return n
+    }
+
+    /// Forme d'un nom dans le corps d'une entrée : UTF-8 en base64, car le registre n'admet que de l'ASCII.
+    public static func registryName(_ name: String) -> String? {
+        normalizedName(name).map { Data($0.utf8).base64EncodedString() }
+    }
+
+    /// Nom relu d'une entrée ; nil s'il n'est pas sous sa forme normale.
+    public static func name(fromRegistry raw: String) -> String? {
+        guard let d = Data(base64Encoded: raw), let s = String(data: d, encoding: .utf8), normalizedName(s) == s else { return nil }
+        return s
     }
 
     public static func fingerprint(agreement: String, signing: String) -> String {
@@ -388,6 +413,8 @@ public struct RegistryBody: Codable, Equatable, Sendable {
     public var appareils: [RegistryDevice]?
     /// Compte → adresse, pour chaque compte qui entre au registre (création, ajout). Les noms courts en viennent.
     public var adresses: [String: String]?
+    /// Compte → nom d'affichage (`EspaceCode.registryName`), à la place de l'adresse dans une équipe en pair à pair.
+    public var noms: [String: String]?
     public var admins: [String]?
     public var retires: [String]?
     public var comptes_retires: [String]?
@@ -485,6 +512,8 @@ public struct TeamState: Sendable {
     public private(set) var admins: Set<String> = []
     /// Compte → adresse, telle qu'un membre l'a signée à l'entrée du compte.
     public private(set) var emails: [String: String] = [:]
+    /// Compte → nom d'affichage, pour une équipe en pair à pair (à la place de l'adresse).
+    public private(set) var names: [String: String] = [:]
     /// Époque → engagement de sa clé.
     public private(set) var commitments: [Int: String] = [:]
     public private(set) var recoveryKey: String?
@@ -515,8 +544,11 @@ public struct TeamState: Sendable {
 
     /// Compte → nom court sur le bus (`victor`), calculé sur les comptes qui ont un appareil actif.
     public var handles: [String: String] {
-        EspaceHandles.assign(activeAccounts.compactMap { a in emails[a].map { (a, $0) } })
+        EspaceHandles.assign(activeAccounts.compactMap { a in (emails[a] ?? names[a]).map { (a, $0) } })
     }
+
+    /// Nom à montrer pour un compte : son nom d'affichage, sinon son adresse.
+    public func label(account: String) -> String? { names[account] ?? emails[account] }
 
     /// Rejoue une liste d'entrées dans l'ordre. `anchor` : empreinte de la création connue de ce Mac (épinglée
     /// à la création de l'équipe ou à l'arrivée par un code).
@@ -550,18 +582,27 @@ public struct TeamState: Sendable {
                 guard d.wellFormed else { throw fail("identifiant d'appareil ou de compte inattendu") }
                 guard next.devices[d.id] == nil else { throw fail("appareil déjà inscrit : \(d.id)") }
                 _ = try d.agreementKey(); _ = try d.signingKey()
-                if next.emails[d.compte] == nil {
-                    guard let email = b.adresses?[d.compte], EspaceCode.isRegistryEmail(email) else {
+                if next.emails[d.compte] == nil && next.names[d.compte] == nil {
+                    if let email = b.adresses?[d.compte] {
+                        guard EspaceCode.isRegistryEmail(email) else { throw fail("compte sans adresse : \(d.compte)") }
+                        guard !next.emails.values.contains(email) else { throw fail("adresse déjà prise par un autre compte") }
+                        next.emails[d.compte] = email
+                    } else if let raw = b.noms?[d.compte] {
+                        guard let name = EspaceCode.name(fromRegistry: raw) else { throw fail("nom illisible pour \(d.compte)") }
+                        next.names[d.compte] = name
+                    } else {
                         throw fail("compte sans adresse : \(d.compte)")
                     }
-                    guard !next.emails.values.contains(email) else { throw fail("adresse déjà prise par un autre compte") }
-                    next.emails[d.compte] = email
                 }
                 next.devices[d.id] = Member(device: d)
                 next.addedBy[d.id] = b.auteur
             }
             for (account, email) in b.adresses ?? [:] where next.emails[account] != email {
                 throw fail("adresse d'un compte déjà inscrit ou absent de l'entrée")
+            }
+            for (account, raw) in b.noms ?? [:] where next.names[account] == nil || EspaceCode.registryName(next.names[account]!) != raw
+                || b.adresses?[account] != nil {
+                throw fail("nom d'un compte déjà inscrit ou absent de l'entrée")
             }
         }
         /// Une entrée qui ouvre une époque engage sa clé.
@@ -714,18 +755,42 @@ public struct RegistryWriter {
         return (try sign(b, after: nil), k, [me.id: try k.envelope(team: team, for: me)])
     }
 
+    /// Création d'une équipe en pair à pair : comme `creation(email:)`, sous le nom d'affichage de la personne.
+    public func creation(name: String, recovery: RecoveryKey? = nil) throws -> (entry: SignedEntry, key: EpochKey, envelopes: [String: String]) {
+        guard let n = EspaceCode.registryName(name) else { throw EspaceCryptoError.format("nom d'affichage invalide") }
+        let k = EpochKey.generate(epoch: 1)
+        var b = RegistryBody(equipe: team, type: .creation, auteur: me.id)
+        b.appareils = [me]
+        b.noms = [me.compte: n]
+        b.admins = [me.compte]
+        b.epoque = 1
+        b.engagement = k.commitment(team: team)
+        if let recovery {
+            b.cle_secours = recovery.publicKey
+            b.enveloppe_secours = try k.envelope(team: team, forRecovery: recovery.publicKey)
+        }
+        return (try sign(b, after: nil), k, [me.id: try k.envelope(team: team, for: me)])
+    }
+
     /// Ajout d'appareils (un invité, ou un autre Mac du même compte), avec leurs enveloppes de l'époque courante.
     /// `emails` : adresse de chaque compte qui entre au registre avec eux.
-    public func add(_ devices: [RegistryDevice], emails: [String: String] = [:], state: TeamState, current: EpochKey,
-                    invitation: (id: String, secret: InvitationSecret)? = nil) throws -> (entry: SignedEntry, envelopes: [String: String]) {
+    /// `names` : nom d'affichage de chaque compte qui entre, dans une équipe en pair à pair.
+    public func add(_ devices: [RegistryDevice], emails: [String: String] = [:], names: [String: String] = [:], state: TeamState,
+                    current: EpochKey, invitation: (id: String, secret: InvitationSecret)? = nil) throws -> (entry: SignedEntry, envelopes: [String: String]) {
         var b = RegistryBody(equipe: team, type: .ajout, auteur: me.id)
         b.appareils = devices
-        var fresh: [String: String] = [:]
-        for d in devices where state.emails[d.compte] == nil {
+        var fresh: [String: String] = [:], freshNames: [String: String] = [:]
+        for d in devices where state.emails[d.compte] == nil && state.names[d.compte] == nil && fresh[d.compte] == nil && freshNames[d.compte] == nil {
+            if let n = names[d.compte] {
+                guard let r = EspaceCode.registryName(n) else { throw EspaceCryptoError.format("nom du compte \(d.compte) invalide") }
+                freshNames[d.compte] = r
+                continue
+            }
             guard let e = emails[d.compte].flatMap(EspaceCode.normalizedEmail) else { throw EspaceCryptoError.format("adresse du compte \(d.compte) absente") }
             fresh[d.compte] = e
         }
         if !fresh.isEmpty { b.adresses = fresh }
+        if !freshNames.isEmpty { b.noms = freshNames }
         if let invitation, let d = devices.first {
             b.invitation = invitation.id
             b.attestation = invitation.secret.attestation(invitation: invitation.id, previous: state.head, device: d)

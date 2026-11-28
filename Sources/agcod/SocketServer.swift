@@ -1,4 +1,5 @@
 import AgtCore
+import AgtInterop
 import Foundation
 
 /// Serveur de la socket Unix (spec §6). Une connexion peut envoyer des requêtes et s'abonner aux événements.
@@ -73,6 +74,20 @@ final class SocketServer: @unchecked Sendable {
             return
         }
         if req.method == "events.subscribe" {
+            // With `types`: the public `AppEvent` envelopes matching those patterns, and nothing else. Without:
+            // the app's internal stream (`db.changed`, `notify`, `task.progress`), unchanged.
+            if let types = req.params?["types"]?.arrayValue {
+                let patterns = types.compactMap(\.stringValue)
+                if let bad = patterns.first(where: { !EventPattern.isValid($0) }) {
+                    conn.send(AgtResponse(id: req.id, error: AgtError.invalid("unknown event type or pattern: \(bad)")))
+                    return
+                }
+                let privacy = req.params?["privacy"]?.stringValue.flatMap(PrivacyLevel.init(rawValue:)) ?? .metadata
+                conn.appEvents = (patterns, privacy)
+                conn.send(AgtResponse(id: req.id, result: ["subscribed": true, "types": .array(patterns.map(JSONValue.string)),
+                                                          "privacy": .string(privacy.rawValue), "schema": .int(Int64(AppEvent.schemaVersion))]))
+                return
+            }
             conn.subscribed = true
             conn.send(AgtResponse(id: req.id, result: ["subscribed": true]))
             return
@@ -121,6 +136,18 @@ final class SocketServer: @unchecked Sendable {
         metrics.emitted(e.event, size: data.count, subscribers: subs.count)
         for c in subs { c.sendRaw(data) }
     }
+
+    /// Public event to the connections that subscribed with `types`, at the privacy level each one asked for.
+    func broadcast(_ e: AppEvent) {
+        lock.lock(); let subs = connections.values.compactMap { c in c.appEvents.map { (c, $0) } }; lock.unlock()
+        var encoded: [PrivacyLevel: Data] = [:]
+        for (c, sub) in subs where EventPattern.matches(e.type, any: sub.types) {
+            if encoded[sub.privacy] == nil { var d = e.encoded(privacy: sub.privacy); d.append(0x0A); encoded[sub.privacy] = d }
+            guard let data = encoded[sub.privacy] else { continue }
+            metrics.emitted(e.type, size: data.count, subscribers: 1)
+            c.sendRaw(data)
+        }
+    }
 }
 
 private final class Connection: @unchecked Sendable {
@@ -131,6 +158,8 @@ private final class Connection: @unchecked Sendable {
     /// 32 Mo par requête, comme le corps d'une requête du pont MCP.
     private var lb = LineBuffer(limit: 32 << 20)
     var subscribed = false
+    /// Patterns and privacy level of a public event subscription (`events.subscribe` with `types`).
+    var appEvents: (types: [String], privacy: PrivacyLevel)?
     private var isClosed = false
 
     init(fd: Int32, server: SocketServer) { self.fd = fd; self.server = server }

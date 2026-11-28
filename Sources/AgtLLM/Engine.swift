@@ -37,6 +37,8 @@ public final class LLMEngine: @unchecked Sendable {
     public var onProgress: ((JSONValue) -> Void)?
     /// Appelé après chaque tâche réussie (miroir Notion des journaux).
     public var onSuccess: ((LLMJob) -> Void)?
+    /// Called when a task failed on every provider of its chain, with the last provider tried (outbound events).
+    public var onFailure: ((LLMJob, _ lastProvider: String?) -> Void)?
     public var maxConcurrent = 2
 
     private let lock = NSLock()
@@ -136,11 +138,13 @@ public final class LLMEngine: @unchecked Sendable {
         let input: Input
         do { input = try buildInput(job, route) } catch {
             fail(firstRow, "entrée impossible : \(error)")
+            onFailure?(job, nil)
             return LLMOutcome(runID: firstRow, ok: false, failure: "\(error)")
         }
         var pendingRow: Int64? = firstRow
         var previous: Int64?
         var reasons: [String] = []
+        var lastProvider: String?
         for link in chain {
             // Arrêt demandé : ni ce maillon ni les suivants (un repli relancerait la tâche qu'on vient d'arrêter).
             if cancel?.isCancelled == true {
@@ -158,6 +162,7 @@ public final class LLMEngine: @unchecked Sendable {
             }
             start(row, link: link, input: input, fallbackOf: previous)
             previous = row
+            lastProvider = kind.rawValue
             let estimate = estimateTokens(input.system) + estimateTokens(input.user) + route.maxOutputTokens
             if let max = route.maxTokens, estimate > max {
                 let m = "\(kind.label) : \(estimate) tokens estimés, au-delà du plafond de \(max)"
@@ -193,6 +198,7 @@ public final class LLMEngine: @unchecked Sendable {
         let last = pendingRow ?? previous ?? firstRow
         onChange?(["llm_runs"])
         progress(last, job, status: "echec", message: summary)
+        if cancel?.isCancelled != true { onFailure?(job, lastProvider) }
         return LLMOutcome(runID: last, ok: false, failure: summary)
     }
 

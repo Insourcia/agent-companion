@@ -29,6 +29,8 @@ public final class LiveService: @unchecked Sendable {
     public var onConfigDirsSeen: ((Set<String>) -> Void)?
     /// Sessions endormies qui tournent de nouveau (reprises à la main ou par `wake`).
     public var onWoke: (([String]) -> Void)?
+    /// Called after each refresh with the live sessions it found (outbound events, `EventHub`).
+    public var onSnapshot: (([LiveSession]) -> Void)?
     var tick = 0
     let lock = NSLock()
     /// Mesures de la vue Performance, une par minute.
@@ -257,6 +259,7 @@ public final class LiveService: @unchecked Sendable {
             return
         }
         if !woke.isEmpty { onWoke?(woke) }
+        onSnapshot?(live)
         trackFocus(live)
         if now - perf.lastAt >= PerfSampler.interval {
             let forks = Set((try? db.read { try String.fetchAll($0, sql: "SELECT fork_id FROM ask_forks") }) ?? [])

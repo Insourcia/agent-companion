@@ -232,7 +232,7 @@ public final class DestinationService: @unchecked Sendable {
     /// `folder` : sous-dossier du coffre pour cette note (Obsidian), à la place du réglage ; ignoré quand la session a déjà sa note.
     /// `fresh` (Obsidian) : nouvelle note même si la session en a déjà une ; l'envoi suivant réécrira la nouvelle.
     public func send(session id: String, _ d: Destination, draft given: Draft? = nil, folder: String? = nil, fresh: Bool = false) throws -> JSONValue {
-        guard enabled(d) else { throw DestFailure("\(d.label) est désactivé (Réglages › Destinations)") }
+        guard enabled(d) else { throw DestFailure("\(d.label) est désactivé (Réglages › Intégrations)") }
         let miss = missing(d)
         guard miss.isEmpty else { throw DestFailure("\(d.label) n'est pas réglé : \(miss.joined(separator: ", ")) manquant") }
         let draft = try given ?? self.draft(session: id, d)

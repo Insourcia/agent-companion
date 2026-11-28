@@ -39,7 +39,9 @@ public struct EspaceTeam: Codable, Sendable, Equatable {
 
 public enum Espace {
     public static let settingKey = "espace.comptes"
-    public static let keychainService = AgtIdentity.keychainService("espace")
+    /// `AGT_ESPACE_KEYCHAIN_SERVICE` remplace le service (essais isolés : deux démons sur un même Mac, chacun ses
+    /// clés d'appareil et ses secrets de lien).
+    public static let keychainService = ProcessInfo.processInfo.environment["AGT_ESPACE_KEYCHAIN_SERVICE"] ?? AgtIdentity.keychainService("espace")
 
     /// Adresse de serveur normalisée : schéma explicite, sans barre finale. `http://` n'est admis que pour la
     /// machine locale ; ailleurs l'espace se joint en HTTPS (certificat Tailscale sur le tailnet).

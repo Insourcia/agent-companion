@@ -29,7 +29,8 @@ let package = Package(
         .target(name: "AgtTools", dependencies: ["AgtCore", .product(name: "GRDB", package: "GRDB.swift")]),
         .target(name: "AgtMCPBridge", dependencies: ["AgtCore"]),
         .target(name: "AgtDest", dependencies: ["AgtCore", "AgtLLM", .product(name: "GRDB", package: "GRDB.swift")]),
-        .executableTarget(name: "agcod", dependencies: ["AgtCore", "AgtIngest", "AgtLive", "AgtLifecycle", "AgtLLM", "AgtBus", "AgtQuota", "AgtDest", "AgtTools", "AgtMCPBridge", .product(name: "GRDB", package: "GRDB.swift")]),
+        .target(name: "AgtInterop", dependencies: ["AgtCore"]),
+        .executableTarget(name: "agcod", dependencies: ["AgtCore", "AgtInterop", "AgtIngest", "AgtLive", "AgtLifecycle", "AgtLLM", "AgtBus", "AgtQuota", "AgtDest", "AgtTools", "AgtMCPBridge", .product(name: "GRDB", package: "GRDB.swift")]),
         .executableTarget(name: "agco", dependencies: [
             "AgtCore", "AgtLive", "AgtLifecycle", "AgtLLM", "AgtQuota", "AgtMCPBridge", "AgtTools", .product(name: "GRDB", package: "GRDB.swift"),
             .product(name: "ArgumentParser", package: "swift-argument-parser"),
@@ -44,6 +45,7 @@ let package = Package(
         .testTarget(name: "AgtQuotaTests", dependencies: ["AgtCore", "AgtQuota", .product(name: "GRDB", package: "GRDB.swift")]),
         .testTarget(name: "AgtMCPBridgeTests", dependencies: ["AgtCore", "AgtMCPBridge"], exclude: ["faux_serveur_mcp.py"]),
         .testTarget(name: "AgtBusTests", dependencies: ["AgtCore", "AgtBus", .product(name: "GRDB", package: "GRDB.swift")]),
+        .testTarget(name: "AgtInteropTests", dependencies: ["AgtCore", "AgtInterop"]),
         .testTarget(name: "AgtLifecycleTests", dependencies: ["AgtCore", "AgtLive", "AgtLifecycle", "AgtIngest", .product(name: "GRDB", package: "GRDB.swift")]),
     ],
     swiftLanguageModes: [.v5]

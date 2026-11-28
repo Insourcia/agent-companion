@@ -2,7 +2,8 @@ import AgtCore
 import AppKit
 import SwiftUI
 
-/// Destinations (spec §10, P6) : état par session, feuille d'envoi, Réglages › Destinations.
+/// Destinations (spec §10, P6) : état par session, feuille d'envoi, Réglages › Intégrations. Seul Notion est proposé
+/// pour l'instant : Obsidian reste dans le démon, retiré de l'app (décision du 28/11).
 
 struct DestState: Identifiable, Hashable {
     var id: String { destination }
@@ -48,7 +49,7 @@ final class DestLoader: ObservableObject {
     func load(_ model: AppModel, _ id: String) {
         Task {
             guard model.daemonConnected, let r = try? await model.client.call("export.status", ["id": .string(id)]) else { return }
-            states = (r.arrayValue ?? []).map(DestState.init)
+            states = (r.arrayValue ?? []).map(DestState.init).filter { DestinationsSettings.offered.contains($0.destination) }
         }
     }
 }
@@ -72,7 +73,7 @@ struct DestinationsSection: View {
         VStack(alignment: .leading, spacing: 6) {
             SectionHeader(text: "Envois")
             if shown.isEmpty {
-                Text("Aucune destination activée. Réglages › Destinations : Obsidian, Notion.")
+                Text("Notion n'est pas activé : Réglages › Intégrations.")
                     .font(Typo.secondary).foregroundStyle(theme.muted)
             }
             ForEach(shown) { st in
@@ -200,7 +201,7 @@ struct ExportSheet: View {
     }
 }
 
-// MARK: Réglages › Destinations
+// MARK: Réglages › Intégrations
 
 @MainActor
 final class DestSettingsModel: ObservableObject {
@@ -221,9 +222,13 @@ final class DestSettingsModel: ObservableObject {
     }
 }
 
+/// Réglages › Intégrations : Notion, connexion, envoi des rétrospectives et miroir des sessions, puis le webhook.
 struct DestinationsSettings: View {
+    /// Destinations proposées dans l'app. Obsidian est retiré pour l'instant.
+    static let offered: Set<String> = ["notion"]
     @EnvironmentObject var model: AppModel
     @StateObject private var m = DestSettingsModel()
+    var kinds: Set<String> = offered
 
     static let fields: [String: [(String, String, String)]] = [
         "obsidian": [("vault", "Coffre", "dossier du coffre (ex. ~/Obsidian)"), ("folder", "Sous-dossier", "Claude Code")],
@@ -233,16 +238,16 @@ struct DestinationsSettings: View {
 
     var body: some View {
         Form {
-            Text("Désactivées par défaut. Les jetons vont dans le trousseau, jamais dans la base ni dans un fichier.")
+            Text("Notion reçoit une page par session : rétrospective à la demande, et, si tu l'actives, le miroir tenu à jour après chaque journal. Le jeton va dans le trousseau, jamais dans la base ni dans un fichier.")
                 .font(Typo.secondary).foregroundStyle(.secondary)
-            ForEach(Array(m.items.enumerated()), id: \.offset) { _, d in
+            ForEach(Array(m.items.filter { kinds.contains($0["destination"]?.stringValue ?? "") }.enumerated()), id: \.offset) { _, d in
                 let dest = d["destination"]?.stringValue ?? ""
                 Section("\(d["label"]?.stringValue ?? dest) : \(d["content"]?.stringValue ?? "")") {
                     Toggle("Activer", isOn: Binding(get: { d["enabled"]?.boolValue ?? false }, set: { on in
                         Task { await model.act("dest.set", ["destination": .string(dest), "enabled": .bool(on)]); m.load(model) }
                     }))
-                    // Miroirs du schéma de cc-notion-logger : montrés en mode avancé, ou s'ils sont déjà activés.
-                    if dest == "notion", AdvancedFeatures.enabled || d["journal_sync"]?.boolValue == true || d["layout_sync"]?.boolValue == true {
+                    // Miroir Notion : titre, résumé, journal et points ouverts après chaque journal, et disposition iTerm.
+                    if dest == "notion" {
                         Toggle("Recopier Title, Summary, Journal et Open items après chaque journal", isOn: Binding(
                             get: { d["journal_sync"]?.boolValue ?? false }, set: { on in
                                 Task { await model.act("dest.set", ["destination": .string(dest), "journal_sync": .bool(on)]); m.load(model) }
@@ -273,23 +278,13 @@ struct DestinationsSettings: View {
                     HStack {
                         Button("Enregistrer") { for f in Self.fields[dest] ?? [] { save(dest, f.0) } }
                         Button("Tester la connexion") { test(dest) }
-                        if dest == "notion" && AdvancedFeatures.enabled {
-                            Button("Reprendre de cc-notion-logger") {
-                                Task {
-                                    if let r = await model.act("dest.import_notion", [:], onRefused: { m.results[dest] = $0 }) {
-                                        m.results[dest] = r["detail"]?.stringValue
-                                        m.values = [:]
-                                        m.load(model)
-                                    }
-                                }
-                            }
-                        }
                     }
                     let miss = d["missing"]?.stringArray ?? []
                     if !miss.isEmpty { Text("À régler : \(miss.joined(separator: ", "))").font(Typo.secondary).foregroundStyle(.secondary) }
                     if let r = m.results[dest] { Text(r).font(Typo.secondary).foregroundStyle(.secondary).textSelection(.enabled) }
                 }
             }
+            WebhookSettingsSection()
         }
         .formStyle(.grouped)
         .onAppear { m.load(model) }

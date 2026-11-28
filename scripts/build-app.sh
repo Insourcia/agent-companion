@@ -74,12 +74,26 @@ for p in agcod agco AgtApp; do
 done
 echo "› architectures : $(lipo -archs "$BIN/agco")"
 
+# Nœud pair à pair (Go, module node/, binaire agco-node) : même jeu d'architectures, version de l'app. agcod le lance
+# depuis Contents/Helpers. CGO_ENABLED=0 : un binaire statique, sans Xcode.
+command -v go >/dev/null || { echo "✗ go absent : il compile le nœud pair à pair (brew install go)" >&2; exit 1; }
+slices=()
+for a in $ARCHS; do
+  goarch=$a; [[ $a == x86_64 ]] && goarch=amd64
+  echo "› go build agco-node ($goarch)"
+  (cd node && CGO_ENABLED=0 GOOS=darwin GOARCH=$goarch go build -trimpath \
+    -ldflags "-s -w -X agentcompanion/node/internal/version.Node=$VERSION" -o "$ROOT/$BIN/agco-node-$goarch" ./cmd/agco-node)
+  slices+=("$BIN/agco-node-$goarch")
+done
+lipo -create "${slices[@]}" -output "$BIN/agco-node"
+trash "${slices[@]}"
+
 echo "› assemblage de $OUT"
 [[ -e "$OUT" ]] && trash "$OUT"
 mkdir -p "$OUT/Contents/MacOS" "$OUT/Contents/Helpers" "$OUT/Contents/Library/LaunchAgents" "$OUT/Contents/Resources" \
   "$OUT/Contents/Frameworks"
 cp "$BIN/AgtApp" "$OUT/Contents/MacOS/AgentCompanion"
-cp "$BIN/agcod" "$BIN/agco" "$OUT/Contents/Helpers/"
+cp "$BIN/agcod" "$BIN/agco" "$BIN/agco-node" "$OUT/Contents/Helpers/"
 # Sparkle (mises à jour) : le framework universel de l'artefact SwiftPM, sans ses services XPC, qui ne servent qu'aux
 # apps sous bac à sable. L'exécutable le cherche dans Contents/Frameworks.
 rsync -a --exclude XPCServices "$SPARKLE/Sparkle.xcframework/macos-arm64_x86_64/Sparkle.framework" "$OUT/Contents/Frameworks/"
@@ -112,6 +126,13 @@ install -m 0644 THIRD_PARTY_NOTICES.md "$LIC/"
 install -m 0644 .build/checkouts/GRDB.swift/LICENSE "$LIC/GRDB.swift-LICENSE"
 install -m 0644 .build/checkouts/swift-argument-parser/LICENSE.txt "$LIC/swift-argument-parser-LICENSE.txt"
 install -m 0644 "$SPARKLE/LICENSE" "$LIC/Sparkle-LICENSE"
+# Licences des modules Go compilés dans le nœud (libp2p et ses dépendances) : un module sans licence arrête le build.
+(cd node && go list -deps -f '{{with .Module}}{{if not .Main}}{{.Path}}|{{.Dir}}{{end}}{{end}}' ./cmd/agco-node) | sort -u |
+  while IFS='|' read -r mod dir; do
+    f=$(ls "$dir" 2>/dev/null | grep -iE '^(LICEN[CS]E|COPYING)' | head -1)
+    [[ -n $f ]] || { echo "✗ licence introuvable pour le module Go $mod" >&2; exit 1; }
+    install -m 0644 "$dir/$f" "$LIC/go-${mod//\//_}-LICENSE"
+  done
 # Binaires NATS (jalon 5) : copiés seulement s'ils ont été téléchargés dans build/vendor/, et jamais sans leur licence.
 for b in nats nats-server; do
   if [[ -x build/vendor/$b ]]; then

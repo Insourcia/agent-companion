@@ -19,6 +19,7 @@ enum Services {
         let svc = IngestService(ingester: ingester)
         ingest = svc
         d.ingestStatus = { svc.currentStatus() }
+        startEvents(d)
         let interval = Double(ProcessInfo.processInfo.environment["AGT_SCAN_INTERVAL"] ?? "") ?? 60
         svc.start(scanInterval: interval)
         startLifecycle(d, ingest: svc)
@@ -33,6 +34,8 @@ enum Services {
         registerHookMethods(d)
         registerRoomInboxMethods(d)
         startMCPBridge(d)
+        wireEventSources(d)
+        startPair(d)
 
         d.server.register("daemon.reindex") { p in
             let sid = try p?["session"]?.stringValue.map { try d.resolveSession($0) }

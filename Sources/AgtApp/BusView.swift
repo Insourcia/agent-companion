@@ -167,8 +167,8 @@ struct BusView: View {
 
     // MARK: État vide (document UX §5)
 
-    /// Bus d'équipe (`~/.agent-bus`) : mentionné seulement s'il en existe un ou en mode avancé.
-    var showTeam: Bool { AdvancedFeatures.enabled || !model.busInfos.filter { !$0.local }.isEmpty }
+    /// Bus d'équipe : mentionné seulement s'il en existe un.
+    var showTeam: Bool { !model.busInfos.filter { !$0.local }.isEmpty }
 
     var emptyState: some View {
         VStack(spacing: 12) {

@@ -71,6 +71,7 @@ for sig in [SIGTERM, SIGINT] {
         daemon.server.stop()
         Services.bus?.shutdown()
         Services.mcpBridge?.stop()
+        Services.node?.stop()
         exit(0)
     }
     src.resume()

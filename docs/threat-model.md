@@ -70,6 +70,36 @@ The team space assumes a curious server that may also be malicious. Members of a
 - A failure to send a sign-in code is only visible in the server log: the response is the same whether the address is allowed or not.
 - Invitations are capped: 20 per account per hour, 50 open per team, one notice per address per hour.
 
+## In a peer-to-peer team
+
+A team is either a team space (server) or peer-to-peer. A peer-to-peer team has no server: each member's Mac keeps a copy of the signed registry, and the Macs talk to each other through a node (`Contents/Helpers/agco-node`, libp2p) that the daemon starts and stops. The registry, the epoch keys and the envelopes are the same as in the team space.
+
+### The relay
+
+When two Macs cannot reach each other directly, their connection goes through a relay, `relay.agentcompanion.app` by default, which can be replaced in Settings › Team.
+
+- The relay sees peer identifiers, IP addresses, the time and size of the traffic, and which Mac talks to which. It does not see the content: every connection is encrypted end to end between the two nodes (Noise or TLS 1.3), and the relay only passes bytes along.
+- The relay is private. Only the machines on its list can hold a place on it and be reached through it. Anyone can open a circuit to a listed machine, so a Mac that arrives by link does not need to be listed.
+- The relay can refuse to serve or cut a connection. It cannot join a team, read the registry or impersonate a member: a node only admits the peers of the registry, and a member is identified by its peer identifier, which is written in its signed registry entry.
+
+### The invitation link
+
+`agentcompanion://rejoindre` carries the inviter's peer identifier, its relay addresses, an invitation identifier, a single-use secret, the expiry and the team name. It is sent by direct message.
+
+- Whoever has the link can join, under the name of their choice. There is no mailbox to control as in the team space, so the link is the only proof. Send it to one person, over a channel you trust.
+- The secret never travels on the network. The two nodes run SPAKE2 with it, and a relay or an onlooker that records the exchange learns nothing from it. A wrong secret cancels the invitation after three attempts.
+- One use: the first Mac that arrives consumes the link, and a second arrival is refused. The link expires after 7 days by default (30 at most), and can be cancelled at any time. The inviting Mac enforces this on its side, whatever the link says.
+- The arriving device must be the one on the channel: its registry entry must name the peer identifier that ran the exchange. The registry it receives must carry the attestation of that invitation, computed with its secret and covering the new device and its keys, otherwise it is refused.
+- The inviting Mac shows the arrival with the chosen name and the name of the Mac. A member who should not be there is removed in one gesture, which opens a new epoch.
+- While a link is open, the inviting node accepts connections from unknown peers. Those peers are only served the pairing protocol until they are admitted.
+- Only an admin can invite, and the inviting Mac must be online when the link is used.
+
+### What it does not solve yet
+
+- A Mac learns about a new member only from the Mac that admitted it. Spreading the registry to the other members, and handing them the keys of a new epoch after a removal, come with the team bus.
+- One device per person, and a name cannot be changed once chosen.
+- The node is built from Go modules (`docs/dependencies.md`). One of them, go-yamux, is under MPL-2.0.
+
 ## What has not been done
 
 - No independent audit. The security review of November 2026 was carried out by the authors.

@@ -13,7 +13,25 @@ struct EquipeData {
     var cardsEnabled = false
     /// Bus de l'espace coupés (`bus.espace.off`).
     var messagesOff: Set<String> = []
+    /// Ce Mac en pair à pair : nœud, relais (`pair.status`).
+    var pair: PairStatus?
     var loaded = false
+}
+
+/// Ce que `pair.status` dit du nœud de ce Mac, en plus de la forme d'un espace.
+struct PairStatus: Decodable {
+    var pair: String?
+    var relais: [String]
+    var node: Node
+
+    struct Node: Decodable {
+        var disponible: Bool
+        var en_marche: Bool
+        var erreur: String?
+        var relais: [Relay]?
+        var connectes: Int?
+    }
+    struct Relay: Decodable { var id: String; var reserve: Bool }
 }
 
 /// Équipe choisie : un serveur et une équipe de ce serveur.
@@ -22,6 +40,8 @@ struct TeamRef: Hashable {
     var team: String
     var key: String { server + " " + team }
     var bus: String { "espace-" + team }
+    /// Équipe en pair à pair : sans serveur, ses appels passent par `pair.*`.
+    var isPair: Bool { server == PairTeam.server }
 }
 
 /// Réglages › Équipe : une seule entrée pour rejoindre, inviter, régler les fonctions et vérifier la sécurité.
@@ -153,7 +173,10 @@ struct EquipeView: View {
                 Spacer()
                 Button("Rejoindre ou créer une équipe…") { addingTeam = true }.buttonStyle(.link)
             }
-            if let s {
+            if let s, ref.isPair {
+                Text(L(format: "Pair à pair, sans serveur · toi : %@ · %@", s.email, t?.role == "admin" ? L("admin") : L("membre")))
+                    .font(Typo.secondary).foregroundStyle(.secondary).textSelection(.enabled)
+            } else if let s {
                 Text(L(format: "%@ · connecté en tant que %@ · %@", Espace.host(s.server), s.email,
                        t?.role == "admin" ? L("admin") : L("membre")))
                     .font(Typo.secondary).foregroundStyle(.secondary).textSelection(.enabled)
@@ -168,6 +191,7 @@ struct EquipeView: View {
                 .font(Typo.secondary).foregroundStyle(.secondary)
             Button("Quitter cette équipe", role: .destructive) {
                 guard let s = space(ref) else { return }
+                if ref.isPair { run("pair.equipe.quitter", ["equipe": .string(ref.team)]); return }
                 run("espace.membre.retirer", ["serveur": .string(ref.server), "equipe": .string(ref.team), "compte": .string(s.accountID)])
             }.disabled(busy)
         }
@@ -182,7 +206,7 @@ struct EquipeView: View {
             ForEach(Self.people(st), id: \.compte) { p in
                 HStack(alignment: .firstTextBaseline) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(p.moi ? L(format: "%@ (toi)", p.email) : p.email)
+                        Text(p.moi ? L(format: "%@ (toi)", p.name) : p.name)
                         Text(p.macs.count == 1 ? p.macs[0] : L(format: "%lld Mac : %@", Int64(p.macs.count), p.macs.joined(separator: ", ")))
                             .font(Typo.secondary).foregroundStyle(.secondary)
                     }
@@ -190,7 +214,11 @@ struct EquipeView: View {
                     if p.admin { Text("admin").font(Typo.secondary).foregroundStyle(.secondary) }
                     if admin, !p.moi {
                         Button("Retirer") {
-                            run("espace.membre.retirer", ["serveur": .string(ref.server), "equipe": .string(ref.team), "compte": .string(p.compte)])
+                            if ref.isPair {
+                                run("pair.membre.retirer", ["equipe": .string(ref.team), "compte": .string(p.compte)])
+                            } else {
+                                run("espace.membre.retirer", ["serveur": .string(ref.server), "equipe": .string(ref.team), "compte": .string(p.compte)])
+                            }
                         }.disabled(busy)
                     }
                 }
@@ -205,21 +233,26 @@ struct EquipeView: View {
             ForEach((data.invitations[ref.key] ?? []).filter { admin || $0.mienne }, id: \.id) { inv in
                 HStack(alignment: .firstTextBaseline) {
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(inv.mienne ? L("Un autre de mes Mac") : inv.email)
+                        Text(inv.mienne ? L("Un autre de mes Mac") : (inv.email.isEmpty ? L("Lien d'invitation") : inv.email))
                         Text(Self.invitationLabel(inv)).font(Typo.secondary)
                             .foregroundStyle(inv.statut == .preuve_fausse ? Color.red : Color.secondary)
                     }
                     Spacer()
                     Button("Annuler") {
-                        run("espace.invitation.annuler", ["serveur": .string(ref.server), "equipe": .string(ref.team), "invitation": .string(inv.id)])
+                        if ref.isPair {
+                            run("pair.invitation.annuler", ["equipe": .string(ref.team), "invitation": .string(inv.id)])
+                        } else {
+                            run("espace.invitation.annuler", ["serveur": .string(ref.server), "equipe": .string(ref.team), "invitation": .string(inv.id)])
+                        }
                     }.disabled(busy)
                 }
             }
-            if admin { InviteRow(demoLink: demo?.link) { email, done in invite(ref, email: email, done: done) } }
+            if admin { InviteRow(demoLink: demo?.link, pair: ref.isPair) { email, done in invite(ref, email: email, done: done) } }
         }
     }
 
-    struct Person { var compte: String; var email: String; var admin: Bool; var moi: Bool; var macs: [String] }
+    /// `name` : nom d'affichage en pair à pair, adresse dans un espace.
+    struct Person { var compte: String; var name: String; var admin: Bool; var moi: Bool; var macs: [String] }
 
     static func people(_ st: TeamStatus?) -> [Person] {
         var out: [Person] = []
@@ -228,10 +261,10 @@ struct EquipeView: View {
             if let i = out.firstIndex(where: { $0.compte == d.compte }) {
                 out[i].macs.append(mac); out[i].admin = out[i].admin || d.admin; out[i].moi = out[i].moi || d.moi
             } else {
-                out.append(Person(compte: d.compte, email: d.email ?? d.compte, admin: d.admin, moi: d.moi, macs: [mac]))
+                out.append(Person(compte: d.compte, name: d.personne ?? d.email ?? d.compte, admin: d.admin, moi: d.moi, macs: [mac]))
             }
         }
-        return out.sorted { ($0.moi ? 0 : 1, $0.email) < ($1.moi ? 0 : 1, $1.email) }
+        return out.sorted { ($0.moi ? 0 : 1, $0.name) < ($1.moi ? 0 : 1, $1.name) }
     }
 
     static func invitationLabel(_ inv: PendingInvitation) -> String {
@@ -246,6 +279,20 @@ struct EquipeView: View {
     // MARK: Fonctions
 
     @ViewBuilder func features(_ ref: TeamRef) -> some View {
+        if ref.isPair {
+            Section("Fonctions de l'équipe") { Self.pairSoon }
+        } else {
+            espaceFeatures(ref)
+        }
+    }
+
+    /// Ce qu'une équipe pair à pair n'a pas encore : le bus de l'équipe passe sur le pair à pair à l'étape suivante.
+    static var pairSoon: some View {
+        Text("Messages entre sessions, même sujet, salles, envois de session et kit passeront de Mac à Mac dans une prochaine version. Pour l'instant, une équipe pair à pair réunit ses membres et leurs clés.")
+            .font(Typo.secondary).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+    }
+
+    @ViewBuilder func espaceFeatures(_ ref: TeamRef) -> some View {
         Section("Fonctions de l'équipe") {
             Toggle(isOn: Binding(get: { !data.messagesOff.contains(ref.bus) }, set: { on in
                 if on { data.messagesOff.remove(ref.bus) } else { data.messagesOff.insert(ref.bus) }
@@ -278,7 +325,9 @@ struct EquipeView: View {
     // MARK: Kit
 
     @ViewBuilder func kit(_ ref: TeamRef) -> some View {
-        if demo != nil {
+        if ref.isPair {
+            Section("Kit de l'équipe") { Self.pairSoon }
+        } else if demo != nil {
             Section("Kit de l'équipe") {
                 Text("Aucun kit publié. Publier un dossier : kit.json, CLAUDE.md, settings.json, plugins/<nom>/.")
                     .font(Typo.secondary).foregroundStyle(.secondary)
@@ -292,12 +341,40 @@ struct EquipeView: View {
 
     @ViewBuilder func security(_ ref: TeamRef) -> some View {
         let st = data.status[ref.key], s = space(ref)
-        Section {
-            securityRows(ref, st, s)
-        } footer: {
-            Text("Tout ce qui passe par l'équipe est chiffré par les Mac : le serveur voit qui écrit, quand et combien, jamais quoi.")
-                .font(Typo.secondary).foregroundStyle(.secondary)
+        if ref.isPair {
+            Section {
+                pairSecurityRows(ref, st, s)
+            } footer: {
+                Text("Le registre de l'équipe est signé et copié sur chaque Mac membre. Le relais met les Mac en contact et voit leurs identifiants et adresses IP, jamais le contenu.")
+                    .font(Typo.secondary).foregroundStyle(.secondary)
+            }
+            PairRelaysSection(status: data.pair, demo: demo != nil) { load() }
+        } else {
+            Section {
+                securityRows(ref, st, s)
+            } footer: {
+                Text("Tout ce qui passe par l'équipe est chiffré par les Mac : le serveur voit qui écrit, quand et combien, jamais quoi.")
+                    .font(Typo.secondary).foregroundStyle(.secondary)
+            }
         }
+    }
+
+    @ViewBuilder func pairSecurityRows(_ ref: TeamRef, _ st: TeamStatus?, _ s: EspaceStatus?) -> some View {
+        if let st {
+            LabeledContent("Empreinte de l'équipe") { Text(st.empreinte_equipe).font(Typo.mono).textSelection(.enabled) }
+            LabeledContent("Clé de l'équipe", value: L(format: "époque %lld", Int64(st.epoque)))
+        }
+        if let s {
+            LabeledContent("Ce Mac", value: L(format: "%@ · clés : %@", s.deviceName, EspaceStatus.keysLabel(s.cles)))
+            if let fp = s.empreinte { LabeledContent("Empreinte de ce Mac") { Text(fp).font(Typo.mono).textSelection(.enabled) } }
+        }
+        if let p = data.pair?.pair {
+            LabeledContent("Identifiant de pair") { Text(p).font(Typo.monoSmall).lineLimit(1).truncationMode(.middle).textSelection(.enabled) }
+        }
+        HStack {
+            Spacer()
+            Button("Quitter cette équipe", role: .destructive) { run("pair.equipe.quitter", ["equipe": .string(ref.team)]) }
+        }.disabled(busy)
     }
 
     @ViewBuilder func securityRows(_ ref: TeamRef, _ st: TeamStatus?, _ s: EspaceStatus?) -> some View {
@@ -329,6 +406,15 @@ struct EquipeView: View {
 
     func invite(_ ref: TeamRef, email: String = "", ownMac: Bool = false, done: @escaping (String?) -> Void = { _ in }) {
         guard demo == nil else { return }
+        if ref.isPair {
+            var p: [String: JSONValue] = ["equipe": .string(ref.team)]
+            if !email.isEmpty { p["pour"] = .string(email) }
+            run("pair.inviter", p) { r in
+                done(r["lien"]?.stringValue)
+                if let w = r["avertissement"]?.stringValue { message = w }
+            }
+            return
+        }
         let method = ownMac ? "espace.appareil.ajouter" : "espace.inviter"
         run(method, ["serveur": .string(ref.server), "equipe": .string(ref.team), "email": .string(email)]) { r in
             let s = space(ref)
@@ -361,7 +447,23 @@ struct EquipeView: View {
                 d.spaces = (try? raw["espaces"]?.decode([EspaceStatus].self)) ?? []
             }
             AppUpdater.shared.use(servers: d.spaces.map(\.server))
-            for s in d.spaces {
+            // Équipes pair à pair : le volet les montre comme celles d'un espace, sous une clé de serveur à part.
+            if let raw = try? await model.client.call("pair.status") {
+                d.pair = try? raw.decode(PairStatus.self)
+                if let s = try? raw.decode(EspaceStatus.self), !s.teams.isEmpty {
+                    d.spaces.append(s)
+                    for t in s.teams {
+                        let k = TeamRef(server: s.server, team: t.id).key
+                        do {
+                            d.status[k] = try await model.client.call("pair.equipe.etat", ["equipe": .string(t.id)]).decode(TeamStatus.self)
+                        } catch { d.statusError[k] = "\(error)" }
+                        if let r = try? await model.client.call("pair.equipe.invitations", ["equipe": .string(t.id)]) {
+                            d.invitations[k] = (try? r["invitations"]?.decode([PendingInvitation].self)) ?? []
+                        }
+                    }
+                }
+            }
+            for s in d.spaces where s.server != PairTeam.server {
                 if let r = try? await model.client.call("espace.invitations", ["serveur": .string(s.server)]) {
                     d.received[s.server] = (try? r["invitations"]?.decode([ReceivedInvitation].self)) ?? []
                 }
@@ -392,9 +494,11 @@ struct EquipeView: View {
     }
 }
 
-/// Ligne « Inviter » : une adresse, puis le lien à envoyer, montré une seule fois.
+/// Ligne « Inviter » : une adresse (ou, en pair à pair, pour qui, facultatif), puis le lien à envoyer, montré une
+/// seule fois.
 struct InviteRow: View {
     var demoLink: String?
+    var pair = false
     let invite: (String, @escaping (String?) -> Void) -> Void
     @State private var email = ""
     @State private var link: String?
@@ -403,17 +507,24 @@ struct InviteRow: View {
 
     var body: some View {
         HStack {
-            TextField("Inviter un collègue", text: $email, prompt: Text("prenom@exemple.fr"))
+            if pair {
+                TextField("Inviter un collègue", text: $email, prompt: Text("Pour qui (facultatif, pour t'en souvenir)"))
+            } else {
+                TextField("Inviter un collègue", text: $email, prompt: Text("prenom@exemple.fr"))
+            }
             Button("Créer le lien") {
                 invited = email
                 invite(email) { link = $0; copied = false }
                 email = ""
-            }.disabled(!email.contains("@"))
+            }.disabled(!pair && !email.contains("@"))
         }
         if let l = link ?? demoLink {
             VStack(alignment: .leading, spacing: 6) {
-                Text(L(format: "Envoie ce lien à %@ par message direct (Slack, Telegram…), pas par e-mail. Il sert une fois, pendant 7 jours. Son Mac entre dans l'équipe dès qu'il l'ouvre : le tien donne l'accord tout seul.",
-                       invited.isEmpty ? L("ton collègue") : invited))
+                Text(pair
+                     ? L(format: "Envoie ce lien à %@ par message direct (Slack, Telegram…), jamais dans un canal partagé : il suffit pour entrer. Il sert une fois, pendant 7 jours, et s'annule ici. Son Mac entre dès qu'il l'ouvre, si le tien est allumé : son arrivée s'affiche ici, avec le nom qu'il a choisi.",
+                         invited.isEmpty ? L("ton collègue") : invited)
+                     : L(format: "Envoie ce lien à %@ par message direct (Slack, Telegram…), pas par e-mail. Il sert une fois, pendant 7 jours. Son Mac entre dans l'équipe dès qu'il l'ouvre : le tien donne l'accord tout seul.",
+                         invited.isEmpty ? L("ton collègue") : invited))
                     .font(Typo.secondary).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 HStack(alignment: .top) {
                     Text(l).font(Typo.monoSmall).lineLimit(2).truncationMode(.middle).textSelection(.enabled)
@@ -427,6 +538,66 @@ struct InviteRow: View {
             }
             .padding(8)
             .background(RoundedRectangle(cornerRadius: 6).fill(Color.accentColor.opacity(0.10)))
+        }
+    }
+}
+
+/// Relais du pair à pair : ceux du projet par défaut, ou une liste choisie (relais d'une entreprise).
+struct PairRelaysSection: View {
+    @EnvironmentObject var model: AppModel
+    let status: PairStatus?
+    let demo: Bool
+    let reload: () -> Void
+    @State private var editing = false
+    @State private var draft = ""
+    @State private var message: String?
+
+    var body: some View {
+        Section {
+            if let n = status?.node {
+                LabeledContent("Nœud pair à pair", value: n.en_marche ? L(format: "en marche · %lld Mac joints", Int64(n.connectes ?? 0))
+                                                                      : (n.disponible ? L("arrêté") : L("absent de cette copie de l'app")))
+                if let e = n.erreur, !n.en_marche { Text(e).font(Typo.secondary).foregroundStyle(.orange).textSelection(.enabled) }
+                ForEach(n.relais ?? [], id: \.id) { r in
+                    LabeledContent {
+                        Text(r.reserve ? L("place tenue") : L("sans place")).foregroundStyle(r.reserve ? Color.secondary : Color.orange)
+                    } label: {
+                        Text(r.id).font(Typo.monoSmall).lineLimit(1).truncationMode(.middle)
+                    }
+                }
+            }
+            if editing {
+                TextEditor(text: $draft).font(Typo.monoSmall).frame(minHeight: 60)
+                HStack {
+                    Button("Relais du projet") { save([]) }
+                    Spacer()
+                    Button("Annuler") { editing = false }
+                    Button("Enregistrer") { save(draft.split(whereSeparator: \.isNewline).map(String.init)) }.buttonStyle(.borderedProminent)
+                }
+            } else {
+                HStack {
+                    Text((status?.relais ?? []).isEmpty ? L("Relais du projet (relay.agentcompanion.app)") : L(format: "%lld relais choisis", Int64(status?.relais.count ?? 0)))
+                        .font(Typo.secondary).foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Modifier…") { draft = (status?.relais ?? []).joined(separator: "\n"); editing = true }.buttonStyle(.link).disabled(demo)
+                }
+            }
+            if let message { Text(message).font(Typo.secondary).foregroundStyle(.red).textSelection(.enabled) }
+        } header: {
+            Text("Relais")
+        } footer: {
+            Text("Une adresse par ligne, sous la forme /dns4/relais.exemple.fr/tcp/443/p2p/<identifiant>. Une entreprise peut faire tourner le sien (server/agco-relay). Tous les membres doivent alors l'avoir.")
+                .font(Typo.secondary).foregroundStyle(.secondary)
+        }
+    }
+
+    func save(_ list: [String]) {
+        Task {
+            if await model.act("pair.relais", ["relais": .array(list.map { .string($0) })], onRefused: { message = $0 }) != nil {
+                editing = false
+                message = nil
+                reload()
+            }
         }
     }
 }

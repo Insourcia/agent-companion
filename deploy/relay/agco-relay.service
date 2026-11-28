@@ -1,0 +1,59 @@
+[Unit]
+Description=Agent Companion peer-to-peer relay
+Documentation=https://github.com/Insourcia/agent-companion/blob/main/deploy/relay/README.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+# Relay options (--domain, --allowlist…): /etc/agco-relay/relay.env
+EnvironmentFile=-/etc/agco-relay/relay.env
+ExecStart=/usr/local/bin/agco-relay serve $AGCO_RELAY_OPTIONS
+# Rereads the allowlist without dropping circuits.
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=always
+RestartSec=5
+
+# Throwaway account created by systemd: the relay owns nothing on the machine
+# outside its state directory (/var/lib/agco-relay: identity and certificate).
+DynamicUser=yes
+StateDirectory=agco-relay
+StateDirectoryMode=0700
+ConfigurationDirectory=agco-relay
+UMask=0077
+
+# The only privilege: listening on 443.
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+NoNewPrivileges=yes
+
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+ProcSubset=pid
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged
+SystemCallErrorNumber=EPERM
+# The hosting provider's metadata service (169.254.169.254) stays out of reach.
+IPAddressDeny=link-local
+
+MemoryMax=400M
+TasksMax=256
+LimitNOFILE=8192
+
+[Install]
+WantedBy=multi-user.target

@@ -221,7 +221,7 @@ enum SceneSnapshots {
                 let root: AnyView
                 switch sub[0] {
                 case "fiche", "fiche-etroite", "transcript-etroite": root = AnyView(DetailPane())
-                case "destinations": root = AnyView(DestinationsSettings())
+                case "integrations", "destinations": root = AnyView(DestinationsSettings())
                 case "hibernation": root = AnyView(HibernationSettings())
                 case "equipe", "espace": root = AnyView(EquipeView())
                 // `vue:equipe-demo:<état>` : volet Équipe sur un exemple fictif (EquipeDemo).

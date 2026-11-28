@@ -26,5 +26,9 @@
   </array>
   <key>NSAppleEventsUsageDescription</key>
   <string>Agent Companion pilote iTerm2 pour aller à l'onglet d'une session, en ouvrir un pour la reprendre et restaurer vos onglets après un redémarrage.</string>
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>Agent Companion cherche les Mac de votre équipe sur le réseau local pour les joindre en direct, sans passer par un relais.</string>
+  <key>NSBonjourServices</key>
+  <array><string>_agco-node._udp</string></array>
 </dict>
 </plist>

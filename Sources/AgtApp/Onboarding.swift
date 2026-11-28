@@ -401,24 +401,3 @@ private struct CommandStep: View {
         if let message { Text(message).font(Typo.secondary) }
     }
 }
-
-/// Fonctions propres à une installation qui vient des anciens scripts du mainteneur (imports de `cc-tabs`, miroirs du
-/// logger Notion, comparaison avec Agent Burn, bus d'équipe `~/.agent-bus`). Cachées par défaut, sauf si l'un de
-/// ces outils est présent sur la machine ; Réglages › Démon › « Fonctions avancées » les montre ou les cache.
-enum AdvancedFeatures {
-    static let key = "advancedFeatures"
-
-    static var enabled: Bool {
-        if let v = UserDefaults.standard.object(forKey: key) as? Bool { return v }
-        let v = detected
-        UserDefaults.standard.set(v, forKey: key)
-        return v
-    }
-
-    /// Traces des anciens outils dans le dossier personnel.
-    static var detected: Bool {
-        let home = NSHomeDirectory()
-        return ["/.local/state/cc-tabs", "/.claude/hooks/notion-session-logger/logger.env", "/.agent-bus",
-                "/Library/Application Support/AgentBurn"].contains { FileManager.default.fileExists(atPath: home + $0) }
-    }
-}

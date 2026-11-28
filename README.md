@@ -106,7 +106,7 @@ These are off until you turn them on.
 
 - **Shared MCP servers.** The daemon runs a single copy of a stdio MCP server and serves it to every session, in place of one copy per session. In Tools, enable the bridge and tick a server. Its declaration then goes through the `agco mcp-relais` relay, which is still an ordinary stdio server. A session uses the shared copy when its declaration matches, and runs its own copy otherwise.
 - **Team space.** A server hosted by your team (Docker, in `deploy/`). An admin invites you with a link (`agentcompanion://…`) sent by direct message. You open it in Settings › Team, enter the 6-digit code the server emails you, and the admin's Mac lets you in on its own. Everything that goes through it is end-to-end encrypted by the members' Macs: session cards, messages, the team kit, sessions sent to a colleague, rooms. A session card tells you a colleague is already working on the same topic. It carries the repository, branch, title, a two-sentence redacted summary, changed files, ticket and state, and never the transcript.
-- **Bus and destinations.** The bus lets sessions talk to each other. Destinations send a session summary to Obsidian or Notion.
+- **Bus and Notion.** The bus lets sessions talk to each other. The Notion integration (Settings › Integrations) sends a session retrospective to Notion and can keep a page per session up to date.
 
 ## What the app does without being asked
 
@@ -116,7 +116,7 @@ It reads your usage limits using Claude Code's token. Every 5 minutes it reads t
 
 It watches idle sessions. On a fresh install it records what it would have put to sleep and stops nothing. The report is in Settings › Hibernation.
 
-Everything else waits until you turn it on: automatic hibernation, background session logs (Settings › LLM engine), shared MCP servers, the team space and session cards, the bus, and destinations.
+Everything else waits until you turn it on: automatic hibernation, background session logs (Settings › LLM engine), shared MCP servers, the team space and session cards, the bus, and the Notion integration.
 
 ## Privacy
 

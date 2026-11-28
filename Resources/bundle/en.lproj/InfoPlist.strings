@@ -1,2 +1,3 @@
 /* English interface: this folder declares the localization so that macOS translates system labels. */
 "CFBundleDisplayName" = "Agent Companion";
+"NSLocalNetworkUsageDescription" = "Agent Companion looks for your team's Macs on the local network to reach them directly, without a relay.";

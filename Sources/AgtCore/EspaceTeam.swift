@@ -51,6 +51,8 @@ public struct TeamStatus: Codable, Sendable, Equatable {
         public var id: String
         public var compte: String
         public var email: String?
+        /// Nom d'affichage de la personne (équipe en pair à pair, sans adresse).
+        public var personne: String?
         public var nom: String?
         public var admin: Bool
         public var moi: Bool
@@ -81,6 +83,11 @@ public struct PendingInvitation: Codable, Sendable, Equatable {
     public var empreinte: String?
     /// Invitation à ma propre adresse : c'est l'ajout d'un autre de mes Mac.
     public var mienne: Bool
+
+    public init(id: String, email: String, expire: Int64, statut: Status, appareil: String? = nil, empreinte: String? = nil, mienne: Bool) {
+        self.id = id; self.email = email; self.expire = expire; self.statut = statut
+        self.appareil = appareil; self.empreinte = empreinte; self.mienne = mienne
+    }
 }
 
 public struct ReceivedInvitation: Codable, Sendable, Equatable {
@@ -403,11 +410,11 @@ public final class EspaceTeamClient {
         // L'adresse vient du registre ; le nom du Mac, sans conséquence, du serveur.
         let names = Dictionary(members.flatMap { m in m.devices.map { ($0.device.id, $0.name) } }, uniquingKeysWith: { a, _ in a })
         func row(_ d: RegistryDevice) -> TeamStatus.Device {
-            TeamStatus.Device(id: d.id, compte: d.compte, email: st.emails[d.compte], nom: names[d.id],
+            TeamStatus.Device(id: d.id, compte: d.compte, email: st.emails[d.compte], personne: st.names[d.compte], nom: names[d.id],
                               admin: st.admins.contains(d.compte), moi: d.id == deviceID, empreinte: d.fingerprint)
         }
         let pending = members.first { $0.account == accountID }?.devices.filter { st.devices[$0.device.id] == nil }.map { sd in
-            TeamStatus.Device(id: sd.device.id, compte: accountID, email: nil, nom: sd.name, admin: false, moi: false, empreinte: sd.device.fingerprint)
+            TeamStatus.Device(id: sd.device.id, compte: accountID, email: nil, personne: nil, nom: sd.name, admin: false, moi: false, empreinte: sd.device.fingerprint)
         } ?? []
         return TeamStatus(equipe: team, epoque: st.epoch, empreinte_equipe: st.fingerprint, lisibles: ring.epochs,
                           secours: st.recoveryKey != nil, admin: st.isAdmin(device: deviceID),
