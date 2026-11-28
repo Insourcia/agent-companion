@@ -3,8 +3,8 @@ import AppKit
 import Carbon
 import Foundation
 
-/// Terminal piloté pour ouvrir, retrouver et reprendre les sessions : iTerm2, ou le Terminal de macOS pour qui
-/// n'a pas iTerm. Réglage `terminal.app` : `iterm`, `terminal`, ou automatique (iTerm s'il est installé).
+/// Terminal driven to open, find and resume sessions: iTerm2, or macOS Terminal for those
+/// without iTerm. `terminal.app` setting: `iterm`, `terminal`, or automatic (iTerm if installed).
 public enum TerminalKind: String, Codable, Sendable, CaseIterable {
     case iterm, terminal
 
@@ -22,9 +22,9 @@ public enum TerminalKind: String, Codable, Sendable, CaseIterable {
     public func newTab(command: String) -> String { self == .iterm ? Scripts.newTab(command: command) : TerminalScripts.newTab(command: command) }
 }
 
-/// Pilotage d'un terminal par AppleScript (spec §2.1, depuis le démon) : iTerm2 par défaut, ou Terminal (`kind`).
-/// Le terminal n'est jamais lancé pour une simple lecture, et l'autorisation « Automatisation » n'est
-/// demandée que sur une action explicite (jamais par les boucles de fond).
+/// Driving a terminal through AppleScript (spec §2.1, from the daemon): iTerm2 by default, or Terminal (`kind`).
+/// The terminal is never launched for a mere read, and the "Automation" permission is
+/// only requested on an explicit action (never by background loops).
 public final class ITerm: @unchecked Sendable {
     public static let bundleID = TerminalKind.iterm.bundleID
     public let kind: TerminalKind
@@ -36,7 +36,7 @@ public final class ITerm: @unchecked Sendable {
         public var id: String
         public var tty: String?
         public var name: String?
-        /// Terminal qui porte l'onglet : les identifiants du Terminal de macOS commencent par `terminal-`.
+        /// Terminal holding the tab: macOS Terminal identifiers start with `terminal-`.
         public var kind: TerminalKind { id.hasPrefix("terminal-") ? .terminal : .iterm }
     }
 
@@ -47,28 +47,28 @@ public final class ITerm: @unchecked Sendable {
         queue = DispatchQueue(label: "agcod.applescript.\(kind.rawValue)")
     }
 
-    /// Dernier état d'autorisation lu, et vérification en cours : `AEDeterminePermissionToAutomateTarget` peut
-    /// attendre sans fin (24/11 : les files du relevé et des instantanés y sont restées, puis 64 requêtes du socket
-    /// derrière elles, jusqu'à figer le démon). La vérification tourne donc sur un fil à part, une seule à la fois,
-    /// et l'appelant n'attend qu'un temps borné ; sinon il reçoit le dernier état connu.
+    /// Last permission state read, and check in progress: `AEDeterminePermissionToAutomateTarget` can
+    /// wait forever (24/11: the scan and snapshot queues got stuck in it, then 64 socket requests
+    /// behind them, until the daemon froze). So the check runs on a separate thread, one at a time,
+    /// and the caller only waits a bounded time; otherwise it gets the last known state.
     private let permLock = NSLock()
     private var permCache: (value: Permission, at: Date)?
     private var permInFlight = false
     private var permStartedAt = Date.distantPast
-    /// Durée pendant laquelle un état lu sert sans revérifier (les boucles de fond le demandent toutes les 5 s).
+    /// How long a state read stays valid without rechecking (background loops ask for it every 5 s).
     static let permissionTTL: TimeInterval = 30
 
     public var isRunning: Bool {
         runningOverride ?? !NSRunningApplication.runningApplications(withBundleIdentifier: kind.bundleID).isEmpty
     }
 
-    /// Tests : remplacent l'état lancé et la vérification Apple Events (qu'on ne sait pas figer à la demande).
+    /// Tests: replace the running state and the Apple Events check (which cannot be made to hang on demand).
     var runningOverride: Bool?
     var probe: (@Sendable (_ ask: Bool) -> Permission)?
 
-    /// État de l'autorisation, sans jamais afficher la demande si `ask` est faux. Sans `ask`, rend l'état lu il y a
-    /// moins de 30 s, sinon revérifie en attendant au plus 2 s (au-delà : dernier état connu, ou `unknown`).
-    /// Avec `ask` (action explicite), la demande peut s'afficher : l'attente va jusqu'à 2 min, le temps de répondre.
+    /// Permission state, never showing the prompt if `ask` is false. Without `ask`, returns the state read less
+    /// than 30 s ago, otherwise rechecks, waiting at most 2 s (beyond that: last known state, or `unknown`).
+    /// With `ask` (explicit action), the prompt may show: the wait goes up to 2 min, time to answer.
     public func permission(ask: Bool = false) -> Permission {
         guard isRunning else { return .notRunning }
         if ask { return checkPermission(ask: true, wait: 120) ?? .unknown }
@@ -79,11 +79,11 @@ public final class ITerm: @unchecked Sendable {
         return checkPermission(ask: false, wait: 2) ?? known ?? .unknown
     }
 
-    /// Vérification sur un fil à part, attendue au plus `wait` secondes ; son résultat entre dans le cache même
-    /// s'il arrive après. nil : délai dépassé, ou une vérification sans demande est déjà en cours.
+    /// Check on a separate thread, awaited at most `wait` seconds; its result enters the cache even
+    /// if it arrives later. nil: timeout exceeded, or a check without prompt is already running.
     func checkPermission(ask: Bool, wait: TimeInterval) -> Permission? {
         permLock.lock()
-        // Une vérification restée bloquée plus d'une minute n'empêche pas d'en tenter une autre.
+        // A check stuck for more than a minute does not prevent trying another one.
         if permInFlight && !ask && Date().timeIntervalSince(permStartedAt) < 60 { permLock.unlock(); return nil }
         permInFlight = true
         permStartedAt = Date()
@@ -131,9 +131,9 @@ public final class ITerm: @unchecked Sendable {
             switch self {
             case .notAllowed(let p, let app):
                 switch p {
-                case .notRunning: return L(format: "%@ n'est pas lancé", app)
-                case .denied: return L(format: "Automatisation de %@ refusée (Réglages Système › Confidentialité › Automatisation)", app)
-                default: return L(format: "Automatisation de %@ pas encore autorisée", app)
+                case .notRunning: return L(format: "%@ is not running", app)
+                case .denied: return L(format: "Automation of %@ denied (System Settings › Privacy › Automation)", app)
+                default: return L(format: "Automation of %@ not allowed yet", app)
                 }
             case .script(let m): return "AppleScript : \(m)"
             case .timedOut(let m): return m
@@ -141,9 +141,9 @@ public final class ITerm: @unchecked Sendable {
         }
     }
 
-    /// Exécute un script sur la file AppleScript, par un sous-processus `osascript` limité dans le temps.
-    /// `NSAppleScript` dans le démon lancé par launchd peut attendre sans fin la réponse d'iTerm
-    /// (constaté au jalon 3) ; l'autorisation d'automatisation suit le processus responsable, donc le démon.
+    /// Runs a script on the AppleScript queue, through a time-limited `osascript` subprocess.
+    /// `NSAppleScript` in the daemon launched by launchd can wait forever for iTerm's reply
+    /// (seen at milestone 3); the automation permission follows the responsible process, hence the daemon.
     public func run(_ source: String, timeout: TimeInterval = 15) throws -> String {
         try queue.sync {
             let p = Process()
@@ -159,7 +159,7 @@ public final class ITerm: @unchecked Sendable {
             do { try p.run() } catch { throw Failure.script("osascript : \(error)") }
             input.fileHandleForWriting.write(Data(source.utf8))
             try? input.fileHandleForWriting.close()
-            // Lecture en parallèle : une sortie plus grande que le tampon du tube bloquerait osascript.
+            // Read in parallel: an output larger than the pipe buffer would block osascript.
             var out = Data(), err = Data()
             let readers = DispatchGroup()
             DispatchQueue.global().async(group: readers) { out = output.fileHandleForReading.readDataToEndOfFile() }
@@ -167,7 +167,7 @@ public final class ITerm: @unchecked Sendable {
             if done.wait(timeout: .now() + timeout) == .timedOut {
                 p.terminate()
                 _ = done.wait(timeout: .now() + 2)
-                throw Failure.timedOut(L(format: "%@ n'a pas répondu en %lld s", kind.name, Int64(timeout)))
+                throw Failure.timedOut(L(format: "%@ did not respond within %lld s", kind.name, Int64(timeout)))
             }
             readers.wait()
             if p.terminationStatus != 0 {
@@ -179,20 +179,20 @@ public final class ITerm: @unchecked Sendable {
         }
     }
 
-    /// Exécute un script si l'autorisation est accordée ; sur action explicite (`ask`), la demande peut s'afficher.
+    /// Runs a script if permission is granted; on an explicit action (`ask`), the prompt may show.
     public func runAllowed(_ source: String, ask: Bool, timeout: TimeInterval = 15) throws -> String {
         let p = permission(ask: ask)
         if p == .granted || (ask && p == .unknown) { return try run(source, timeout: timeout) }
         throw Failure.notAllowed(p, app: kind.name)
     }
 
-    /// Liste des onglets du terminal (aucune demande affichée) : vide si le terminal est fermé ou l'autorisation
-    /// refusée ; nil si elle n'a pas pu être lue (autorisation inconnue, script en échec ou trop lent), pour que
-    /// l'appelant garde la liste précédente plutôt que de perdre les onglets.
+    /// List of the terminal's tabs (no prompt shown): empty if the terminal is closed or permission
+    /// denied; nil if it could not be read (permission unknown, script failed or too slow), so that
+    /// the caller keeps the previous list rather than losing the tabs.
     public func sessionsIfAllowed() -> [Tab]? {
         switch permission(ask: false) {
         case .granted:
-            // Lecture de fond : délai court, pour qu'une action de l'utilisateur ne l'attende pas longtemps sur la file.
+            // Background read: short timeout, so that a user action does not wait long for it on the queue.
             guard let out = try? run(kind.listSessions(), timeout: 5) else { return nil }
             return Scripts.parseSessions(out)
         case .unknown: return nil
@@ -200,19 +200,19 @@ public final class ITerm: @unchecked Sendable {
         }
     }
 
-    /// tty de l'onglet au premier plan, quand ce terminal est l'application active ; nil sinon (terminal fermé,
-    /// en arrière-plan, autorisation absente ou réponse trop lente). Jamais de demande d'autorisation.
-    /// Sert à ne pas notifier une session qu'on a sous les yeux, et à savoir qu'un tour fini a été vu.
+    /// tty of the frontmost tab, when this terminal is the active application; nil otherwise (terminal closed,
+    /// in the background, no permission or reply too slow). Never asks for permission.
+    /// Used to avoid notifying about a session the user is looking at, and to know that a finished turn was seen.
     public func frontTTY() -> String? {
         guard isRunning, Self.frontmostBundleID() == kind.bundleID, permission(ask: false) == .granted,
               let out = try? run(kind == .iterm ? Scripts.frontTTY : TerminalScripts.frontTTY, timeout: 2) else { return nil }
         return out.isEmpty ? nil : out
     }
 
-    /// Application au premier plan, d'après la première fenêtre normale de la liste des fenêtres à l'écran (de
-    /// devant vers l'arrière). Aucune autorisation, aucun Apple Event : le démon s'en sert pour ne lancer
-    /// `osascript` que si un terminal est devant. `NSWorkspace.frontmostApplication` n'est pas fiable dans un
-    /// démon sans boucle d'événements d'application.
+    /// Frontmost application, from the first normal window in the on-screen window list (front
+    /// to back). No permission, no Apple Event: the daemon uses it to run `osascript` only
+    /// when a terminal is in front. `NSWorkspace.frontmostApplication` is not reliable in a
+    /// daemon without an application event loop.
     public static func frontmostBundleID() -> String? {
         guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else { return nil }
         for w in list where (w[kCGWindowLayer as String] as? Int) == 0 {
@@ -227,14 +227,14 @@ public final class ITerm: @unchecked Sendable {
     }
 }
 
-/// Textes AppleScript. Séparés pour que le CLI puisse les exécuter lui-même par `osascript` quand le
-/// démon n'a pas encore l'autorisation (repli noté dans docs/ecarts-spec.md).
+/// AppleScript sources. Kept separate so that the CLI can run them itself through `osascript` when the
+/// daemon does not have permission yet (fallback noted in docs/ecarts-spec.md).
 public enum Scripts {
-    /// `tab` désigne la classe d'onglet d'iTerm dans le bloc `tell` : le séparateur passe par une variable.
-    /// Propriétés lues en bloc, une liste par fenêtre (`… of every session of every tab of w`) : un aller-retour
-    /// Apple Event par propriété et par onglet prenait 4 à 9 s avec une soixantaine d'onglets, et tout ce qui
-    /// attend le relevé des sessions vivantes (ouvrir, réveiller, endormir, les salles) restait bloqué derrière.
-    /// Une fenêtre sans onglet lisible (fenêtre de profil, préférences) est sautée.
+    /// `tab` denotes iTerm's tab class inside the `tell` block: the separator goes through a variable.
+    /// Properties read in bulk, one list per window (`… of every session of every tab of w`): one Apple Event
+    /// round trip per property and per tab took 4 to 9 s with about sixty tabs, and everything that
+    /// waits for the live session scan (open, wake, sleep, rooms) stayed blocked behind it.
+    /// A window with no readable tab (profile window, preferences) is skipped.
     public static let listSessions = """
     set sep to ASCII character 9
     tell application "iTerm2"
@@ -272,7 +272,7 @@ public enum Scripts {
         "\"" + s.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"") + "\""
     }
 
-    /// tty de la session active de la fenêtre active, si iTerm est l'application au premier plan (sinon vide).
+    /// tty of the active session of the active window, if iTerm is the frontmost application (empty otherwise).
     public static let frontTTY = """
     tell application "iTerm2"
       if not frontmost then return ""
@@ -280,7 +280,7 @@ public enum Scripts {
     end tell
     """
 
-    /// Met au premier plan l'onglet qui porte la session iTerm `id`.
+    /// Brings to the front the tab holding iTerm session `id`.
     public static func focus(sessionID id: String) -> String {
         """
         tell application "iTerm2"
@@ -302,7 +302,7 @@ public enum Scripts {
         """
     }
 
-    /// Met au premier plan la session iTerm dont le tty est `tty`.
+    /// Brings to the front the iTerm session whose tty is `tty`.
     public static func focus(tty: String) -> String {
         """
         tell application "iTerm2"
@@ -324,8 +324,8 @@ public enum Scripts {
         """
     }
 
-    /// Tape un texte sans Entrée dans l'onglet du tty, seulement s'il est revenu à l'invite du shell
-    /// (`is at shell prompt` exige l'intégration shell d'iTerm), comme `ccsleep`.
+    /// Types text without Enter into the tty's tab, only if it is back at the shell prompt
+    /// (`is at shell prompt` requires iTerm's shell integration), like `ccsleep`.
     public static func typeAtPrompt(tty: String, text: String) -> String {
         """
         tell application "iTerm2"
@@ -345,7 +345,7 @@ public enum Scripts {
         """
     }
 
-    /// Ouvre un onglet (dans la fenêtre courante, ou une nouvelle fenêtre) et y lance ou tape une commande.
+    /// Opens a tab (in the current window, or a new window) and runs or types a command in it.
     public static func newTab(command: String, execute: Bool = true) -> String {
         """
         tell application "iTerm2"
@@ -365,11 +365,11 @@ public enum Scripts {
     }
 }
 
-/// Textes AppleScript du Terminal de macOS. Mêmes sorties que `Scripts` pour iTerm : `focus` rend « ok » ou
-/// « absent ». Terminal n'a ni sessions dans les onglets ni « invite du shell » : pas de `typeAtPrompt`, et un
-/// nouvel onglet est une nouvelle fenêtre (`do script`), faute d'ouvrir un onglet sans l'accessibilité.
+/// AppleScript sources for macOS Terminal. Same outputs as `Scripts` for iTerm: `focus` returns "ok" or
+/// "absent". Terminal has neither sessions in tabs nor a "shell prompt": no `typeAtPrompt`, and a
+/// new tab is a new window (`do script`), since a tab cannot be opened without accessibility.
 public enum TerminalScripts {
-    /// Même format que `Scripts.listSessions` : fenêtre, onglet, identifiant, tty, titre.
+    /// Same format as `Scripts.listSessions`: window, tab, id, tty, title.
     public static let listSessions = """
     set sep to ASCII character 9
     tell application "Terminal"
@@ -404,7 +404,7 @@ public enum TerminalScripts {
         """
     }
 
-    /// tty de l'onglet choisi de la fenêtre de devant, si Terminal est l'application au premier plan (sinon vide).
+    /// tty of the selected tab of the front window, if Terminal is the frontmost application (empty otherwise).
     public static let frontTTY = """
     tell application "Terminal"
       if not frontmost then return ""

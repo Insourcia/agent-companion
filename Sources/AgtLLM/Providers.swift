@@ -1,17 +1,17 @@
 import AgtCore
 import Foundation
 
-/// Un fournisseur sait exécuter une requête pour un maillon donné (§7.1).
+/// A provider knows how to run a request for a given link (§7.1).
 public protocol LLMProvider: Sendable {
     func complete(_ req: LLMRequest, link: ChainLink) throws -> LLMResponse
 }
 
-/// Configuration lue à chaque exécution (réglages `llm.*` et trousseau).
+/// Configuration read on each run (`llm.*` settings and keychain).
 public struct ProviderConfig: Sendable {
     public var keys: KeyStore
     public var openaiBaseURL: String?
     public var claudePath: String?
-    /// Profils Claude Code actifs : `claude -p` prend celui du maillon, ou le premier.
+    /// Active Claude Code profiles: `claude -p` takes the link's profile, or the first one.
     public var profiles: [(label: String, configDir: String)]
     public var runsDir: URL
     public init(keys: KeyStore, openaiBaseURL: String?, claudePath: String?, profiles: [(label: String, configDir: String)], runsDir: URL) {
@@ -20,7 +20,7 @@ public struct ProviderConfig: Sendable {
 }
 
 public enum Providers {
-    /// Fournisseur réel d'un maillon. Les tests passent leur propre table (fournisseurs simulés, §14).
+    /// Real provider of a link. Tests pass their own table (simulated providers, §14).
     public static func make(_ kind: ProviderKind, config: ProviderConfig) -> LLMProvider {
         switch kind {
         case .openrouter: return OpenAIStyleProvider(kind: .openrouter, baseURL: "https://openrouter.ai/api/v1", keys: config.keys)
@@ -30,7 +30,7 @@ public enum Providers {
         }
     }
 
-    /// Le fournisseur est-il utilisable sans appel (clé présente, binaire trouvé) ?
+    /// Is the provider usable without a call (key present, binary found)?
     public static func configured(_ kind: ProviderKind, config: ProviderConfig) -> Bool {
         switch kind {
         case .openrouter, .anthropic: return config.keys.hasKey(for: kind.rawValue)
@@ -43,10 +43,10 @@ public enum Providers {
 // MARK: HTTP
 
 enum HTTP {
-    /// POST JSON par `/usr/bin/curl`. Sur certains Mac, URLSession n'atteint aucun hôte alors que les sockets BSD
-    /// passent (extension réseau ou VPN qui filtre Network.framework : constaté sur le Mac de développement, voir
-    /// docs/ecarts-spec.md). curl est présent sur tout macOS. Les en-têtes, donc la clé, passent par l'entrée
-    /// standard (`-K -`), jamais par la ligne de commande ; le corps passe par un fichier 600 effacé aussitôt.
+    /// JSON POST through `/usr/bin/curl`. On some Macs, URLSession reaches no host while BSD sockets
+    /// get through (a network extension or VPN filtering Network.framework: seen on the development Mac, see
+    /// docs/ecarts-spec.md). curl ships with every macOS. Headers, and so the key, go through standard
+    /// input (`-K -`), never through the command line; the body goes through a 600 file deleted right away.
     static func post(_ url: URL, headers: [String: String], body: [String: Any], timeout: TimeInterval, cancel: LLMCancel? = nil) throws -> (Int, Data) {
         let payload = try JSONSerialization.data(withJSONObject: body)
         var h = headers
@@ -55,11 +55,11 @@ enum HTTP {
             let r = try Curl.request("POST", url, headers: h, body: payload, timeout: timeout, started: { p in cancel?.watch(p) })
             return (r.status, r.data)
         } catch let e as Curl.NetworkError {
-            throw LLMFailure(.reseau, e.message)
+            throw LLMFailure(.network, e.message)
         }
     }
 
-    /// Classe une réponse HTTP en échec (401/403 clé, 429 quota, 5xx réseau).
+    /// Classifies an HTTP response as a failure (401/403 key, 429 quota, 5xx network).
     static func failure(_ status: Int, _ data: Data, provider: String) -> LLMFailure {
         var detail = ""
         if let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
@@ -68,16 +68,16 @@ enum HTTP {
         }
         detail = String(detail.prefix(160))
         switch status {
-        case 401, 403: return LLMFailure(.cle, "\(provider) : clé refusée (\(status))\(detail.isEmpty ? "" : " — \(detail)")")
-        case 402: return LLMFailure(.quota, "\(provider) : crédit épuisé (402)")
-        case 429: return LLMFailure(.quota, "\(provider) : limite atteinte (429)")
-        case 500...599: return LLMFailure(.reseau, "\(provider) : erreur du service (\(status))")
-        default: return LLMFailure(.reponse, "\(provider) : réponse \(status)\(detail.isEmpty ? "" : " — \(detail)")")
+        case 401, 403: return LLMFailure(.key, L(format: "%@: key refused (%@)%@", provider, "\(status)", detail.isEmpty ? "" : " — \(detail)"))
+        case 402: return LLMFailure(.quota, L(format: "%@: credit used up (402)", provider))
+        case 429: return LLMFailure(.quota, L(format: "%@: limit reached (429)", provider))
+        case 500...599: return LLMFailure(.network, L(format: "%@: service error (%@)", provider, "\(status)"))
+        default: return LLMFailure(.response, L(format: "%@: response %@%@", provider, "\(status)", detail.isEmpty ? "" : " — \(detail)"))
         }
     }
 }
 
-/// OpenRouter et les points d'accès compatibles OpenAI (Ollama…) : `POST /chat/completions`.
+/// OpenRouter and OpenAI-compatible endpoints (Ollama…): `POST /chat/completions`.
 struct OpenAIStyleProvider: LLMProvider {
     let kind: ProviderKind
     let baseURL: String
@@ -85,9 +85,9 @@ struct OpenAIStyleProvider: LLMProvider {
 
     func complete(_ req: LLMRequest, link: ChainLink) throws -> LLMResponse {
         let key = keys.key(for: kind.rawValue)
-        if kind == .openrouter && key == nil { throw LLMFailure(.cle, "OpenRouter : aucune clé dans le trousseau") }
+        if kind == .openrouter && key == nil { throw LLMFailure(.key, L("OpenRouter: no key in the keychain")) }
         guard let url = URL(string: baseURL.trimmingCharacters(in: CharacterSet(charactersIn: "/")) + "/chat/completions") else {
-            throw LLMFailure(.configuration, "\(kind.label) : adresse invalide")
+            throw LLMFailure(.configuration, L(format: "%@: invalid address", kind.label))
         }
         var body: [String: Any] = [
             "model": link.model,
@@ -105,22 +105,22 @@ struct OpenAIStyleProvider: LLMProvider {
         let (status, data) = try HTTP.post(url, headers: headers, body: body, timeout: 900, cancel: req.cancel)
         guard status == 200 else { throw HTTP.failure(status, data, provider: kind.label) }
         guard let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            throw LLMFailure(.reponse, "\(kind.label) : réponse illisible")
+            throw LLMFailure(.response, L(format: "%@: unreadable response", kind.label))
         }
         if let e = o["error"] as? [String: Any] {
-            throw LLMFailure(.reponse, "\(kind.label) : \(String(((e["message"] as? String) ?? "erreur").prefix(160)))")
+            throw LLMFailure(.response, L(format: "%@: %@", kind.label, String(((e["message"] as? String) ?? L("error")).prefix(160))))
         }
         let choice = (o["choices"] as? [[String: Any]])?.first
         let text = ((choice?["message"] as? [String: Any])?["content"] as? String) ?? ""
         let finish = (choice?["finish_reason"] as? String) ?? "?"
         if finish == "length" {
-            // Un modèle qui raisonne peut épuiser max_tokens avant d'écrire la réponse.
+            // A reasoning model can exhaust max_tokens before writing the answer.
             let reasoning = ((choice?["message"] as? [String: Any])?["reasoning"] as? String).map { !$0.isEmpty } ?? false
-            throw LLMFailure(.limite, "\(kind.label) : réponse coupée (max_tokens\(reasoning ? ", épuisé par le raisonnement" : ""))")
+            throw LLMFailure(.rateLimit, reasoning ? L(format: "%@: response cut off (max_tokens, used up by reasoning)", kind.label) : L(format: "%@: response cut off (max_tokens)", kind.label))
         }
         if text.isEmpty {
-            let provider = (o["provider"] as? String).map { ", hébergeur \($0)" } ?? ""
-            throw LLMFailure(.reponse, "\(kind.label) : réponse vide (fin : \(finish)\(provider))")
+            let provider = (o["provider"] as? String).map { L(format: ", host %@", $0) } ?? ""
+            throw LLMFailure(.response, L(format: "%@: empty response (finish: %@%@)", kind.label, finish, provider))
         }
         let usage = o["usage"] as? [String: Any]
         let tin = (usage?["prompt_tokens"] as? Int) ?? 0
@@ -130,13 +130,13 @@ struct OpenAIStyleProvider: LLMProvider {
     }
 }
 
-/// API Anthropic : Messages API en HTTP brut (Swift n'a pas de SDK officiel), version `2026-10-21`.
+/// Anthropic API: Messages API over raw HTTP (Swift has no official SDK), version `2026-10-21`.
 struct AnthropicProvider: LLMProvider {
     let keys: KeyStore
     static let apiVersion = "2026-10-21"
 
     func complete(_ req: LLMRequest, link: ChainLink) throws -> LLMResponse {
-        guard let key = keys.key(for: ProviderKind.anthropic.rawValue) else { throw LLMFailure(.cle, "API Anthropic : aucune clé dans le trousseau") }
+        guard let key = keys.key(for: ProviderKind.anthropic.rawValue) else { throw LLMFailure(.key, L("Anthropic API: no key in the keychain")) }
         let body: [String: Any] = [
             "model": link.model,
             "max_tokens": req.maxOutputTokens,
@@ -145,16 +145,16 @@ struct AnthropicProvider: LLMProvider {
         ]
         let (status, data) = try HTTP.post(URL(string: "https://api.anthropic.com/v1/messages")!,
                                            headers: ["x-api-key": key, "anthropic-version": Self.apiVersion], body: body, timeout: 600, cancel: req.cancel)
-        guard status == 200 else { throw HTTP.failure(status, data, provider: "API Anthropic") }
+        guard status == 200 else { throw HTTP.failure(status, data, provider: L("Anthropic API")) }
         guard let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-            throw LLMFailure(.reponse, "API Anthropic : réponse illisible")
+            throw LLMFailure(.response, L("Anthropic API: unreadable response"))
         }
         let stop = o["stop_reason"] as? String
-        if stop == "refusal" { throw LLMFailure(.refus, "API Anthropic : demande déclinée par le modèle") }
-        if stop == "max_tokens" { throw LLMFailure(.limite, "API Anthropic : réponse coupée (max_tokens)") }
+        if stop == "refusal" { throw LLMFailure(.refusal, L("Anthropic API: request declined by the model")) }
+        if stop == "max_tokens" { throw LLMFailure(.rateLimit, L("Anthropic API: response cut off (max_tokens)")) }
         let text = ((o["content"] as? [[String: Any]]) ?? []).filter { ($0["type"] as? String) == "text" }
             .compactMap { $0["text"] as? String }.joined()
-        if text.isEmpty { throw LLMFailure(.reponse, "API Anthropic : réponse vide") }
+        if text.isEmpty { throw LLMFailure(.response, L("Anthropic API: empty response")) }
         let u = o["usage"] as? [String: Any]
         let tin = ((u?["input_tokens"] as? Int) ?? 0) + ((u?["cache_creation_input_tokens"] as? Int) ?? 0) + ((u?["cache_read_input_tokens"] as? Int) ?? 0)
         let tout = (u?["output_tokens"] as? Int) ?? 0
@@ -163,37 +163,37 @@ struct AnthropicProvider: LLMProvider {
     }
 }
 
-/// `claude -p` sur un profil : consomme l'abonnement du profil ; seuls les tokens sont relevés (§7.1).
+/// `claude -p` on a profile: uses the profile's subscription; only tokens are recorded (§7.1).
 struct ClaudeCLIProvider: LLMProvider {
     let config: ProviderConfig
 
     static func binary(_ configured: String?) -> String? { ClaudeCLI.binary(configured) }
 
     func complete(_ req: LLMRequest, link: ChainLink) throws -> LLMResponse {
-        guard let bin = Self.binary(config.claudePath) else { throw LLMFailure(.configuration, "claude -p : binaire claude introuvable") }
+        guard let bin = Self.binary(config.claudePath) else { throw LLMFailure(.configuration, L("claude -p: claude binary not found")) }
         if let wanted = link.profile {
             guard let profile = config.profiles.first(where: { $0.label == wanted || $0.configDir == wanted }) else {
-                throw LLMFailure(.configuration, "claude -p : profil \(wanted) inconnu ou désactivé")
+                throw LLMFailure(.configuration, L(format: "claude -p: profile %@ unknown or disabled", wanted))
             }
             return try complete(req, link: link, bin: bin, profile: profile)
         }
-        // Sans profil imposé : le plus récemment actif, puis les suivants si un profil n'est pas connecté.
-        guard !config.profiles.isEmpty else { throw LLMFailure(.configuration, "claude -p : aucun profil actif") }
+        // No forced profile: the most recently active one, then the next ones if a profile is not signed in.
+        guard !config.profiles.isEmpty else { throw LLMFailure(.configuration, L("claude -p: no active profile")) }
         var skipped: [String] = []
         for profile in config.profiles {
-            do { return try complete(req, link: link, bin: bin, profile: profile) } catch let f as LLMFailure where f.kind == .cle {
+            do { return try complete(req, link: link, bin: bin, profile: profile) } catch let f as LLMFailure where f.kind == .key {
                 skipped.append(profile.label)
             }
         }
-        throw LLMFailure(.cle, "claude -p : aucun profil connecté (\(skipped.joined(separator: ", ")))")
+        throw LLMFailure(.key, L(format: "claude -p: no signed-in profile (%@)", skipped.joined(separator: ", ")))
     }
 
     func complete(_ req: LLMRequest, link: ChainLink, bin: String, profile: (label: String, configDir: String)) throws -> LLMResponse {
         try FileManager.default.createDirectory(at: config.runsDir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         let p = Process()
         p.executableURL = URL(fileURLWithPath: bin)
-        // Cwd dédié : l'ingesteur ignore ce projet (§7.4). Sans persistance, sans outils, sans MCP, et sans
-        // réglages utilisateur, donc sans hooks (pas de ligne Notion, pas de message du bus consommé).
+        // Dedicated cwd: the ingester ignores this project (§7.4). No persistence, no tools, no MCP, and no
+        // user settings, hence no hooks (no Notion row, no bus message consumed).
         p.currentDirectoryURL = config.runsDir
         p.arguments = ["-p", "--output-format", "json", "--model", link.model, "--no-session-persistence",
                        "--strict-mcp-config", "--setting-sources", "", "--system-prompt", req.system, "--tools", ""]
@@ -202,7 +202,7 @@ struct ClaudeCLIProvider: LLMProvider {
         p.standardOutput = out; p.standardError = err; p.standardInput = input
         try p.run()
         req.cancel?.watch(p)
-        // Écriture et lecture en parallèle : une entrée de plusieurs Mo remplirait le tube.
+        // Write and read in parallel: an input of several MB would fill the pipe.
         let writer = DispatchQueue.global()
         let payload = Data(req.user.utf8)
         writer.async {
@@ -221,11 +221,11 @@ struct ClaudeCLIProvider: LLMProvider {
         g.wait()
         guard let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
             let e = String(decoding: errData, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-            throw Self.classify(e.isEmpty ? "sortie illisible (code \(p.terminationStatus))" : String(e.prefix(200)), profile: profile.label)
+            throw Self.classify(e.isEmpty ? L(format: "unreadable output (code %@)", "\(p.terminationStatus)") : String(e.prefix(200)), profile: profile.label)
         }
         let result = (o["result"] as? String) ?? ""
         if (o["is_error"] as? Bool) == true || result.isEmpty {
-            throw Self.classify(result.isEmpty ? ((o["subtype"] as? String) ?? "erreur") : String(result.prefix(200)), profile: profile.label)
+            throw Self.classify(result.isEmpty ? ((o["subtype"] as? String) ?? L("error")) : String(result.prefix(200)), profile: profile.label)
         }
         let u = o["usage"] as? [String: Any]
         let tin = ((u?["input_tokens"] as? Int) ?? 0) + ((u?["cache_creation_input_tokens"] as? Int) ?? 0) + ((u?["cache_read_input_tokens"] as? Int) ?? 0)
@@ -237,10 +237,10 @@ struct ClaudeCLIProvider: LLMProvider {
     static func classify(_ msg: String, profile: String) -> LLMFailure {
         let m = msg.lowercased()
         if m.contains("limit") || m.contains("quota") || m.contains("usage") && m.contains("reach") {
-            return LLMFailure(.quota, "quota \(profile) épuisé")
+            return LLMFailure(.quota, L(format: "%@ quota used up", profile))
         }
-        if m.contains("login") || m.contains("auth") || m.contains("credential") { return LLMFailure(.cle, "claude -p \(profile) : connexion requise") }
-        return LLMFailure(.reponse, "claude -p \(profile) : \(msg)")
+        if m.contains("login") || m.contains("auth") || m.contains("credential") { return LLMFailure(.key, L(format: "claude -p %@: sign-in required", profile)) }
+        return LLMFailure(.response, L(format: "claude -p %@: %@", profile, msg))
     }
 
     static func cleanEnvironment(configDir: String) -> [String: String] { ClaudeCLI.cleanEnvironment(configDir: configDir) }

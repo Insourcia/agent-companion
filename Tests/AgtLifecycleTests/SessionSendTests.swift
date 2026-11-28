@@ -4,8 +4,8 @@ import Foundation
 import GRDB
 import Testing
 
-/// Envoi d'une session d'un Mac à l'autre, sans l'espace : deux bacs à sable (expéditeur et collègue), un dépôt
-/// git nu commun comme remote. Seuls la préparation (masquage, repères git) et l'import sont en jeu ici.
+/// Sending a session from one Mac to another, without the space: two sandboxes (sender and colleague), a shared
+/// bare git repo as remote. Only preparation (masking, git markers) and import are exercised here.
 @Suite(.serialized) struct SessionSendTests {
     static func git(_ args: [String], in dir: String) throws {
         let r = Git.run(["-c", "user.name=Essai", "-c", "user.email=essai@exemple.fr", "-c", "init.defaultBranch=main"] + args, in: dir)
@@ -14,7 +14,7 @@ import Testing
 
     @Test func sessionTravelsMaskedAndResumesInTheColleaguesClone() throws {
         let sender = try LSandbox(), colleague = try LSandbox()
-        // Dépôt de l'expéditeur, poussé sur un remote nu partagé, avec une branche de travail.
+        // Sender's repo, pushed to a shared bare remote, with a working branch.
         let origin = sender.root.appendingPathComponent("origin.git").path
         try Self.git(["init", "--bare", origin], in: sender.root.path)
         let repo = sender.root.appendingPathComponent("code/projet-essai").path
@@ -37,12 +37,12 @@ import Testing
         try (sender.line("s1", nil, T1, "sous-agent dans \(repo)")).write(to: sub.appendingPathComponent("agent-1.jsonl"), atomically: true, encoding: .utf8)
         try sender.ingester.fullScan()
 
-        // Branche pas encore poussée : signalé, pas de branche à récupérer.
+        // Branch not pushed yet: flagged, no branch to fetch.
         let unpushed = try sender.transfer.prepareSend(T1, maskDoubtful: false)
         #expect(unpushed.git?.upstream == nil && unpushed.session.git?.branch == nil && unpushed.session.git?.pushed == false)
         try Self.git(["push", "-u", "origin", "feature/x"], in: repo)
-        // Branche notée dans le transcript, jamais poussée mais dont le commit est déjà dans main (fusionnée, puis
-        // supprimée du remote) : le collègue récupère main.
+        // Branch noted in the transcript, never pushed but whose commit is already in main (merged, then
+        // deleted from the remote): the colleague fetches main.
         try Self.git(["branch", "fusionnee", "main"], in: repo)
         let merged = try #require(Git.state(of: repo, branch: "fusionnee"))
         #expect(merged.branch == "fusionnee" && merged.upstream == nil && merged.containedIn == "main" && merged.pushed && merged.remoteBranch == "main")
@@ -54,19 +54,19 @@ import Testing
         #expect(s.files.map(\.path).sorted() == ["\(T1).jsonl", "\(T1)/subagents/agent-1.jsonl"])
         #expect(s.files.allSatisfy { !String(decoding: $0.data, as: UTF8.self).contains(token) })
 
-        // Chez le collègue : son clone ailleurs, la branche récupérée, le transcript remappé vers son clone.
+        // On the colleague's side: their clone elsewhere, the branch fetched, the transcript remapped to their clone.
         let clone = colleague.root.appendingPathComponent("Dev/projet-essai").path
         try FileManager.default.createDirectory(atPath: (clone as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
-        // Un remote en chemin local, comme ici, ne se clone pas depuis un envoi (`Git.clone` n'admet que https et ssh).
+        // A remote given as a local path, like here, is not cloned from a send (`Git.clone` only allows https and ssh).
         try Self.git(["clone", origin, clone], in: colleague.root.path)
         let m = try #require(Git.matchingRemote(in: clone, url: s.git!.remote))
         let notes = Git.checkout(branch: "feature/x", remote: m.remote, commit: s.git!.commit, in: m.root)
-        #expect(notes == ["branche feature/x créée depuis origin/feature/x"], "\(notes)")
+        #expect(notes == ["branch feature/x created from origin/feature/x"], "\(notes)")
         #expect(FileManager.default.fileExists(atPath: clone + "/b.txt"))
 
         let r = try colleague.transfer.importSession(s, profile: "p2", root: clone)
         #expect(r.action == "copie" && r.cwd == clone)
-        // Le bac à sable écrit ses lignes avec des « / » échappés : on compare sous la forme lisible.
+        // The sandbox writes its lines with escaped "/": we compare in the readable form.
         func plain(_ u: URL) throws -> String { try String(contentsOf: u, encoding: .utf8).replacingOccurrences(of: "\\/", with: "/") }
         let imported = try plain(colleague.file("p2", T1, cwd: clone))
         #expect(imported.contains("\"cwd\":\"\(clone)\"") && imported.contains("\(clone)/a.txt") && !imported.contains(repo))
@@ -77,11 +77,11 @@ import Testing
         #expect(try colleague.count("SELECT count(*) FROM session_copies WHERE session_id=? AND is_subagent=0", [T1]) == 1)
         #expect(try colleague.transfer.importSession(s, profile: "p2", root: clone).action == "identique")
 
-        // Un envoi forgé qui voudrait écrire hors du dossier projet est refusé.
+        // A forged send that would write outside the project folder is rejected.
         var evil = s
-        evil.files.append(EnvoiFile(path: "../../../.zshrc", data: Data("x".utf8)))
+        evil.files.append(SendFile(path: "../../../.zshrc", data: Data("x".utf8)))
         #expect(throws: AgtError.self) { try colleague.transfer.importSession(evil, profile: "p2", root: clone) }
-        // Un sous-dossier qui sortirait du clone aussi : en remontant, en absolu, ou par un lien posé dans le dépôt.
+        // Likewise a subfolder that would escape the clone: going up, absolute, or through a link placed in the repo.
         try FileManager.default.createSymbolicLink(atPath: clone + "/dehors", withDestinationPath: colleague.root.path)
         for rel in ["../..", "..", "sous/../..", "/tmp", "a\u{7}b", "dehors", "dehors/Library"] {
             var out = s
@@ -102,9 +102,9 @@ import Testing
         try Self.git(["checkout", "-b", "w"], in: b)
         try "local".write(toFile: b + "/g", atomically: true, encoding: .utf8)
         try Self.git(["add", "."], in: b); try Self.git(["commit", "-m", "local"], in: b)
-        #expect(Git.checkout(branch: "w", remote: "origin", commit: nil, in: b) == ["la branche locale w a des commits absents de origin/w : laissée telle quelle"])
+        #expect(Git.checkout(branch: "w", remote: "origin", commit: nil, in: b) == ["the local branch w has commits missing from origin/w: left as is"])
         try Self.git(["checkout", "main"], in: b)
         try "sale".write(toFile: b + "/f", atomically: true, encoding: .utf8)
-        #expect(Git.checkout(branch: "w", remote: "origin", commit: nil, in: b).first?.contains("changer de branche soi-même") == true)
+        #expect(Git.checkout(branch: "w", remote: "origin", commit: nil, in: b).first?.contains("switch branches yourself") == true)
     }
 }

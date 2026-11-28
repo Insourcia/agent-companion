@@ -2,16 +2,16 @@ import AgtCore
 import ArgumentParser
 import Foundation
 
-/// `agco demander` : une question à une session, ouverte, endormie ou ancienne, sans la réveiller ni écrire
-/// dans son transcript (même chose que « Demander à cette session… » dans l'app).
+/// `agco ask`: asks a session a question (open, asleep or old) without waking it up or writing to its
+/// transcript (same as "Ask this session…" in the app).
 struct AskCommand: ParsableCommand {
-    static let configuration = CommandConfiguration(commandName: "demander",
-        abstract: "Pose une question à une session sans la réveiller ni la modifier (aucun outil, réponse depuis son contexte).")
-    @Argument(help: "Session (identifiant ou préfixe), ou @collègue pour la session d'un collègue invitée dans une salle.") var session: String
+    static let configuration = CommandConfiguration(commandName: "ask",
+        abstract: L("Asks a session a question without waking it up or changing it (no tools, answer from its context)."), aliases: ["demander"])
+    @Argument(help: ArgumentHelp(L("Session (ID or prefix), or @colleague for a colleague's session invited into a room."))) var session: String
     @Argument(help: "Question.") var question: String
-    @Option(name: .long, help: "Plafond de la question en dollars au tarif API. Par défaut : 2 $, ou 1,25 × l'estimation pour une grosse session.") var budget: Double?
-    @Flag(name: .long, help: "Afficher l'estimation du coût sans rien poser.") var estimation = false
-    @Option(name: .long, help: "Salle de la session @collègue (par défaut : celle dont cette session est l'animatrice).") var salle: String?
+    @Option(name: .long, help: ArgumentHelp(L("Cap for the question in dollars at API prices. Default: $2, or 1.25 × the estimate for a large session."))) var budget: Double?
+    @Flag(name: .long, help: ArgumentHelp(L("Show the cost estimate without asking anything."))) var estimation = false
+    @Option(name: [.customLong("room"), .customLong("salle")], help: ArgumentHelp(L("Room of the @colleague session (default: the one this session facilitates)."), valueName: "room")) var room: String?
     @OptionGroup var opts: JSONOption
 
     func run() throws {
@@ -27,14 +27,14 @@ struct AskCommand: ParsableCommand {
         let r = daemonCallLong("sessions.ask", .object(p))
         if opts.json { printJSON(r); return }
         print(r["answer"]?.stringValue ?? "")
-        let cost = r["cost_usd"]?.doubleValue.map { String(format: "%.2f $ au tarif API", $0) } ?? "coût inconnu"
+        let cost = r["cost_usd"]?.doubleValue.map { L(format: "$%.2f at API prices", $0) } ?? L("unknown cost")
         print("\n— \(cost), \(Int(r["seconds"]?.doubleValue ?? 0)) s")
     }
 
-    /// Session d'un collègue invitée dans une salle : la question part par l'espace, la réponse revient de son Mac.
+    /// A teammate's session invited into a room: the question goes through the space, the answer comes back from their Mac.
     func askColleague() {
-        var p: [String: JSONValue] = ["a": .string(String(session.dropFirst())), "question": .string(question)]
-        if let salle { p["salle"] = .string(salle) } else if let id = currentSessionID(openReadOnly()) { p["animatrice"] = .string(id) }
+        var p: [String: JSONValue] = ["to": .string(String(session.dropFirst())), "question": .string(question)]
+        if let room { p["room"] = .string(room) } else if let id = currentSessionID(openReadOnly()) { p["animator"] = .string(id) }
         let r = daemonCallLong("rooms.ask.remote", .object(p))
         if opts.json { printJSON(r); return }
         print(r["answer"]?.stringValue ?? "")
@@ -42,9 +42,10 @@ struct AskCommand: ParsableCommand {
 
     static func estimateLine(_ e: JSONValue) -> String {
         let k = (e["context_tokens"]?.intValue ?? 0) / 1000
-        let usd = e["estimate_usd"]?.doubleValue.map { String(format: "%.2f $", $0) } ?? "?"
+        let usd = e["estimate_usd"]?.doubleValue.map { L(format: "$%.2f", $0) } ?? "?"
         let warm = e["warm"]?.boolValue == true
-        return "contexte : \(k) k jetons (\(e["model"]?.stringValue ?? "modèle inconnu")) · "
-            + (warm ? "copie encore en cache : quelques centimes" : "première question : \(usd) au plus au tarif API, les suivantes dans l'heure bien moins")
+        let cost = warm ? L("copy still cached: a few cents")
+            : L(format: "first question: at most %@ at API prices, the next ones within the hour much less", usd)
+        return L(format: "context: %lld k tokens (%@) · %@", k, e["model"]?.stringValue ?? L("unknown model"), cost)
     }
 }

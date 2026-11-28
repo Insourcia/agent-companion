@@ -1,26 +1,26 @@
-// Porté d'Agent Burn (MIT, voir THIRD_PARTY_NOTICES.md) : QuotaChart.swift, style « minimal » du Split Deck.
+// Ported from Agent Burn (MIT, see THIRD_PARTY_NOTICES.md): QuotaChart.swift, "minimal" style of the Split Deck.
 import AgtCore
 import AgtQuota
 import AppKit
 import Charts
 import SwiftUI
 
-/// Courbe d'une fenêtre jusqu'à sa réinitialisation : le relevé (segments droits entre ses changements, où le curseur se pose exactement), le rythme régulier en pointillé
-/// (100 % à l'ouverture, 0 % à la réinitialisation) avec l'écart en vert ou en rouge, la prévision en tirets
-/// jusqu'à « ~X % à la réinitialisation » ou « Vide <heure> », la bande hachurée « Bloqué » entre l'épuisement
-/// projeté et la réinitialisation, et le trait « Maintenant ». Glisser sur la courbe lit une heure donnée.
-/// Après une remise à zéro anticipée, la partie d'avant reste tracée en retrait et le cycle repart de 100 %.
+/// Curve of a window up to its reset: the samples (straight segments between changes, where the cursor lands
+/// exactly), the steady pace as a dotted line (100 % at opening, 0 % at reset) with the gap in green or red, the
+/// forecast as dashes up to "~X % à la réinitialisation" or "Vide <heure>", the hatched "Bloqué" band between the
+/// projected exhaustion and the reset, and the "Maintenant" line. Dragging over the curve reads a given time.
+/// After an early reset, the earlier part stays drawn dimmed and the cycle restarts from 100 %.
 struct QuotaChartView: View {
     @Environment(\.theme) private var theme
     let forecast: QuotaForecast
     let samples: [QuotaSample]
-    /// Relevés d'avant une remise à zéro anticipée ; vide sans remise.
+    /// Samples from before an early reset; empty when there was none.
     var earlier: [QuotaSample] = []
     let tint: Color
     let now: Date
     var height: CGFloat = 150
-    /// Version de la fenêtre de la barre des menus : faute de largeur, les textes du pointillé, de la bande
-    /// « Bloqué » et de la fin projetée se chevauchent ; le verdict au-dessus de la courbe les dit déjà.
+    /// Menu bar window version: for lack of width, the labels of the dotted line, of the "Bloqué" band
+    /// and of the projected end overlap; the verdict above the curve already says it.
     var compact = false
     @State private var selected: Date?
 
@@ -59,7 +59,7 @@ struct QuotaChartView: View {
             cursorMarks
         }
         .chartXScale(domain: domain.lowerBound...domain.upperBound, range: .plotDimension(endPadding: 0))
-        // Marge au-dessus de 100 % pour l'étiquette « Maintenant ».
+        // Margin above 100 % for the "Maintenant" label.
         .chartYScale(domain: 0...100, range: .plotDimension(endPadding: 16))
         .chartXSelection(value: $selected)
         .chartYAxis {
@@ -68,7 +68,7 @@ struct QuotaChartView: View {
                 AxisGridLine(stroke: StrokeStyle(lineWidth: baseline ? 1 : 0.5, dash: baseline ? [] : [3, 5]))
                     .foregroundStyle(baseline ? theme.muted.opacity(0.5) : theme.line)
                 AxisValueLabel {
-                    if let n = value.as(Int.self) { Text("\(n) %").foregroundStyle(theme.muted).monospacedDigit() }
+                    if let n = value.as(Int.self) { Text("\(n)%").foregroundStyle(theme.muted).monospacedDigit() }
                 }
             }
         }
@@ -86,32 +86,32 @@ struct QuotaChartView: View {
         }
         .frame(height: height)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Prévision du quota")
+        .accessibilityLabel("Quota forecast")
         .accessibilityValue(accessibilityValue)
         .help(forecast.rhythm == nil
-              ? "Glisser sur la courbe pour lire ce qui reste à toute heure. La courbe relie les changements du relevé, donné au point près ; elle reste plate pendant une pause. Le pointillé est le rythme régulier jusqu'à la réinitialisation ; les tirets prolongent le rythme observé. La zone est verte quand il reste plus que le rythme régulier, rouge quand il reste moins."
-              : "Glisser sur la courbe pour lire ce qui reste à toute heure. La courbe relie les changements du relevé, donné au point près ; elle reste plate pendant une pause. Le pointillé est le rythme régulier jusqu'à la réinitialisation ; les tirets mènent tout droit à l'épuisement ou à la réinitialisation prévus d'après ton rythme des 14 derniers jours, heure par heure, les jours récents comptant plus. La zone est verte quand il reste plus que le rythme régulier, rouge quand il reste moins.")
+              ? "Drag along the curve to read what is left at any time. The curve joins the changes in the reading, which is given to the nearest point; it stays flat during a break. The dotted line is the steady pace until the reset; the dashes extend the observed pace. The area is green when more is left than the steady pace, red when less is left."
+              : "Drag along the curve to read what is left at any time. The curve joins the changes in the reading, which is given to the nearest point; it stays flat during a break. The dotted line is the steady pace until the reset; the dashes lead straight to the run-out or the reset predicted from your pace over the last 14 days, hour by hour, recent days counting more. The area is green when more is left than the steady pace, red when less is left.")
     }
 
     private var accessibilityValue: String {
-        var parts = [L(format: "%@ restants", reading.value.map(QuotaText.percent) ?? "—")]
+        var parts = [L(format: "%@ left", reading.value.map(QuotaText.percent) ?? "—")]
         if let d = reading.paceDelta { parts.append(QuotaText.pace(d)) }
         if showsForecast {
-            parts.append(runsOut ? L(format: "vide %@", QuotaText.runOut(forecast))
-                                 : L(format: "environ %@ à la réinitialisation", QuotaText.percent(forecast.projectedRemaining)))
+            parts.append(runsOut ? L(format: "empty %@", QuotaText.runOut(forecast))
+                                 : L(format: "about %@ at reset", QuotaText.percent(forecast.projectedRemaining)))
         }
         return parts.joined(separator: ", ")
     }
 
-    /// Hachures entre l'épuisement projeté et la réinitialisation : le temps sans quota.
+    /// Hatching between the projected exhaustion and the reset: the time without quota.
     @ChartContentBuilder private var lockoutBand: some ChartContent {
-        RectangleMark(xStart: .value("Vide", forecast.projectedEnd), xEnd: .value("Réinitialisation", forecast.reset),
-                      yStart: .value("Bas", 0), yEnd: .value("Haut", 100))
+        RectangleMark(xStart: .value("Empty", forecast.projectedEnd), xEnd: .value("Reset", forecast.reset),
+                      yStart: .value("Low", 0), yEnd: .value("High", 100))
             .foregroundStyle(lockoutHatch)
             .annotation(position: .overlay, alignment: .center) {
                 if !compact {
                     VStack(spacing: 2) {
-                        Text("Bloqué").font(.system(size: 11, weight: .semibold))
+                        Text("Blocked").font(.system(size: 11, weight: .semibold))
                         Text(QuotaText.duration(forecast.reset.timeIntervalSince(forecast.projectedEnd))).font(.system(size: 10.5)).monospacedDigit()
                     }
                     .foregroundStyle(theme.bad)
@@ -140,69 +140,69 @@ struct QuotaChartView: View {
     @ChartContentBuilder private var paceBand: some ChartContent {
         ForEach(Array(segments.enumerated()), id: \.offset) { index, segment in
             ForEach(Array(segment.points.enumerated()), id: \.offset) { _, p in
-                AreaMark(x: .value("Date", p.date), yStart: .value("Rythme", p.ideal), yEnd: .value("Relevé", p.recorded),
-                         series: .value("Série", "Écart \(index)"))
+                AreaMark(x: .value("Date", p.date), yStart: .value("Pace", p.ideal), yEnd: .value("Reading", p.recorded),
+                         series: .value("Series", "Gap \(index)"))
                     .foregroundStyle((segment.ahead ? theme.ok : theme.bad).opacity(0.2))
                     .interpolationMethod(.linear)
             }
         }
     }
 
-    /// Rythme régulier du cycle en cours ; avant une remise à zéro anticipée, celui de la fenêtre nominale, en retrait.
+    /// Steady pace of the current cycle; before an early reset, that of the nominal window, dimmed.
     @ChartContentBuilder private var idealLine: some ChartContent {
         if let earlyReset {
             ForEach([domain.lowerBound, earlyReset], id: \.self) { d in
-                LineMark(x: .value("Date", d), y: .value("Reste", forecast.nominalIdealRemaining(at: d)), series: .value("Série", "Rythme d'avant"))
+                LineMark(x: .value("Date", d), y: .value("Left", forecast.nominalIdealRemaining(at: d)), series: .value("Series", "Previous pace"))
                     .foregroundStyle(theme.muted.opacity(0.45))
                     .lineStyle(StrokeStyle(lineWidth: 1, dash: [3, 4]))
             }
         }
         ForEach([forecast.cycleOpen, min(domain.upperBound, forecast.reset)], id: \.self) { d in
-            LineMark(x: .value("Date", d), y: .value("Reste", forecast.idealRemaining(at: d)), series: .value("Série", "Rythme"))
+            LineMark(x: .value("Date", d), y: .value("Left", forecast.idealRemaining(at: d)), series: .value("Series", "Pace"))
                 .foregroundStyle(theme.muted)
                 .lineStyle(StrokeStyle(lineWidth: 1.25, dash: [3, 4]))
         }
     }
 
-    /// Le cycle d'avant la remise à zéro anticipée, en retrait.
+    /// The cycle from before the early reset, dimmed.
     @ChartContentBuilder private var earlierLine: some ChartContent {
         ForEach(Array(drawnEarlier.enumerated()), id: \.offset) { _, p in
-            LineMark(x: .value("Date", p.date), y: .value("Reste", p.remaining), series: .value("Série", "Avant la remise à zéro"))
+            LineMark(x: .value("Date", p.date), y: .value("Left", p.remaining), series: .value("Series", "Before reset"))
                 .foregroundStyle(theme.muted.opacity(0.55))
                 .lineStyle(StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round))
                 .interpolationMethod(.linear)
         }
     }
 
-    /// Repère de la remise à zéro anticipée.
+    /// Marker of the early reset.
     @ChartContentBuilder private func resetMark(_ d: Date) -> some ChartContent {
-        RuleMark(x: .value("Date", d), yStart: .value("Bas", 0), yEnd: .value("Haut", 100))
+        RuleMark(x: .value("Date", d), yStart: .value("Low", 0), yEnd: .value("High", 100))
             .foregroundStyle(theme.muted.opacity(0.55))
             .lineStyle(StrokeStyle(lineWidth: 1, dash: [2, 3]))
             .annotation(position: .bottom, alignment: .trailing, spacing: 2, overflowResolution: .init(x: .fit(to: .chart), y: .disabled)) {
                 if !compact {
-                    Text("remise à zéro \(QuotaText.format(d, "EEE HH:mm"))").font(.system(size: 10)).foregroundStyle(theme.muted).fixedSize()
+                    Text("reset \(QuotaText.format(d, "EEE HH:mm"))").font(.system(size: 10)).foregroundStyle(theme.muted).fixedSize()
                 }
             }
     }
 
-    /// Nomme le pointillé du côté que le relevé laisse libre : il descend vers la droite, donc un texte dessous
-    /// s'étend à gauche et un texte dessus s'étend à droite.
+    /// Labels the dotted line on the side the samples leave free: it slopes down to the right, so a label below
+    /// extends to the left and a label above extends to the right.
     @ChartContentBuilder private var paceLabel: some ChartContent {
         let d = QuotaCurve.paceLabelDate(forecast)
         let ahead = forecast.remaining >= forecast.idealRemaining(at: forecast.observedAt)
-        PointMark(x: .value("Date", d), y: .value("Reste", forecast.idealRemaining(at: d)))
+        PointMark(x: .value("Date", d), y: .value("Left", forecast.idealRemaining(at: d)))
             .symbolSize(0)
             .annotation(position: ahead ? .bottomLeading : .topTrailing, spacing: 2,
                         overflowResolution: .init(x: .fit(to: .chart), y: .fit(to: .chart))) {
-                Text("rythme régulier").font(.system(size: 10)).foregroundStyle(theme.muted).fixedSize()
+                Text("steady pace").font(.system(size: 10)).foregroundStyle(theme.muted).fixedSize()
             }
     }
 
     @ChartContentBuilder private var recordedLine: some ChartContent {
         ForEach(Array(segments.enumerated()), id: \.offset) { index, segment in
             ForEach(Array(segment.points.enumerated()), id: \.offset) { _, p in
-                LineMark(x: .value("Date", p.date), y: .value("Reste", p.recorded), series: .value("Série", "Relevé \(index)"))
+                LineMark(x: .value("Date", p.date), y: .value("Left", p.recorded), series: .value("Series", "Reading \(index)"))
                     .foregroundStyle(tint)
                     .lineStyle(StrokeStyle(lineWidth: 2.25, lineCap: .round, lineJoin: .round))
                     .interpolationMethod(.linear)
@@ -210,28 +210,28 @@ struct QuotaChartView: View {
         }
     }
 
-    /// La prévision : une droite du relevé à l'épuisement ou à la réinitialisation projetés.
+    /// The forecast: a straight line from the samples to the projected exhaustion or reset.
     @ChartContentBuilder private var forecastLine: some ChartContent {
         ForEach([0, 1], id: \.self) { i in
             LineMark(x: .value("Date", i == 0 ? forecast.observedAt : forecast.projectedEnd),
-                     y: .value("Reste", i == 0 ? forecast.remaining : forecast.projectedRemaining),
-                     series: .value("Série", "Prévision"))
+                     y: .value("Left", i == 0 ? forecast.remaining : forecast.projectedRemaining),
+                     series: .value("Series", "Forecast"))
                 .foregroundStyle((runsOut ? theme.bad : tint).opacity(0.85))
                 .lineStyle(StrokeStyle(lineWidth: 1.75, dash: [5, 4]))
         }
     }
 
-    /// Où la prévision arrive : ce qui restera à la réinitialisation, ou l'heure de l'épuisement.
+    /// Where the forecast ends: what will be left at the reset, or the time of exhaustion.
     @ChartContentBuilder private var forecastEnd: some ChartContent {
         let stroke = runsOut ? theme.bad : tint
-        PointMark(x: .value("Date", forecast.projectedEnd), y: .value("Reste", forecast.projectedRemaining))
+        PointMark(x: .value("Date", forecast.projectedEnd), y: .value("Left", forecast.projectedRemaining))
             .symbol {
                 Circle().strokeBorder(stroke, lineWidth: 1.5).background(Circle().fill(theme.panel)).frame(width: 7, height: 7)
             }
             .annotation(position: runsOut ? .topTrailing : forecast.projectedRemaining >= 15 ? .bottomLeading : .topLeading,
                         spacing: 4, overflowResolution: .init(x: .fit(to: .chart), y: .fit(to: .chart))) {
                 if !compact {
-                    Text(runsOut ? "Vide \(QuotaText.runOut(forecast))" : "~\(QuotaText.percent(forecast.projectedRemaining)) à la réinit.")
+                    Text(runsOut ? "Empty \(QuotaText.runOut(forecast))" : "~\(QuotaText.percent(forecast.projectedRemaining)) at reset")
                         .font(.system(size: 11, weight: .semibold)).monospacedDigit()
                         .foregroundStyle(stroke)
                         .fixedSize()
@@ -242,17 +242,17 @@ struct QuotaChartView: View {
     @ChartContentBuilder private var cursorMarks: some ChartContent {
         if domain.contains(cursor) {
             if selected == nil {
-                RuleMark(x: .value("Date", cursor), yStart: .value("Bas", 0), yEnd: .value("Haut", 100))
+                RuleMark(x: .value("Date", cursor), yStart: .value("Low", 0), yEnd: .value("High", 100))
                     .foregroundStyle(tint.opacity(0.5))
                     .lineStyle(StrokeStyle(lineWidth: 1))
                     .annotation(position: .top, spacing: 3, overflowResolution: .init(x: .fit(to: .chart), y: .disabled)) {
-                        Text("Maintenant").font(.system(size: 10, weight: .semibold)).foregroundStyle(tint)
+                        Text("Now").font(.system(size: 10, weight: .semibold)).foregroundStyle(tint)
                     }
             } else {
                 RuleMark(x: .value("Date", cursor)).foregroundStyle(tint.opacity(0.5)).lineStyle(StrokeStyle(lineWidth: 1))
             }
             if let v = reading.value {
-                let point = PointMark(x: .value("Date", cursor), y: .value("Reste", v))
+                let point = PointMark(x: .value("Date", cursor), y: .value("Left", v))
                     .foregroundStyle(reading.projected ? tint.opacity(0.6) : tint)
                     .symbolSize(reading.projected ? 30 : 48)
                 if selected != nil {
@@ -276,7 +276,7 @@ struct QuotaChartView: View {
                 Text("·").foregroundStyle(theme.muted.opacity(0.55))
                 Text(QuotaText.pace(delta)).foregroundStyle(tone)
             }
-            if reading.projected { Text("projeté").foregroundStyle(theme.muted) }
+            if reading.projected { Text("projected").foregroundStyle(theme.muted) }
         }
         .font(.system(size: 11, weight: .medium)).monospacedDigit()
         .padding(.horizontal, 8).padding(.vertical, 4)

@@ -4,8 +4,8 @@ import Foundation
 import GRDB
 import Testing
 
-/// Effort et réflexion de chaque réponse (schéma v21), pour le conseil d'effort repris d'Agent Burn Custom :
-/// relevés à l'ingestion, et complétés après coup pour les réponses déjà indexées. Valeurs inventées.
+/// Effort and thinking of each response (schema v21), for the effort advice taken from Agent Burn Custom:
+/// read at ingestion, and backfilled for responses already indexed. Made-up values.
 @Suite struct EffortTests {
     static func assistant(_ uuid: String, _ sid: String, effort: String?, perTurn: String? = nil, thinking: Int?,
                           ts: String = "2026-11-01T10:00:05.000Z") -> String {
@@ -26,7 +26,7 @@ import Testing
                                 Self.assistant("a2", S1, effort: "low", thinking: nil),
                                 Self.assistant("a3", S1, effort: nil, thinking: nil)])
         try sb.scan()
-        // Comme Agent Burn : `perTurnEffort`, l'effort du tour, passe avant `effort`.
+        // Like Agent Burn: `perTurnEffort`, the turn's effort, takes precedence over `effort`.
         #expect(try sb.count("SELECT count(*) FROM messages WHERE uuid='a1' AND effort='xhigh' AND thinking_tokens=219") == 1)
         #expect(try sb.count("SELECT count(*) FROM messages WHERE uuid='a2' AND effort='low' AND thinking_tokens IS NULL") == 1)
         #expect(try sb.count("SELECT count(*) FROM messages WHERE uuid='a3' AND effort IS NULL AND thinking_tokens IS NULL") == 1,
@@ -43,7 +43,7 @@ import Testing
         try sb.write("p1", S2, [Fx.user("v1", S2, "salut"),
                                 Self.assistant("b1", S2, effort: "high", thinking: 9, ts: "2026-09-01T10:00:05.000Z")])
         try sb.scan()
-        // Comme une base indexée avant v21 : a1, a3 et b1 sans effort ; a2 garde le sien.
+        // Like a database indexed before v21: a1, a3 and b1 without effort; a2 keeps its own.
         try sb.pool.write { try $0.execute(sql: "UPDATE messages SET effort=NULL, thinking_tokens=NULL WHERE uuid IN ('a1', 'a3', 'b1')") }
         try sb.pool.write { try $0.execute(sql: "UPDATE messages SET effort='medium' WHERE uuid='a2'") }
         let now = try #require(ISO8601DateFormatter().date(from: "2026-11-02T00:00:00Z"))

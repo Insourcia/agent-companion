@@ -2,8 +2,8 @@ import AgtCore
 import GRDB
 import SwiftUI
 
-/// Fils du bus (spec §8, document UX §4.6, P10) : sélecteur de bus, état de la connexion, liste des fils,
-/// messages avec leur séquence NATS, Aller à la session, Marquer lu, réponse avec portée.
+/// Bus threads (spec §8, UX document §4.6, P10): bus picker, connection state, thread list,
+/// messages with their NATS sequence, Go to session, Mark as read, reply with scope.
 struct BusThreadRow: Identifiable, Hashable {
     var id: String { "\(bus)|\(thread)" }
     var bus: String
@@ -16,7 +16,7 @@ struct BusThreadRow: Identifiable, Hashable {
     var unread: Int
     var count: Int
 
-    /// Étiquette de la session de ce poste qui a ouvert le fil, tant que le correspondant n'y a pas répondu.
+    /// Label of the session on this machine that opened the thread, until the peer has replied to it.
     var openedBy: String? { BusThreads.ownTag(thread, remote: remote) }
 }
 
@@ -41,14 +41,14 @@ struct BusInfo: Hashable {
     var url: String
     var identity: String
     var scripts: Bool
-    /// Nom montré : l'équipe pour un bus de l'espace, le dossier sinon.
+    /// Displayed name: the team for a space bus, the folder otherwise.
     var label: String
-    /// Équipe de l'espace : chiffré, sans les scripts de `~/.agent-bus`.
-    var espace: Bool
+    /// Space team: encrypted, without the `~/.agent-bus` scripts.
+    var space: Bool
 }
 
 extension AppModel {
-    /// Sort un message envoyé de son fil (`bus.detach`) et ouvre le fil où il est parti.
+    /// Moves a sent message out of its thread (`bus.detach`) and opens the thread it went to.
     func detachBusMessage(bus: String, _ m: BusMessageRow) {
         Task {
             guard let r = try? await client.call("bus.detach", ["bus": .string(bus), "stream": .string(m.stream), "seq": .int(m.seq)]),
@@ -64,7 +64,7 @@ extension AppModel {
                 BusInfo(bus: b["bus"]?.stringValue ?? "?", local: b["local"]?.boolValue == true, enabled: b["enabled"]?.boolValue == true,
                         status: b["status"]?.stringValue ?? "arrete", detail: b["detail"]?.stringValue, url: b["url"]?.stringValue ?? "",
                         identity: b["identity"]?.stringValue ?? "", scripts: b["scripts"]?.boolValue != false,
-                        label: b["label"]?.stringValue ?? b["bus"]?.stringValue ?? "?", espace: b["espace"] != nil)
+                        label: b["label"]?.stringValue ?? b["bus"]?.stringValue ?? "?", space: b["space"] != nil)
             }
             busTeamHome = st["team_home"]?.stringValue ?? "~/.agent-bus"
             if let a = try? await client.call("bus.autoreply.status") {
@@ -78,7 +78,7 @@ extension AppModel {
         refreshTeam()
     }
 
-    /// Réponses automatiques d'une session. Le mode direct passe d'abord par une confirmation (RootView).
+    /// Auto-replies of a session. Direct mode first goes through a confirmation (RootView).
     func setAutoReply(_ s: SessionSummary, _ mode: BusAutoReply.Mode, confirmed: Bool = false) {
         if mode == .direct && !confirmed { confirmDirectReply = s; return }
         Task {
@@ -96,7 +96,7 @@ extension AppModel {
         }
     }
 
-    /// Aller à la session d'un fil : résolution par le démon, puis ouverture comme depuis la liste (P1).
+    /// Go to a thread's session: resolved by the daemon, then opened as from the list (P1).
     func busGo(bus: String, thread: String) {
         Task {
             guard let r = await act("bus.resolve", ["bus": .string(bus), "thread": .string(thread)]),
@@ -107,7 +107,7 @@ extension AppModel {
     }
 
     func showBusThread(bus: String, thread: String) {
-        pane = .fils
+        pane = .threads
         busSelected = bus
         busThreadSelection = "\(bus)|\(thread)"
         AppActivation.bringToFront()
@@ -136,13 +136,13 @@ struct BusView: View {
                         if let sel = model.busThreadSelection, let t = threads.first(where: { $0.id == sel }) {
                             BusThreadDetail(thread: t, info: current)
                         } else {
-                            // Même état vide que la fiche d'une session : un symbole, ce qui manque, comment l'obtenir.
+                            // Same empty state as a session sheet: a symbol, what is missing, how to get it.
                             if threads.isEmpty {
-                                EmptyState(symbol: "bubble.left.and.bubble.right", title: "Aucun fil pour l'instant",
-                                           message: "Les demandes et réponses échangées sur ce bus apparaîtront ici.") { EmptyView() }
+                                EmptyState(symbol: "bubble.left.and.bubble.right", title: "No thread yet",
+                                           message: "Requests and replies exchanged on this bus will appear here.") { EmptyView() }
                             } else {
-                                EmptyState(symbol: "bubble.left.and.text.bubble.right", title: "Aucun fil choisi",
-                                           message: "Choisis un fil dans la liste pour lire ses messages et y répondre.") { EmptyView() }
+                                EmptyState(symbol: "bubble.left.and.text.bubble.right", title: "No thread selected",
+                                           message: "Choose a thread in the list to read its messages and reply.") { EmptyView() }
                             }
                         }
                     }
@@ -153,54 +153,54 @@ struct BusView: View {
         .onAppear { model.refreshBus(); load() }
         .onChange(of: model.lastDataAt) { _, _ in load() }
         .onChange(of: model.busSelected) { _, _ in load() }
-        .confirmationDialog("Lire le bus « \(confirmTeam ?? "") » ?", isPresented: Binding(get: { confirmTeam != nil }, set: { if !$0 { confirmTeam = nil } }),
+        .confirmationDialog("Read the “\(confirmTeam ?? "")” bus?", isPresented: Binding(get: { confirmTeam != nil }, set: { if !$0 { confirmTeam = nil } }),
                             titleVisibility: .visible) {
-            Button("Lire ce bus") {
+            Button("Read this bus") {
                 if let b = confirmTeam { Task { await model.act("bus.enable", ["bus": .string(b), "enabled": true]); model.refreshBus() } }
                 confirmTeam = nil
             }
-            Button("Annuler", role: .cancel) { confirmTeam = nil }
+            Button("Cancel", role: .cancel) { confirmTeam = nil }
         } message: {
-            Text("Le démon suit le flux avec un consommateur éphémère à lui, jamais celui de l'équipe, et ne garde que ce qui t'est adressé, ce que tu envoies et les diffusions. L'envoi passe par agent-bus-say.sh.")
+            Text("The daemon follows the stream with its own ephemeral consumer, never the team's, and only keeps what is addressed to you, what you send and broadcasts. Sending goes through agent-bus-say.sh.")
         }
     }
 
-    // MARK: État vide (document UX §5)
+    // MARK: Empty state (UX document §5)
 
-    /// Bus d'équipe : mentionné seulement s'il en existe un.
+    /// Team bus: mentioned only if one exists.
     var showTeam: Bool { !model.busInfos.filter { !$0.local }.isEmpty }
 
     var emptyState: some View {
         VStack(spacing: 12) {
             Image(systemName: "bubble.left.and.bubble.right").font(.system(size: 34)).foregroundStyle(theme.muted).accessibilityHidden(true)
-            Text("Aucun bus lu").font(Typo.viewTitle)
-            Text(showTeam ? "Les fils du bus montrent les messages entre sessions. Lance un bus local sur ce Mac, ou lis un bus d'équipe déclaré dans \(model.busTeamHome)."
-                          : "Les fils du bus montrent les messages que tes sessions s'envoient. Lance un bus local sur ce Mac pour qu'elles puissent se parler.")
+            Text("No bus read").font(Typo.viewTitle)
+            Text(showTeam ? "Bus threads show the messages between sessions. Start a local bus on this Mac, or read a team bus declared in \(model.busTeamHome)."
+                          : "Bus threads show the messages your sessions send each other. Start a local bus on this Mac so they can talk.")
                 .multilineTextAlignment(.center).foregroundStyle(theme.muted).frame(maxWidth: 460)
             HStack {
-                Button("Lancer un bus local") {
+                Button("Start a local bus") {
                     Task { await model.act("bus.enable", ["bus": "local", "enabled": true]); try? await Task.sleep(for: .seconds(1)); model.refreshBus() }
                 }
                 .disabled(!model.daemonConnected)
-                ForEach(model.busInfos.filter { !$0.local && !$0.espace }, id: \.bus) { b in
-                    Button("Lire ~/.agent-bus (\(b.bus))") { confirmTeam = b.bus }.disabled(!model.daemonConnected)
+                ForEach(model.busInfos.filter { !$0.local && !$0.space }, id: \.bus) { b in
+                    Button("Read ~/.agent-bus (\(b.bus))") { confirmTeam = b.bus }.disabled(!model.daemonConnected)
                 }
-                ForEach(model.busInfos.filter(\.espace), id: \.bus) { b in
-                    Button("Lire « \(b.label) »") {
+                ForEach(model.busInfos.filter(\.space), id: \.bus) { b in
+                    Button("Read “\(b.label)”") {
                         Task { await model.act("bus.enable", ["bus": .string(b.bus), "enabled": true]); model.refreshBus() }
                     }
                     .disabled(!model.daemonConnected)
                 }
             }
             if showTeam && model.busInfos.filter({ !$0.local }).isEmpty {
-                Text("Aucun bus d'équipe trouvé dans \(model.busTeamHome)/buses.").font(Typo.secondary).foregroundStyle(theme.muted)
+                Text("No team bus found in \(model.busTeamHome)/buses.").font(Typo.secondary).foregroundStyle(theme.muted)
             }
         }
         .padding(40)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    // MARK: En-tête
+    // MARK: Header
 
     var header: some View {
         HStack(spacing: 10) {
@@ -213,37 +213,37 @@ struct BusView: View {
                 Image(systemName: ok ? "checkmark.circle.fill" : (c.status == "injoignable" ? "exclamationmark.triangle.fill" : "pause.circle"))
                     .foregroundStyle(ok ? theme.ok : theme.warn).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(ok ? (c.espace ? "Connecté, chiffré · \(c.identity)" : "Connecté · \(c.identity)")
-                         : c.status != "injoignable" ? "Connexion…"
-                         : c.espace ? "Espace injoignable ou registre illisible" : "NATS injoignable : messages relus dans inbox.log et sent.log")
+                    Text(ok ? (c.space ? "Connected, encrypted · \(c.identity)" : "Connected · \(c.identity)")
+                         : c.status != "injoignable" ? "Connecting…"
+                         : c.space ? "Space unreachable or team registry unreadable" : "NATS unreachable: messages reread from inbox.log and sent.log")
                         .font(Typo.secondary).foregroundStyle(theme.text)
                     Text(c.detail.map { "\(c.url) · \($0)" } ?? c.url).font(Typo.monoSmall).foregroundStyle(theme.muted).lineLimit(1)
                 }
                 .accessibilityElement(children: .combine)
             }
             Spacer()
-            Button("Tout marquer lu") {
+            Button("Mark all as read") {
                 if let b = model.busSelected { Task { await model.act("bus.read", ["bus": .string(b)]) } }
             }
             .disabled(threads.allSatisfy { $0.unread == 0 })
             Menu {
                 ForEach(model.busInfos, id: \.bus) { b in
-                    Button(b.enabled ? "Ne plus lire « \(b.label) »" : "Lire « \(b.label) »") {
-                        if !b.enabled && !b.local && !b.espace { confirmTeam = b.bus; return }
+                    Button(b.enabled ? "Stop reading “\(b.label)”" : "Read “\(b.label)”") {
+                        if !b.enabled && !b.local && !b.space { confirmTeam = b.bus; return }
                         Task { await model.act("bus.enable", ["bus": .string(b.bus), "enabled": .bool(!b.enabled)]); model.refreshBus() }
                     }
                 }
                 if !model.busInfos.contains(where: \.local) {
-                    Button("Lancer un bus local") { Task { await model.act("bus.enable", ["bus": "local", "enabled": true]); model.refreshBus() } }
+                    Button("Start a local bus") { Task { await model.act("bus.enable", ["bus": "local", "enabled": true]); model.refreshBus() } }
                 }
             } label: { Image(systemName: "ellipsis.circle") }
             .menuStyle(.borderlessButton).frame(width: 30)
-            .accessibilityLabel("Bus lus")
+            .accessibilityLabel("Buses read")
         }
         .padding(.horizontal, 12).padding(.vertical, 8)
     }
 
-    // MARK: Liste des fils
+    // MARK: Thread list
 
     var threadList: some View {
         List(selection: $model.busThreadSelection) {
@@ -292,9 +292,9 @@ struct BusThreadCell: View {
     }
     var kindLabel: String {
         switch t.kind {
-        case "fichier": return "fichier"
-        case "info": return "info"
-        default: return t.claimedBy != nil ? "demande réclamée" : "demande"
+        case "fichier": return L("file")
+        case "info": return L("info")
+        default: return t.claimedBy != nil ? L("claimed request") : L("request")
         }
     }
 
@@ -307,7 +307,7 @@ struct BusThreadCell: View {
                 HStack {
                     Text(t.remote).font(Typo.body.weight(t.unread > 0 ? .bold : .regular)).foregroundStyle(theme.text)
                     if let tag = t.openedBy {
-                        Text("#\(tag) · sans réponse").font(Typo.monoSmall).foregroundStyle(theme.muted)
+                        Text("#\(tag) · no reply").font(Typo.monoSmall).foregroundStyle(theme.muted)
                     } else {
                         Text("#\(t.thread)").font(Typo.monoSmall).foregroundStyle(theme.muted)
                     }
@@ -315,13 +315,13 @@ struct BusThreadCell: View {
                     Text(Format.ago(t.updatedAt)).font(Typo.monoSmall).foregroundStyle(theme.muted)
                 }
                 Text(t.subject).font(Typo.secondary.weight(t.unread > 0 ? .semibold : .regular)).foregroundStyle(theme.text).lineLimit(2)
-                Text("\(kindLabel) · \(t.count) message\(t.count > 1 ? "s" : "")" + (t.unread > 0 ? " · \(t.unread) non lu\(t.unread > 1 ? "s" : "")" : ""))
+                Text(L(format: "%@ · %lld message%@", kindLabel, t.count, t.count > 1 ? "s" : "") + (t.unread == 1 ? L(" · 1 unread") : t.unread > 1 ? L(format: " · %lld unread", t.unread) : ""))
                     .font(Typo.secondary).foregroundStyle(theme.muted)
             }
         }
         .padding(.vertical, 3)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(t.unread > 0 ? "non lu, " : "")\(kindLabel), \(t.remote), \(t.subject)")
+        .accessibilityLabel("\(t.unread > 0 ? L("unread, ") : "")\(kindLabel), \(t.remote), \(t.subject)")
     }
 }
 
@@ -336,7 +336,7 @@ struct BusThreadDetail: View {
     @State private var sending = false
     @State private var drafting = false
     @State private var outcome: (ok: Bool, text: String)?
-    /// Brouillon rédigé automatiquement à l'arrivée du dernier message (`BusAutoReply`, mode brouillon).
+    /// Draft written automatically when the last message arrives (`BusAutoReply`, draft mode).
     @State private var autoDraft: AutoDraft?
     @State private var autoRunning = false
 
@@ -348,17 +348,17 @@ struct BusThreadDetail: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(thread.subject).font(Typo.viewTitle).foregroundStyle(theme.text).lineLimit(2).textSelection(.enabled)
                     if let tag = thread.openedBy {
-                        Text("Écrit par ta session \(tag) à \(thread.remote) · sans réponse pour l'instant")
+                        Text("Written by your session \(tag) to \(thread.remote) · no reply yet")
                             .font(Typo.secondary).foregroundStyle(theme.muted)
                     } else {
-                        Text("Fil #\(thread.thread) · avec \(thread.remote)" + (thread.claimedBy.map { " · réclamé par \($0.prefix(8))" } ?? ""))
+                        Text(L(format: "Thread #%@ · with %@", thread.thread, thread.remote) + (thread.claimedBy.map { L(format: " · claimed by %@", String($0.prefix(8))) } ?? ""))
                             .font(Typo.secondary).foregroundStyle(theme.muted)
                     }
                 }
                 Spacer()
-                Button("Aller à la session") { model.busGo(bus: thread.bus, thread: thread.thread) }
+                Button("Go to session") { model.busGo(bus: thread.bus, thread: thread.thread) }
                     .disabled(!model.daemonConnected)
-                Button("Marquer lu") { Task { await model.act("bus.read", ["bus": .string(thread.bus), "thread": .string(thread.thread)]) } }
+                Button("Mark as read") { Task { await model.act("bus.read", ["bus": .string(thread.bus), "thread": .string(thread.thread)]) } }
                     .disabled(thread.unread == 0)
             }
             .padding(12)
@@ -384,15 +384,15 @@ struct BusThreadDetail: View {
     var composer: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Text("Répondre à \(thread.remote)").font(Typo.secondary).foregroundStyle(theme.muted)
+                Text("Reply to \(thread.remote)").font(Typo.secondary).foregroundStyle(theme.muted)
                 Spacer()
-                TextField("Portée", text: $scope, prompt: Text("portée (slug, facultatif)")).frame(width: 190)
-                    .accessibilityLabel("Portée de la réponse")
+                TextField("Scope", text: $scope, prompt: Text("scope (slug, optional)")).frame(width: 190)
+                    .accessibilityLabel("Reply scope")
             }
             TextEditor(text: $reply).font(Typo.body).frame(minHeight: 60, maxHeight: 120)
                 .scrollContentBackground(.hidden).background(theme.panel)
                 .overlay(RoundedRectangle(cornerRadius: 6).stroke(theme.line))
-                .accessibilityLabel("Texte de la réponse")
+                .accessibilityLabel("Reply text")
             HStack {
                 if let o = outcome {
                     Image(systemName: o.ok ? "checkmark.circle" : "xmark.octagon").foregroundStyle(o.ok ? theme.ok : theme.bad).accessibilityHidden(true)
@@ -400,15 +400,15 @@ struct BusThreadDetail: View {
                 }
                 Spacer()
                 Text("\(reply.count) / 4000").font(Typo.monoSmall).foregroundStyle(reply.count > 4000 ? theme.bad : theme.muted)
-                Button(drafting ? "Rédaction…" : "Brouillon par la session") { draft() }
-                    .help("La session rattachée au fil rédige une réponse depuis son contexte, sans être réveillée. Rien ne part : tu relis, puis tu envoies.")
+                Button(drafting ? "Drafting…" : "Draft by the session") { draft() }
+                    .help("The session attached to the thread drafts a reply from its context, without being woken up. Nothing is sent: you review, then send.")
                     .disabled(drafting || sending || !model.daemonConnected)
-                Button(sending ? "Envoi…" : "Envoyer") { send() }
+                Button(sending ? "Sending…" : "Send") { send() }
                     .keyboardShortcut(.return, modifiers: [.command])
                     .disabled(sending || reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !model.daemonConnected)
             }
             if info?.scripts == false && info?.local == false {
-                Text("agent-bus-say.sh introuvable : envoi impossible sur ce bus.").font(Typo.secondary).foregroundStyle(theme.bad)
+                Text("agent-bus-say.sh not found: cannot send on this bus.").font(Typo.secondary).foregroundStyle(theme.bad)
             }
         }
         .padding(12)
@@ -418,18 +418,18 @@ struct BusThreadDetail: View {
         HStack(spacing: 8) {
             Image(systemName: autoRunning ? "ellipsis.bubble" : "text.bubble").foregroundStyle(theme.accent).accessibilityHidden(true)
             if let a = autoDraft, !autoRunning {
-                let cost = TaskLabels.cost(a.cost).map { " · " + L(format: "%@ au tarif API", $0) } ?? ""
-                Text("Brouillon automatique de « \(model.session(a.session)?.title ?? String(a.session.prefix(8))) »\(cost)").font(Typo.secondary).foregroundStyle(theme.text)
+                let cost = TaskLabels.cost(a.cost).map { " · " + L(format: "%@ at API prices", $0) } ?? ""
+                Text("Automatic draft from “\(model.session(a.session)?.title ?? String(a.session.prefix(8)))”\(cost)").font(Typo.secondary).foregroundStyle(theme.text)
                 Spacer()
-                Button("Reprendre") {
+                Button("Use") {
                     reply = a.text
-                    outcome = (true, "Brouillon automatique repris : relis-le avant d'envoyer.")
+                    outcome = (true, L("Automatic draft picked up: review it before sending."))
                     mark(a.id, BusAutoReply.Status.used)
                 }
-                .help("Met le brouillon dans la zone de réponse, à la place du texte en cours. Rien ne part.")
-                Button("Écarter") { mark(a.id, BusAutoReply.Status.dismissed) }
+                .help("Puts the draft in the reply box, replacing the current text. Nothing is sent.")
+                Button("Dismiss") { mark(a.id, BusAutoReply.Status.dismissed) }
             } else {
-                Text("La session du fil rédige un brouillon de réponse…").font(Typo.secondary).foregroundStyle(theme.muted)
+                Text("The thread's session is drafting a reply…").font(Typo.secondary).foregroundStyle(theme.muted)
                 Spacer()
             }
         }
@@ -443,7 +443,7 @@ struct BusThreadDetail: View {
         Task { await model.act("bus.autoreply.mark", ["id": .int(id), "status": .string(status)]) }
     }
 
-    /// Brouillon rédigé par la session du fil (`bus.draft`) : il remplace le texte en cours, rien n'est envoyé.
+    /// Draft written by the thread's session (`bus.draft`): it replaces the current text, nothing is sent.
     func draft() {
         drafting = true
         outcome = nil
@@ -453,8 +453,8 @@ struct BusThreadDetail: View {
             drafting = false
             guard let r, let text = r["draft"]?.stringValue else { return }
             reply = text
-            let cost = TaskLabels.cost(r["cost_usd"]?.doubleValue).map { " · " + L(format: "%@ au tarif API", $0) } ?? ""
-            outcome = (true, "Brouillon de la session \((r["session"]?.stringValue ?? "?").prefix(8))\(cost) : relis-le avant d'envoyer.")
+            let cost = TaskLabels.cost(r["cost_usd"]?.doubleValue).map { " · " + L(format: "%@ at API prices", $0) } ?? ""
+            outcome = (true, L(format: "Draft from session %@%@: review it before sending.", String((r["session"]?.stringValue ?? "?").prefix(8)), cost))
         }
     }
 
@@ -464,11 +464,11 @@ struct BusThreadDetail: View {
         var p: [String: JSONValue] = ["bus": .string(thread.bus), "to": .string(thread.remote), "text": .string(reply), "thread": .string(thread.thread)]
         if !scope.isEmpty { p["scope"] = .string(scope) }
         Task {
-            // Le refus du script s'affiche tel quel, sous le champ : le texte reste en place pour être corrigé.
+            // The script's refusal is shown as is, under the field: the text stays in place to be fixed.
             let r = await model.act("bus.send", p, onRefused: { msg in outcome = (false, msg) })
             sending = false
             if let r {
-                outcome = (true, r["output"]?.stringValue ?? "envoyé")
+                outcome = (true, r["output"]?.stringValue ?? L("sent"))
                 reply = ""
             }
         }
@@ -488,7 +488,7 @@ struct BusThreadDetail: View {
                 BusMessageRow(stream: r["stream"], seq: r["seq"], sender: r["sender"] ?? "", recipient: r["recipient"] ?? "", scope: r["scope"],
                               kind: r["kind"] ?? "", ts: r["ts"] ?? 0, text: r["text"] ?? "")
             }
-            // Table absente tant que le démon n'a pas migré : pas de bandeau.
+            // Table missing until the daemon has migrated: no banner.
             let auto = try? await db.read { db -> (AutoDraft?, Bool) in
                 let d = try BusAutoReply.pendingDraft(db, bus: t.bus, thread: t.thread)
                 let running = try Bool.fetchOne(db, sql: "SELECT EXISTS(SELECT 1 FROM bus_autoreplies WHERE bus_id=? AND thread=? AND status=?)",
@@ -525,25 +525,25 @@ struct BusMessageCard: View {
                 Text(m.text).font(Typo.body).foregroundStyle(theme.text).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
             }
             .accessibilityElement(children: .combine)
-            .accessibilityLabel("\(mine ? "envoyé" : "reçu"), de \(m.sender) à \(m.recipient), séquence \(m.seq) : \(m.text)")
-            // Envoi annoncé (session ou fichier) : on le reprend d'ici.
-            if !mine, let ref = EnvoiRef.from(bus: bus, text: m.text) {
-                Button(ref.session ? "Reprendre la session…" : "Enregistrer le fichier…") { model.receiveTarget = ref }
+            .accessibilityLabel("\(mine ? L("sent") : L("received")), from \(m.sender) to \(m.recipient), sequence \(m.seq): \(m.text)")
+            // Announced transfer (session or file): picked up from here.
+            if !mine, let ref = SendRef.from(bus: bus, text: m.text) {
+                Button(ref.session ? "Resume the session…" : "Save the file…") { model.receiveTarget = ref }
                     .themedButton().disabled(!model.daemonConnected)
             }
-            // Invitation dans la salle d'un collègue : elle se traite dans Salles.
+            // Invitation to a colleague's room: handled in Rooms.
             if !mine, bus.hasPrefix("espace-"), RoomRemote.parse(m.text)?.marker.verb == .invitation {
-                Button("Voir l'invitation dans Salles") { model.pane = .salles }.themedButton()
+                Button("See the invitation in Rooms") { model.pane = .rooms }.themedButton()
             }
         }
         .padding(10)
         .contextMenu {
-            // Un message de chez moi rangé dans la conversation d'une autre : on le sort à la main.
+            // A message from my side filed in another conversation: moved out by hand.
             if mine, m.recipient != "all" {
-                Button("Sortir dans un nouveau fil") { model.detachBusMessage(bus: bus, m) }.disabled(!model.daemonConnected)
+                Button("Move to a new thread") { model.detachBusMessage(bus: bus, m) }.disabled(!model.daemonConnected)
             }
         }
-        // En sombre, sans contour : un message reçu en `panel`, le mien un cran au-dessus, pour qu'aucun ne soit un creux.
+        // In dark mode, no border: a received message on `panel`, mine one step above, so neither looks recessed.
         .background(RoundedRectangle(cornerRadius: 8).fill(theme.isDark ? (mine ? theme.raise : theme.panel)
                                                                         : (mine ? theme.panel : theme.side)))
         .overlay(RoundedRectangle(cornerRadius: 8).stroke(theme.cardLine))

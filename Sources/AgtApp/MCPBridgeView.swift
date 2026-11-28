@@ -2,7 +2,7 @@ import AgtCore
 import AppKit
 import SwiftUI
 
-/// État du pont MCP rendu par `mcp.bridge.status`.
+/// MCP bridge state as returned by `mcp.bridge.status`.
 struct MCPBridgeStatus: Decodable {
     var enabled: Bool
     var running: Bool
@@ -16,13 +16,13 @@ struct MCPBridgeStatus: Decodable {
     var relayed: [String]?
     var sync: Sync?
     var sync_available: Bool?
-    /// `fichier` (config_file) ou `profils` (portée utilisateur des profils Claude Code).
+    /// `fichier` (config_file) or `profils` (user scope of the Claude Code profiles).
     var source: String?
     var profiles: [String]?
 
-    /// Où vivent les déclarations, pour les messages.
+    /// Where the declarations live, for messages.
     var place: String {
-        if source == "profils" { return L(format: "les profils Claude Code (%@)", (profiles ?? []).joined(separator: ", ")) }
+        if source == "profils" { return L(format: "the Claude Code profiles (%@)", (profiles ?? []).joined(separator: ", ")) }
         return config_file ?? "~/.claude/mcp-shared.json"
     }
 
@@ -47,7 +47,7 @@ struct MCPBridgeStatus: Decodable {
     }
 }
 
-/// Serveurs MCP que le démon lance une seule fois et sert en HTTP local à toutes les sessions.
+/// MCP servers that the daemon launches only once and serves over local HTTP to all sessions.
 struct MCPBridgeSection: View {
     @Environment(\.theme) private var theme
     @EnvironmentObject var model: AppModel
@@ -55,44 +55,44 @@ struct MCPBridgeSection: View {
     @State private var busy = false
     @State private var message: String?
     @State private var copied: String?
-    /// Bascule à confirmer : (serveur, vers le relais ?).
+    /// Toggle to confirm: (server, to the relay?).
     @State private var confirm: (name: String, relay: Bool)?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text("Serveurs partagés par le démon").font(Typo.section).foregroundStyle(theme.muted)
+                Text("Servers shared by the daemon").font(Typo.section).foregroundStyle(theme.muted)
                 Spacer()
                 if let s = status {
-                    Toggle("Activer le pont", isOn: Binding(get: { s.enabled }, set: { enable($0) }))
+                    Toggle("Enable the bridge", isOn: Binding(get: { s.enabled }, set: { enable($0) }))
                         .toggleStyle(.switch).controlSize(.small).disabled(busy)
                 }
             }
-            Text("Le démon lance une seule copie de chaque serveur coché et la sert à toutes les sessions. Cocher un serveur fait passer sa déclaration par le relais agco mcp-relais : une session utilise la copie partagée quand elle a la même déclaration, et lance sa propre copie sinon (démon arrêté, pont coupé).")
+            Text("The daemon runs a single copy of each checked server and serves it to every session. Checking a server routes its declaration through the agco mcp-relay relay: a session uses the shared copy when its declaration is the same, and runs its own copy otherwise (daemon stopped, bridge off).")
                 .font(Typo.secondary).foregroundStyle(theme.muted).fixedSize(horizontal: false, vertical: true)
             if let message { Text(message).font(Typo.secondary).foregroundStyle(.red).textSelection(.enabled) }
             if let s = status {
                 if let sync = s.sync { syncLine(sync) }
                 if let e = s.error { Text(e).font(Typo.secondary).foregroundStyle(.red).textSelection(.enabled) }
                 if !s.missing.isEmpty {
-                    Text(L(format: "Partagés mais absents du fichier : %@", s.missing.joined(separator: ", ")))
+                    Text(L(format: "Shared but missing from the file: %@", s.missing.joined(separator: ", ")))
                         .font(Typo.secondary).foregroundStyle(theme.warn)
                 }
                 if s.available.isEmpty {
-                    Text(L(format: "Aucun serveur stdio déclaré dans %@.", s.place))
+                    Text(L(format: "No stdio server declared in %@.", s.place))
                         .font(Typo.secondary).foregroundStyle(theme.muted)
                 } else {
                     ForEach(s.available, id: \.self) { name in row(name, s) }
                 }
             } else {
-                Text("Le démon ne répond pas.").font(Typo.secondary).foregroundStyle(theme.muted)
+                Text("The daemon is not responding.").font(Typo.secondary).foregroundStyle(theme.muted)
             }
         }
         .onAppear { load() }
         .onChange(of: model.lastDataAt) { _, _ in load() }
         .confirmationDialog(confirmTitle, isPresented: Binding(get: { confirm != nil }, set: { if !$0 { confirm = nil } }),
                             presenting: confirm) { c in
-            Button(c.relay ? L("Partager par le relais") : L("Rendre la commande d'origine")) { declare(c.name, c.relay) }
+            Button(c.relay ? L("Share through the relay") : L("Restore the original command")) { declare(c.name, c.relay) }
         } message: { c in
             Text(confirmMessage(c))
         }
@@ -100,29 +100,29 @@ struct MCPBridgeSection: View {
 
     var confirmTitle: String {
         guard let c = confirm else { return "" }
-        return c.relay ? L(format: "Faire passer « %@ » par le relais ?", c.name) : L(format: "Rendre à « %@ » sa commande d'origine ?", c.name)
+        return c.relay ? L(format: "Route “%@” through the relay?", c.name) : L(format: "Restore the original command of “%@”?", c.name)
     }
 
     func confirmMessage(_ c: (name: String, relay: Bool)) -> String {
         let place = status?.place ?? "~/.claude/mcp-shared.json"
         if status?.source == "profils" {
             if c.relay {
-                return L(format: "Dans %@, la commande de « %@ » devient agco mcp-relais, qui garde la commande d'origine à la suite. Le changement passe par claude mcp (portée utilisateur). Les sessions déjà ouvertes gardent leur copie jusqu'à leur redémarrage.", place, c.name)
+                return L(format: "In %@, the command of “%@” becomes agco mcp-relay, which keeps the original command after it. The change goes through claude mcp (user scope). Sessions already open keep their own copy until they restart.", place, c.name)
             }
-            return L(format: "Dans %@, « %@ » retrouve sa commande d'origine, par claude mcp : chaque nouvelle session lancera de nouveau sa propre copie.", place, c.name)
+            return L(format: "In %@, “%@” gets its original command back, through claude mcp: each new session will run its own copy again.", place, c.name)
         }
-        let sync = status?.sync_available == true ? L("Les profils Claude Code sont ensuite resynchronisés par claude-mcp-sync.") : ""
+        let sync = status?.sync_available == true ? L("Claude Code profiles are then resynced by claude-mcp-sync.") : ""
         if c.relay {
-            return L(format: "Dans %@, la commande de « %@ » devient agco mcp-relais, qui garde la commande d'origine à la suite. Une copie du fichier (.agt-bak) est gardée avant la première modification. %@ Les sessions déjà ouvertes gardent leur copie jusqu'à leur redémarrage.", place, c.name, sync)
+            return L(format: "In %@, the command of “%@” becomes agco mcp-relay, which keeps the original command after it. A copy of the file (.agt-bak) is kept before the first change. %@ Sessions already open keep their own copy until they restart.", place, c.name, sync)
         }
-        return L(format: "Dans %@, « %@ » retrouve sa commande d'origine : chaque nouvelle session lancera de nouveau sa propre copie. %@", place, c.name, sync)
+        return L(format: "In %@, “%@” gets its original command back: each new session will run its own copy again. %@", place, c.name, sync)
     }
 
     func syncLine(_ sync: MCPBridgeStatus.Sync) -> some View {
         let (text, color): (String, Color) = switch sync.state {
-        case "en_cours": (L("Écriture dans les profils Claude Code en cours…"), theme.muted)
-        case "ok": (L("Profils Claude Code à jour : les nouvelles sessions prennent la nouvelle déclaration."), theme.muted)
-        default: (L(format: "Écriture dans les profils en échec : %@", sync.output ?? "?"), .red)
+        case "in_progress": (L("Updating Claude Code profiles…"), theme.muted)
+        case "ok": (L("Claude Code profiles updated: new sessions pick up the new declaration."), theme.muted)
+        default: (L(format: "Profile update failed: %@", sync.output ?? "?"), .red)
         }
         return Text(text).font(Typo.secondary).foregroundStyle(color).lineLimit(4).textSelection(.enabled)
     }
@@ -139,7 +139,7 @@ struct MCPBridgeSection: View {
                     Text(name).font(Typo.body.weight(.semibold)).foregroundStyle(theme.text)
                 }
                 .toggleStyle(.checkbox).disabled(busy || !s.enabled)
-                if relayed { Chip(text: L("via le relais"), tone: .accent).help(L("La déclaration passe par agco mcp-relais.")) }
+                if relayed { Chip(text: L("via the relay"), tone: .accent).help(L("The declaration goes through agco mcp-relay.")) }
                 if s.enabled, on, let srv { Chip(text: Self.stateLabel(srv.state), tone: Self.tone(srv.state)) }
                 Spacer()
                 if s.enabled, on, let srv {
@@ -148,25 +148,25 @@ struct MCPBridgeSection: View {
             }
             if s.enabled, on, !relayed {
                 HStack(spacing: 6) {
-                    Text("Déclaration directe : chaque session lance encore sa propre copie.").font(Typo.secondary).foregroundStyle(theme.warn)
-                    Button("Passer par le relais") { confirm = (name, true) }.buttonStyle(.borderless).font(Typo.secondary).disabled(busy)
+                    Text("Direct declaration: each session still runs its own copy.").font(Typo.secondary).foregroundStyle(theme.warn)
+                    Button("Use the relay") { confirm = (name, true) }.buttonStyle(.borderless).font(Typo.secondary).disabled(busy)
                 }
                 if let url = srv?.url {
                     HStack(spacing: 6) {
                         Text(url).font(Typo.monoSmall).foregroundStyle(theme.muted).textSelection(.enabled).lineLimit(1).truncationMode(.middle)
-                        Button(copied == name ? "Copiée" : "Copier l'adresse") { copy(url, name) }
+                        Button(copied == name ? "Address copied" : "Copy address") { copy(url, name) }
                             .buttonStyle(.borderless).font(Typo.secondary)
                     }
                 }
             }
             if relayed, !on || !s.enabled {
-                Text("Non partagé : le relais lance la commande d'origine, comme sans lui.").font(Typo.secondary).foregroundStyle(theme.muted)
+                Text("Not shared: the relay runs the original command, as if it were not there.").font(Typo.secondary).foregroundStyle(theme.muted)
             }
             if relayed {
-                Button("Rendre la commande d'origine") { confirm = (name, false) }.buttonStyle(.borderless).font(Typo.secondary).disabled(busy)
+                Button("Restore the original command") { confirm = (name, false) }.buttonStyle(.borderless).font(Typo.secondary).disabled(busy)
             }
             if let srv, srv.shareable == false {
-                Text(L(format: "Ne peut pas être partagé : le serveur a demandé %@ à sa session, ce que le pont refuse.", (srv.refused ?? [:]).keys.sorted().joined(separator: ", ")))
+                Text(L(format: "Cannot be shared: the server asked its session for %@, which the bridge refuses.", (srv.refused ?? [:]).keys.sorted().joined(separator: ", ")))
                     .font(Typo.secondary).foregroundStyle(theme.warn)
             }
             if s.enabled, on, let e = srv?.last_error, !e.isEmpty {
@@ -179,18 +179,18 @@ struct MCPBridgeSection: View {
 
     static func stateLabel(_ state: String) -> String {
         switch state {
-        case "arrete": return L("arrêté")
-        case "demarrage": return L("démarrage")
-        case "pret": return L("prêt")
-        case "relance": return L("relance")
+        case "stopped": return L("stopped")
+        case "starting": return L("starting")
+        case "ready": return L("ready")
+        case "backoff": return L("restarting")
         default: return state
         }
     }
 
     static func tone(_ state: String) -> Chip.Tone {
         switch state {
-        case "pret": return .ok
-        case "relance": return .warn
+        case "ready": return .ok
+        case "backoff": return .warn
         default: return .neutral
         }
     }
@@ -198,8 +198,8 @@ struct MCPBridgeSection: View {
     static func counts(_ srv: MCPBridgeStatus.Server) -> String {
         let sessions = srv.sessions ?? 0
         var parts = [sessions == 1 ? L("1 session") : L(format: "%lld sessions", sessions)]
-        if let n = srv.starts, n > 0 { parts.append(n == 1 ? L("1 démarrage") : L(format: "%lld démarrages", n)) }
-        if let n = srv.crashes, n > 0 { parts.append(n == 1 ? L("1 plantage") : L(format: "%lld plantages", n)) }
+        if let n = srv.starts, n > 0 { parts.append(n == 1 ? L("1 start") : L(format: "%lld starts", n)) }
+        if let n = srv.crashes, n > 0 { parts.append(n == 1 ? L("1 crash") : L(format: "%lld crashes", n)) }
         return parts.joined(separator: " · ")
     }
 

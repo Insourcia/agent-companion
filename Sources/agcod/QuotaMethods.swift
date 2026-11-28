@@ -3,7 +3,7 @@ import AgtQuota
 import Foundation
 import GRDB
 
-/// Méthodes `quota.*` du démon (spec §9).
+/// Daemon `quota.*` methods (spec §9).
 extension Services {
     nonisolated(unsafe) static var quota: QuotaService!
 
@@ -32,24 +32,24 @@ extension Services {
         startLimits(d)
     }
 
-    /// Titre de l'alerte, une phrase entière par fenêtre pour que la traduction place chaque morceau.
+    /// Alert title, one full sentence per window so the translation can place each piece.
     static func alertTitle(_ label: String, left: Int, window w: String) -> String {
         switch w {
-        case "five_hour": L(format: "%@ : plus que %lld %% sur 5 h", label, left)
-        case "seven_day": L(format: "%@ : plus que %lld %% sur la semaine", label, left)
-        default: L(format: "%@ : plus que %lld %% sur la semaine %@", label, left, w.replacingOccurrences(of: "seven_day:", with: ""))
+        case "five_hour": L(format: "%@: only %lld%% left in the 5-hour window", label, left)
+        case "seven_day": L(format: "%@: only %lld%% left this week", label, left)
+        default: L(format: "%@: only %lld%% left of the weekly %@ limit", label, left, w.replacingOccurrences(of: "seven_day:", with: ""))
         }
     }
 
-    /// Alerte de quota (après la v1) : notification de l'app, ou `osascript` sans app ouverte.
+    /// Quota alert (after v1): app notification, or `osascript` with no app open.
     static func notifyQuota(_ d: Daemon, _ a: QuotaAlert) {
         let profiles = quotaProfiles(d)
-        let label = profiles.first { $0.id == a.profileID }?.label ?? L(format: "profil %lld", a.profileID)
+        let label = profiles.first { $0.id == a.profileID }?.label ?? L(format: "profile %lld", a.profileID)
         let title = alertTitle(label, left: Int(max(0, 100 - a.utilization).rounded()), window: a.window)
         let under = Int(100 - a.threshold)
-        var body = a.resetsAt.map { L(format: "Moins de %lld %% restants, réinitialisation %@.", under,
+        var body = a.resetsAt.map { L(format: "Less than %lld%% left, resets %@.", under,
                                       QuotaText.format(Date(timeIntervalSince1970: Double($0) / 1000), "EEE HH:mm")) }
-            ?? L(format: "Moins de %lld %% restants.", under)
+            ?? L(format: "Less than %lld%% left.", under)
         let labels = Dictionary(uniqueKeysWithValues: profiles.map { ($0.id, $0.label) })
         let accounts = Dictionary(uniqueKeysWithValues: profiles.compactMap { p in p.accountUUID.map { (p.id, $0) } })
         if let cur = try? d.db.read({ try QuotaQueries.current($0) }), let advice = QuotaQueries.advice(cur, labels: labels, accounts: accounts)[a.profileID] {
@@ -59,7 +59,7 @@ extension Services {
         postQuotaNotification(d, title: title, body: body, profile: a.profileID)
     }
 
-    /// Notification de quota : par l'app si elle écoute, sinon `osascript`.
+    /// Quota notification: through the app if it is listening, otherwise `osascript`.
     static func postQuotaNotification(_ d: Daemon, title: String, body: String, profile: Int64) {
         if d.server.hasSubscribers {
             d.server.broadcast(AgtEvent(event: "notify", data: ["title": .string(title), "body": .string(body), "action": "quota",
@@ -72,21 +72,21 @@ extension Services {
         }
     }
 
-    /// Titre de la notification de retour, une phrase entière par fenêtre.
+    /// Title of the back-in-service notification, one full sentence per window.
     static func recoveryTitle(_ label: String, window w: String) -> String {
         switch w {
-        case "five_hour": L(format: "Le compte %@ est de nouveau disponible (fenêtre 5 h)", label)
-        case "seven_day": L(format: "Le compte %@ est de nouveau disponible (fenêtre semaine)", label)
-        default: L(format: "Le compte %@ est de nouveau disponible (fenêtre semaine %@)", label, w.replacingOccurrences(of: "seven_day:", with: ""))
+        case "five_hour": L(format: "Account %@ is available again (5-hour window)", label)
+        case "seven_day": L(format: "Account %@ is available again (weekly window)", label)
+        default: L(format: "Account %@ is available again (weekly %@ window)", label, w.replacingOccurrences(of: "seven_day:", with: ""))
         }
     }
 
-    /// Compte de nouveau disponible. Rien n'est basculé : la notification dit seulement que
-    /// le compte peut reprendre ; déplacer des sessions reste un geste de l'utilisateur.
+    /// Account available again. Nothing is switched: the notification only says that the
+    /// account can resume; moving sessions remains a user action.
     static func notifyRecovery(_ d: Daemon, _ e: QuotaRecovery.Event) {
-        let label = quotaProfiles(d).first { $0.id == e.profileID }?.label ?? L(format: "profil %lld", e.profileID)
+        let label = quotaProfiles(d).first { $0.id == e.profileID }?.label ?? L(format: "profile %lld", e.profileID)
         let title = recoveryTitle(label, window: e.window)
-        let body = L(format: "Limite réinitialisée à %@.", QuotaText.format(Date(timeIntervalSince1970: Double(e.resetsAt) / 1000), "EEE HH:mm"))
+        let body = L(format: "Limit reset at %@.", QuotaText.format(Date(timeIntervalSince1970: Double(e.resetsAt) / 1000), "EEE HH:mm"))
         AgtLog.shared.info("quota de retour : \(title)")
         postQuotaNotification(d, title: title, body: body, profile: e.profileID)
     }
@@ -95,7 +95,7 @@ extension Services {
         let profiles = quotaProfiles(d)
         let labels = Dictionary(uniqueKeysWithValues: profiles.map { ($0.id, $0.label) })
         let current = try d.db.read { try QuotaQueries.current($0) }
-        // Deux semaines de relevés (quelques dizaines de milliers de lignes au plus) : rythme mesuré et remises à zéro anticipées.
+        // Two weeks of readings (a few tens of thousands of lines at most): measured pace and early resets.
         let history = (try? d.db.read { try QuotaQueries.history($0, days: QuotaRhythm.days) }) ?? [:]
         let now = Date()
         let accounts = Dictionary(uniqueKeysWithValues: profiles.compactMap { p in p.accountUUID.map { (p.id, $0) } })
@@ -106,14 +106,14 @@ extension Services {
             let st = svc.state(p.id)
             var o: [String: JSONValue] = ["profile_id": .int(p.id), "label": .string(p.label), "config_dir": .string(p.configDir),
                                           "statusline_installed": .bool(StatuslineHook.installed(d.paths.supportDir, configDir: p.configDir))]
-            // Offre lue dans le fichier de compte de Claude Code (quelques centaines de Ko, relu à chaque appel).
+            // Plan read from Claude Code's account file (a few hundred KB, reread on each call).
             if let plan = ClaudePlan.detect(configDir: p.configDir) {
                 o["plan"] = .string(plan.name)
                 o["price_per_month"] = .double(plan.pricePerMonth)
             }
             if let e = st.error { o["error"] = .string(e) }
             o["direct"] = .bool(QuotaDirect.enabled(d.db))
-            // Compte du profil, et les autres profils qui portent le même : mêmes quotas, aucune bascule possible entre eux.
+            // The profile's account, and the other profiles carrying the same one: same quotas, no switching between them.
             if let a = p.accountUUID {
                 o["account_uuid"] = .string(a)
                 if let e = emails[p.id] { o["account_email"] = .string(e) }
@@ -128,7 +128,7 @@ extension Services {
                 o["windows"] = .array(c.windows.map { w in
                     var x: [String: JSONValue] = ["window": .string(w.window), "utilization": .double(w.utilization)]
                     if let r = w.resetsAt { x["resets_at"] = .int(r) }
-                    // Fenêtre gardée d'un relevé plus ancien que le dernier (`QuotaFusion`) : son heure à elle.
+                    // Window kept from a reading older than the latest one (`QuotaMerge`): its own time.
                     let readAt = c.windowReadAt[w.window] ?? c.readAt
                     if readAt != c.readAt { x["read_at"] = .int(readAt) }
                     let a = QuotaQueries.adaptation(w, readAt: readAt, history: history[p.id]?[w.window] ?? [], now: now)
@@ -161,13 +161,13 @@ extension Services {
         }
         s.register("quota.statusline") { p in
             guard let dir = p?["config_dir"]?.stringValue, let payload = p?["payload"]?.stringValue else {
-                throw AgtError.invalid("config_dir et payload attendus")
+                throw AgtError.invalid(L("config_dir and payload expected"))
             }
             return ["stored": .bool(try svc.ingestStatusline(configDir: dir, payload: Data(payload.utf8)))]
         }
         s.register("quota.statusline.install") { p in
-            guard let pid = p?["profile"]?.intValue, let on = p?["enabled"]?.boolValue else { throw AgtError.invalid("profile et enabled attendus") }
-            guard let prof = quotaProfiles(d).first(where: { $0.id == pid }) else { throw AgtError.notFound("profil \(pid) inconnu") }
+            guard let pid = p?["profile"]?.intValue, let on = p?["enabled"]?.boolValue else { throw AgtError.invalid(L("profile and enabled expected")) }
+            guard let prof = quotaProfiles(d).first(where: { $0.id == pid }) else { throw AgtError.notFound(L(format: "unknown profile %@", "\(pid)")) }
             let helpers = URL(fileURLWithPath: Bundle.main.executablePath ?? CommandLine.arguments[0]).resolvingSymlinksInPath().deletingLastPathComponent()
             let agco = helpers.appendingPathComponent("agco").path
             var o: [String: JSONValue] = ["profile": .string(prof.label)]

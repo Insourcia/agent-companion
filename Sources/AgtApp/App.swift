@@ -6,8 +6,8 @@ import SwiftUI
 @main
 enum Launcher {
     static func main() {
-        // `--reregister-daemon` : réenregistre le démon sans ouvrir de fenêtre (après une recompilation
-        // signée ad hoc, la contrainte de lancement de launchd vise l'ancien cdhash).
+        // `--reregister-daemon`: re-registers the daemon without opening a window (after an ad hoc signed rebuild,
+        // launchd's launch constraint targets the old cdhash).
         if CommandLine.arguments.contains("--reregister-daemon") {
             let r = DaemonManager.reregister()
             print(r)
@@ -34,7 +34,7 @@ struct AgentCompanionApp: App {
         }
         .defaultSize(width: 1440, height: 860)
         .commands {
-            // Présentation › Masquer la barre latérale (⌃⌘S), au-dessus des commandes de la fiche et des infos session.
+            // View › Hide Sidebar (⌃⌘S), above the session sheet and session info commands.
             SidebarCommands()
             AppCommands(model: model)
         }
@@ -51,7 +51,7 @@ struct AgentCompanionApp: App {
     }
 }
 
-/// Résout le thème choisi selon l'apparence du système et le contraste, puis l'injecte.
+/// Resolves the chosen theme from the system appearance and contrast, then injects it.
 struct ThemedRoot<Content: View>: View {
     @AppStorage("theme") private var themeChoice: String = ThemeChoice.graphite.rawValue
     @AppStorage("darkTheme") private var darkTheme: String = ThemeChoice.graphite.rawValue
@@ -68,7 +68,7 @@ struct ThemedRoot<Content: View>: View {
     var body: some View {
         content()
             .environment(\.theme, theme)
-            .preferredColorScheme(themeChoice == ThemeChoice.systeme.rawValue ? nil : (theme.isDark ? .dark : .light))
+            .preferredColorScheme(themeChoice == ThemeChoice.system.rawValue ? nil : (theme.isDark ? .dark : .light))
     }
 }
 
@@ -85,12 +85,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 ThemeSnapshots.run(into: URL(fileURLWithPath: dir))
             }
         } else if ProcessInfo.processInfo.environment["AGT_SUPPORT_DIR"] == nil {
-            // Une instance d'essai (dossier de données isolé) ne prend pas le premier plan.
+            // A trial instance (isolated data folder) does not come to the foreground.
             NSApp.activate(ignoringOtherApps: true)
         }
     }
 
-    /// Branche le raccourci global et les notifications sur le modèle de l'app (une fois).
+    /// Wires the global shortcut and notifications to the app model (once).
     func attach(_ model: AppModel) {
         guard !attached else { return }
         attached = true
@@ -105,29 +105,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if UserDefaults.standard.object(forKey: "globalHotKey") as? Bool ?? true { HotKey.shared.setEnabled(true) }
     }
 
-    /// Lien d'invitation cliqué (`agentcompanion://rejoindre?…`) : Réglages › Équipe s'ouvre, lien déjà collé.
+    /// Invitation link clicked (`agentcompanion://rejoindre?…`): Settings › Team opens with the link already pasted.
     func application(_ application: NSApplication, open urls: [URL]) {
         guard let url = urls.first(where: { InvitationLink(text: $0.absoluteString) != nil }), let model = Notifier.shared.model else { return }
         AppActivation.bringToFront()
         model.pendingInvitationLink = url.absoluteString
-        model.settingsRequest = SettingsPane.equipe.rawValue
+        model.settingsRequest = SettingsPane.team.rawValue
     }
 
-    /// L'icône de barre des menus garde l'app vivante quand la fenêtre se ferme.
+    /// The menu bar icon keeps the app alive when the window closes.
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         !(UserDefaults.standard.object(forKey: "menuBarExtra") as? Bool ?? true)
     }
 }
 
-/// Recette des thèmes : `AGT_SNAPSHOT_DIR=… AgentCompanion` rend la fenêtre principale dans chaque thème en PNG,
-/// par `cacheDisplay` (pas besoin de l'autorisation d'enregistrement d'écran), remet le thème d'origine et quitte.
+/// Theme review: `AGT_SNAPSHOT_DIR=… AgentCompanion` renders the main window in each theme as PNG,
+/// through `cacheDisplay` (no screen recording permission needed), restores the original theme and quits.
 @MainActor
 enum ThemeSnapshots {
     static func run(into dir: URL) {
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let defaults = UserDefaults.standard
         let original = defaults.string(forKey: "theme")
-        let themes = [ThemeChoice.graphite, .braise, .clair]
+        let themes = [ThemeChoice.graphite, .ember, .light]
         func shoot(_ i: Int) {
             guard i < themes.count else {
                 if let original { defaults.set(original, forKey: "theme") } else { defaults.removeObject(forKey: "theme") }
@@ -151,22 +151,22 @@ enum ThemeSnapshots {
     }
 }
 
-/// Captures des vues avec les vraies données du démon, rendues par l'app elle-même (aucune autorisation
-/// d'enregistrement de l'écran). `AGT_SNAPSHOT_SCENES` : `quotas`, `outils`, `fils` ou `fils:<bus>:<fil>`, `recherche:<requête>` et `extraits:<requête>` (liste des sessions pendant une recherche, en tableau ou en extraits ; `recherche:<requête>:<id>` choisit cette session et ouvre ses correspondances),
-/// `sessions` ou `sessions:<id>` (fiche de cette session), `vue:fiche:<id>` (fiche entière), `vue:fiche-etroite:<id>` (400 pt, barre d'actions compacte), `vue:liste:<largeur>[:<requête>]` (liste des sessions seule à cette largeur, avec ou sans recherche), `vue:destinations`, `vue:hibernation`, `vue:equipe`, `vue:espace` (équipes dépliées), `vue:pont-mcp`, `vue:llm`, `vue:profils`, `vue:demon`, `vue:assistant:<étape 0-4>`, `vue:separer`, `vue:salle-ouvrir`, `vue:salle-collegues` (collègues à inviter, exemple), `vue:salles-invitations` et `vue:salle-accepter` (invitations reçues, exemple), `vue:demander:<id>`, `vue:envoyer:<id>` (envoi d'une session à un collègue), `vue:recevoir:<bus>:<envoi>`, `vue:barre` (libellé de la barre de menus), `vue:popover` (sa fenêtre), `salles`, `vue:quotas[:<profil>]` (fenêtre hors écran), `vue:performance[:hour|sixHours|day|week]`.
-/// Fenêtre de capture : macOS ne ramène pas son cadre dans les limites de l'écran.
+/// Snapshots of views with real daemon data, rendered by the app itself (no screen recording permission).
+/// `AGT_SNAPSHOT_SCENES`: `quotas`, `outils`, `fils` or `fils:<bus>:<fil>`, `recherche:<requête>` and `extraits:<requête>` (session list during a search, as a table or as excerpts; `recherche:<requête>:<id>` selects that session and opens its matches),
+/// `sessions` or `sessions:<id>` (that session's sheet), `vue:fiche:<id>` (full sheet), `vue:fiche-etroite:<id>` (400 pt, compact action bar), `vue:liste:<largeur>[:<requête>]` (session list alone at that width, with or without a search), `vue:destinations`, `vue:hibernation`, `vue:equipe`, `vue:espace` (teams expanded), `vue:pont-mcp`, `vue:llm`, `vue:profils`, `vue:demon`, `vue:assistant:<étape 0-4>`, `vue:separer`, `vue:salle-ouvrir`, `vue:salle-collegues` (colleagues to invite, sample), `vue:salles-invitations` and `vue:salle-accepter` (received invitations, sample), `vue:demander:<id>`, `vue:envoyer:<id>` (sending a session to a colleague), `vue:recevoir:<bus>:<envoi>`, `vue:barre` (menu bar label), `vue:popover` (its window), `salles`, `vue:quotas[:<profil>]` (offscreen window), `vue:performance[:hour|sixHours|day|week]`.
+/// Snapshot window: macOS does not pull its frame back within the screen bounds.
 final class OffscreenWindow: NSWindow {
     override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
 }
 
 @MainActor
 enum SceneSnapshots {
-    /// Lancement pour des captures (`AGT_SNAPSHOT_DIR`) : l'app n'envoie alors aucune action au démon.
+    /// Launched for snapshots (`AGT_SNAPSHOT_DIR`): the app then sends no action to the daemon.
     static let active = ProcessInfo.processInfo.environment["AGT_SNAPSHOT_DIR"] != nil
 
     static func capture(_ name: String, into dir: URL, onlySettings: Bool = false) {
         for (n, w) in NSApp.windows.enumerated() where w.isVisible && w.contentView != nil {
-            // Fenêtre principale : plus de 900 points de large ; Réglages : plus petite, mais pas une icône de la barre de menus.
+            // Main window: wider than 900 points; Settings: smaller, but not a menu bar icon.
             guard w.frame.height > 120 else { continue }
             if onlySettings != (w.frame.width <= 900) { continue }
             guard let v = w.contentView?.superview ?? w.contentView, let rep = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { continue }
@@ -194,13 +194,13 @@ enum SceneSnapshots {
             let parts = scenes[i].split(separator: ":", maxSplits: 1).map(String.init)
             let name = scenes[i].replacingOccurrences(of: ":", with: "-")
             if parts[0] == "vue" {
-                // Vue seule dans une fenêtre hors écran, à la taille voulue (fiche entière, onglet de Réglages).
+                // View alone in an offscreen window, at the requested size (full sheet, Settings tab).
                 let what = parts.count > 1 ? parts[1] : ""
                 let sub = what.split(separator: ":", maxSplits: 1).map(String.init)
                 if sub.count > 1, sub[0].hasPrefix("fiche") || sub[0].hasPrefix("transcript") { model.selection = [sub[1]] }
-                // `vue:transcript-etroite:<id>` : l'onglet Transcript de la fiche, à la largeur de la fiche étroite.
-                model.detailTab = sub[0].hasPrefix("transcript") ? .transcript : .fiche
-                // `vue:liste:<largeur>[:<requête>]` : la liste d'une fenêtre moins large que ses quatre zones.
+                // `vue:transcript-etroite:<id>`: the sheet's Transcript tab, at the width of the narrow sheet.
+                model.detailTab = sub[0].hasPrefix("transcript") ? .transcript : .card
+                // `vue:liste:<largeur>[:<requête>]`: the list of a window narrower than its four panes.
                 let listArgs = sub[0] == "liste" && sub.count > 1 ? sub[1].split(separator: ":", maxSplits: 1).map(String.init) : []
                 let size: NSSize = sub[0] == "fiche" ? NSSize(width: 520, height: 2600)
                     : sub[0] == "liste" ? NSSize(width: CGFloat(Int(listArgs.first ?? "") ?? 400), height: 640)
@@ -215,7 +215,7 @@ enum SceneSnapshots {
                     : sub[0] == "envoyer" ? NSSize(width: 600, height: 760) : sub[0] == "recevoir" ? NSSize(width: 560, height: 560)
                     : sub[0] == "barre" ? NSSize(width: 360, height: 220)
                     : sub[0] == "popover" ? NSSize(width: MenuBarPopover.width, height: 860) : NSSize(width: 720, height: 1100)
-                // `vue:quotas:<id de profil>` : l'onglet de ce profil.
+                // `vue:quotas:<id de profil>`: that profile's tab.
                 if sub[0] == "quotas", sub.count > 1, let pid = Int(sub[1]) { UserDefaults.standard.set(pid, forKey: "quotas.profile") }
                 if sub[0] == "performance", sub.count > 1 { UserDefaults.standard.set(sub[1], forKey: "perf.range") }
                 let root: AnyView
@@ -223,62 +223,62 @@ enum SceneSnapshots {
                 case "fiche", "fiche-etroite", "transcript-etroite": root = AnyView(DetailPane())
                 case "integrations", "destinations": root = AnyView(DestinationsSettings())
                 case "hibernation": root = AnyView(HibernationSettings())
-                case "equipe", "espace": root = AnyView(EquipeView())
-                // `vue:equipe-demo:<état>` : volet Équipe sur un exemple fictif (EquipeDemo).
-                case "equipe-demo": root = AnyView(EquipeView(demo: EquipeDemo.state(sub.count > 1 ? sub[1] : "admin")))
+                case "equipe", "espace": root = AnyView(TeamView())
+                // `vue:equipe-demo:<état>`: Team pane on a fictional sample (EquipeDemo).
+                case "equipe-demo": root = AnyView(TeamView(demo: TeamDemo.state(sub.count > 1 ? sub[1] : "admin")))
                 case "llm": root = AnyView(LLMSettings())
                 case "profils": root = AnyView(ProfilesSettings())
                 case "demon": root = AnyView(DaemonSettings())
                 case "terminal": root = AnyView(TerminalSettings())
                 case "apparence": root = AnyView(AppearanceSettings())
                 case "projets": root = AnyView(ProjectsSettings())
-                // Feuille de séparation sur un exemple fictif (aucun dossier de la machine n'en a besoin).
+                // Split sheet on a fictional sample (no folder on the machine needs one).
                 case "separer": root = AnyView(AccountSplitSheet(sw: AccountSwitch(
                     profileID: model.profiles.first?.id ?? 1, configDir: NSHomeDirectory() + "/.claude", label: "claude",
                     currentUUID: "b", currentEmail: "perso@exemple.fr", otherUUID: "a", otherEmail: "pro@entreprise.fr", otherLastSeen: 0)))
-                case "assistant": root = AnyView(OnboardingSheet(step: OnboardingSheet.Step(rawValue: Int(sub.count > 1 ? sub[1] : "0") ?? 0) ?? .bienvenue))
+                case "assistant": root = AnyView(OnboardingSheet(step: OnboardingSheet.Step(rawValue: Int(sub.count > 1 ? sub[1] : "0") ?? 0) ?? .welcome))
                 case "quotas": root = AnyView(PaneBackground { QuotasView() })
                 case "performance": root = AnyView(PaneBackground { PerformanceView() })
                 case "pont-mcp": root = AnyView(PaneBackground { MCPBridgeSection().padding(18) })
-                // Recherche par le modèle, sur un résultat enregistré par `agco search --nl … --json` (`AGT_SNAPSHOT_NL`) :
-                // une capture n'envoie aucune action au démon.
+                // Model search, on a result saved by `agco search --nl … --json` (`AGT_SNAPSHOT_NL`):
+                // a snapshot sends no action to the daemon.
                 case "recherche-modele":
                     if let f = ProcessInfo.processInfo.environment["AGT_SNAPSHOT_NL"], let data = FileManager.default.contents(atPath: f),
                        let r = try? JSONDecoder().decode(NLSearchResult.self, from: data) {
                         model.filterText = r.question
                         model.modelResult = r
                     }
-                    model.searchLayout = .modele
+                    model.searchLayout = .model
                     root = AnyView(PaneBackground { SessionsList() })
                 case "liste":
                     model.searchLayout = .sessions
                     model.filterText = listArgs.count > 1 ? listArgs[1] : ""
                     model.runSearch()
                     root = AnyView(PaneBackground { SessionsList() })
-                // Feuille « Ouvrir une salle » avec les deux premières sessions ouvertes.
+                // "Ouvrir une salle" sheet with the first two open sessions.
                 case "demander":
                     let s = model.sessions.first { sub.count > 1 && $0.id.hasPrefix(sub[1]) } ?? model.sessions.first
-                    root = s.map { session in AnyView(PaneBackground { AskSheet(target: AskTarget(session: session)) }) } ?? AnyView(Text("aucune session"))
+                    root = s.map { session in AnyView(PaneBackground { AskSheet(target: AskTarget(session: session)) }) } ?? AnyView(Text("no session"))
                 case "envoyer": root = AnyView(PaneBackground { SendSessionSheet(sessionID: sub.count > 1 ? sub[1] : "") })
                 case "recevoir":
                     let ref = sub.count > 1 ? sub[1].split(separator: ":", maxSplits: 1).map(String.init) : []
-                    root = ref.count == 2 ? AnyView(PaneBackground { ReceiveSheet(ref: EnvoiRef(bus: ref[0], id: ref[1], session: true)) }) : AnyView(Text(verbatim: "envoi attendu"))
+                    root = ref.count == 2 ? AnyView(PaneBackground { ReceiveSheet(ref: SendRef(bus: ref[0], id: ref[1], session: true)) }) : AnyView(Text(verbatim: "envoi attendu"))
                 case "salle-ouvrir": root = AnyView(PaneBackground { RoomSheet(candidates: RoomCandidates(sessions: Array(model.sessions.filter { $0.state.isLive }.prefix(2)))) })
-                // Salles entre collègues, avec des équipes et invitations d'exemple (aucune donnée réelle).
+                // Rooms between colleagues, with sample teams and invitations (no real data).
                 case "salle-collegues":
                     let teams = [ColleagueTeam(bus: "espace-a", name: "Acme", members: ["victor", "camille"])]
                     root = AnyView(PaneBackground { RoomSheet(candidates: RoomCandidates(sessions: Array(model.sessions.filter { $0.state.isLive }.prefix(1))), initialTeams: teams) })
                 case "salles-invitations", "salle-accepter":
                     let now = nowMs()
                     let guests = [
-                        RoomGuestInfo(id: "a", owner: "nina", subject: "Schéma des cartes d'équipe", team: "Acme", status: .attente, sessionTitle: nil,
+                        RoomGuestInfo(id: "a", owner: "nina", subject: "Schéma des cartes d'équipe", team: "Acme", status: .pending, sessionTitle: nil,
                                       spentUSD: 0, maxUSD: nil, questions: 0, createdAt: now - 60_000, answeredAt: nil),
-                        RoomGuestInfo(id: "b", owner: "camille", subject: "Revue de la migration v19", team: "Acme", status: .acceptee, sessionTitle: "API · migrations",
+                        RoomGuestInfo(id: "b", owner: "camille", subject: "Revue de la migration v19", team: "Acme", status: .accepted, sessionTitle: "API · migrations",
                                       spentUSD: 0.42, maxUSD: 2, questions: 3, createdAt: now - 3_600_000, answeredAt: now - 600_000),
                     ]
                     root = sub[0] == "salle-accepter" ? AnyView(PaneBackground { RoomGuestAcceptSheet(guest: guests[0]) })
                         : AnyView(PaneBackground { RoomGuestsPanel(guests: guests) })
-                // Libellé de la barre de menus, sur fond clair et sombre, agrandi pour la relecture.
+                // Menu bar label, on light and dark backgrounds, enlarged for review.
                 case "barre": root = AnyView(VStack(spacing: 0) {
                     ForEach([ColorScheme.light, .dark], id: \.self) { scheme in
                         MenuBarLabel(model: model).environment(\.colorScheme, scheme).scaleEffect(3)
@@ -286,9 +286,9 @@ enum SceneSnapshots {
                             .background(scheme == .dark ? Color(white: 0.16) : Color(white: 0.93))
                     }
                 })
-                // Fenêtre de l'icône de barre des menus, sur le fond de la fenêtre (le flou de la barre n'existe pas hors écran).
+                // Menu bar icon window, on the window background (the menu bar blur does not exist offscreen).
                 case "popover": root = AnyView(PaneBackground { VStack { MenuBarPopover(); Spacer(minLength: 0) } })
-                default: root = AnyView(Text("vue inconnue : \(what)"))
+                default: root = AnyView(Text("unknown view: \(what)"))
                 }
                 let w = OffscreenWindow(contentRect: NSRect(origin: NSPoint(x: -20000, y: -20000), size: size), styleMask: [.titled], backing: .buffered, defer: false)
                 w.contentView = NSHostingView(rootView: ThemedRoot { root }.environmentObject(model).frame(width: size.width, height: size.height))
@@ -305,9 +305,9 @@ enum SceneSnapshots {
                 }
                 return
             }
-            // `reglages:<volet>` : la vraie fenêtre des Réglages (scène Settings, avec sa barre de titre), sur ce volet.
+            // `reglages:<volet>`: the real Settings window (Settings scene, with its title bar), on that pane.
             if parts[0] == "reglages" {
-                model.settingsRequest = parts.count > 1 ? parts[1] : SettingsPane.apparence.rawValue
+                model.settingsRequest = parts.count > 1 ? parts[1] : SettingsPane.appearance.rawValue
                 DispatchQueue.main.asyncAfter(deadline: .now() + 4) {
                     capture(name, into: dir, onlySettings: true)
                     shoot(i + 1)
@@ -317,9 +317,9 @@ enum SceneSnapshots {
             if parts[0] == "recherche" || parts[0] == "extraits" {
                 let q = parts.count > 1 ? parts[1].split(separator: ":", maxSplits: 1).map(String.init) : []
                 model.pane = .sessions
-                model.searchLayout = parts[0] == "extraits" ? .extraits : .sessions
+                model.searchLayout = parts[0] == "extraits" ? .excerpts : .sessions
                 model.filterText = q.first ?? ""
-                if q.count > 1 { model.selection = [q[1]]; model.detailTab = .correspondances }
+                if q.count > 1 { model.selection = [q[1]]; model.detailTab = .matches }
                 model.runSearch()
                 DispatchQueue.main.asyncAfter(deadline: .now() + 4) {
                     capture(name, into: dir)
@@ -329,7 +329,7 @@ enum SceneSnapshots {
             }
             if let pane = Pane(rawValue: parts[0]) { model.pane = pane }
             if parts[0] == "fils", parts.count > 1, let colon = parts[1].firstIndex(of: ":") {
-                // Sans `showBusThread` : il ramène l'app au premier plan, devant la fenêtre de capture.
+                // No `showBusThread`: it brings the app to the foreground, in front of the snapshot window.
                 model.busSelected = String(parts[1][..<colon])
                 model.busThreadSelection = "\(parts[1][..<colon])|\(parts[1][parts[1].index(after: colon)...])"
             }
@@ -343,7 +343,7 @@ enum SceneSnapshots {
     }
 }
 
-/// Fond du thème pour une vue capturée seule (la fenêtre principale le pose elle-même).
+/// Theme background for a view captured alone (the main window sets it itself).
 struct PaneBackground<Content: View>: View {
     @Environment(\.theme) private var theme
     @ViewBuilder let content: () -> Content

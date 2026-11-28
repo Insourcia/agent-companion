@@ -1,6 +1,6 @@
 import Foundation
 
-/// Journal du démon. Règle (ticket 15) : jamais de texte de message, de clé ni de jeton.
+/// Daemon log. Rule (ticket 15): never any message text, key or token.
 public final class AgtLog: @unchecked Sendable {
     public static let shared = AgtLog()
     private let queue = DispatchQueue(label: "agco.log")
@@ -15,7 +15,7 @@ public final class AgtLog: @unchecked Sendable {
             if !FileManager.default.fileExists(atPath: url.path) {
                 FileManager.default.createFile(atPath: url.path, contents: nil, attributes: [.posixPermissions: 0o600])
             }
-            // Rotation simple au-delà de 10 Mo.
+            // Simple rotation beyond 10 MB.
             if let size = try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int, size > 10_000_000 {
                 let old = url.appendingPathExtension("1")
                 try? FileManager.default.removeItem(at: old)

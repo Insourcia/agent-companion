@@ -3,20 +3,20 @@ import Foundation
 import GRDB
 
 extension LLMEngine {
-    // MARK: Entrées par type
+    // MARK: Inputs per type
 
     func buildInput(_ job: LLMJob, _ route: Route) throws -> Input {
         let prompt = Prompts.prompt(job.type)
         let max = route.maxInputChars
         return try db.read { db -> Input in
             switch job.type {
-            case .titre, .journal, .retrospective:
-                guard let id = job.sessions.first else { throw LLMFailure(.configuration, "session attendue") }
+            case .title, .journal, .retrospective:
+                guard let id = job.sessions.first else { throw LLMFailure(.configuration, L("session expected")) }
                 let meta = try TaskContext.metadata(db, session: id)
                 let count = try Int.fetchOne(db, sql: "SELECT message_count FROM sessions WHERE id=?", arguments: [id]) ?? 0
                 var since: Int64?
                 var prior = ""
-                if job.type == .journal, job.trigger == "fond",
+                if job.type == .journal, job.trigger == "background",
                    let last = try Row.fetchOne(db, sql: """
                        SELECT input_last_ts FROM llm_runs WHERE session_id=? AND task_type='journal' AND status='ok' AND input_last_ts IS NOT NULL
                        ORDER BY id DESC LIMIT 1
@@ -26,8 +26,8 @@ extension LLMEngine {
                     let points = try String.fetchAll(db, sql: "SELECT text FROM open_points WHERE session_id=? AND done=0 ORDER BY id", arguments: [id])
                     prior = "\n\nJOURNAL PRÉCÉDENT\n\(journal)\n\nPOINTS OUVERTS PRÉCÉDENTS\n" + (points.isEmpty ? "(aucun)" : points.map { "- \($0)" }.joined(separator: "\n"))
                 }
-                // Rétrospective répétée (mode incrémental du skill session-retrospective) : la précédente fait foi
-                // pour la période qu'elle couvre, seul le transcript d'après est envoyé. `full` force la relecture.
+                // Repeated retrospective (incremental mode of the session-retrospective skill): the previous one is authoritative
+                // for the period it covers, only the transcript after it is sent. `full` forces a full reread.
                 if job.type == .retrospective, job.params["full"]?.boolValue != true,
                    let last = try Row.fetchOne(db, sql: """
                        SELECT r.input_last_ts AS ts, a.body_markdown AS body FROM analysis_results a JOIN llm_runs r ON r.id = a.run_id
@@ -44,11 +44,11 @@ extension LLMEngine {
                 let user = "MÉTADONNÉES\n\(meta)\(prior)\n\n\(header)\n\(t.text.isEmpty ? "(aucun message nouveau)" : t.text)"
                 return Input(system: prompt.text, user: user, promptVersion: prompt.version, truncated: t.truncated,
                              inputMessages: count, inputLastTs: t.lastTs ?? since, sessions: [id], wantsJSON: job.type != .retrospective)
-            case .rapport, .nettoyage, .doublons:
+            case .report, .cleanup, .duplicates:
                 var ids = job.sessions
                 var request: String
                 if ids.isEmpty {
-                    let days = Int(job.params["days"]?.intValue ?? (job.type == .rapport ? 7 : 30))
+                    let days = Int(job.params["days"]?.intValue ?? (job.type == .report ? 7 : 30))
                     let project = job.params["project"]?.stringValue
                     ids = try TaskContext.recentSessions(db, days: days, project: project)
                     request = "période : \(days) derniers jours\(job.params["days"] == nil ? " (valeur par défaut, non choisie)" : "")"
@@ -56,10 +56,10 @@ extension LLMEngine {
                 } else {
                     request = "sélection de \(ids.count) session\(ids.count > 1 ? "s" : "") choisie\(ids.count > 1 ? "s" : "")"
                 }
-                guard !ids.isEmpty else { throw LLMFailure(.configuration, "aucune session dans la période") }
+                guard !ids.isEmpty else { throw LLMFailure(.configuration, L("no session in the period")) }
                 var parts: [String] = ["DEMANDE\n" + request]
-                if job.type == .rapport { parts.append("CHIFFRES CALCULÉS PAR L'APP\n" + (try TaskContext.aggregates(db, sessions: ids))) }
-                if job.type == .doublons {
+                if job.type == .report { parts.append("CHIFFRES CALCULÉS PAR L'APP\n" + (try TaskContext.aggregates(db, sessions: ids))) }
+                if job.type == .duplicates {
                     let proofs = try TaskContext.proofs(db, sessions: ids)
                     parts.append("PREUVES MÉCANIQUES\n" + (proofs.isEmpty ? "(aucune)" : proofs.map { "- \($0.session) : \($0.detail)" }.joined(separator: "\n")))
                 }
@@ -67,22 +67,23 @@ extension LLMEngine {
                 var size = parts.joined().utf8.count
                 var truncated = false
                 for id in ids {
-                    let c = try TaskContext.compactCard(db, session: id, lastExchanges: job.type == .nettoyage ? 6 : 0)
+                    let c = try TaskContext.compactCard(db, session: id, lastExchanges: job.type == .cleanup ? 6 : 0)
                     size += c.utf8.count + 2
                     if size > max { truncated = true; break }
                     cards.append(c)
                 }
                 parts.append("SESSIONS (\(cards.count)\(truncated ? " sur \(ids.count), la liste a été coupée" : ""))\n\n" + cards.joined(separator: "\n\n"))
                 return Input(system: prompt.text, user: parts.joined(separator: "\n\n"), promptVersion: prompt.version, truncated: truncated,
-                             inputMessages: nil, inputLastTs: nil, sessions: Array(ids.prefix(cards.count)), wantsJSON: job.type != .rapport)
-            case .recherche:
+                             inputMessages: nil, inputLastTs: nil, sessions: Array(ids.prefix(cards.count)), wantsJSON: job.type != .report)
+            case .search:
                 return try NLSearch.input(db, job: job, prompt: prompt, maxChars: max)
             case .export:
-                guard let id = job.sessions.first else { throw LLMFailure(.configuration, "session attendue") }
+                guard let id = job.sessions.first else { throw LLMFailure(.configuration, L("session expected")) }
                 let dest = job.params["destination"]?.stringValue ?? "obsidian"
                 var parts = ["DESTINATION : \(dest)", "MÉTADONNÉES\n" + (try TaskContext.metadata(db, session: id))]
-                for f in ["resume", "journal", "notes"] {
-                    if let v = try TaskContext.textValue(db, session: id, field: f) { parts.append(f.uppercased() + "\n" + Outbound.clean(v)) }
+                // Section headers of the model input, unchanged since the French prompts.
+                for (f, header) in [("summary", "RESUME"), ("journal", "JOURNAL"), ("notes", "NOTES")] {
+                    if let v = try TaskContext.textValue(db, session: id, field: f) { parts.append(header + "\n" + Outbound.clean(v)) }
                 }
                 let points = try String.fetchAll(db, sql: "SELECT text FROM open_points WHERE session_id=? AND done=0 ORDER BY id", arguments: [id])
                 parts.append("POINTS OUVERTS NON COCHÉS\n" + (points.isEmpty ? "(aucun)" : points.map { "- \($0)" }.joined(separator: "\n")))
@@ -96,12 +97,12 @@ extension LLMEngine {
         }
     }
 
-    // MARK: Application du résultat (règle des deux couches, §3.2)
+    // MARK: Applying the result (two-layer rule, §3.2)
 
     func apply(_ job: LLMJob, input: Input, response r: LLMResponse, run: Int64) throws -> (Int64?, JSONValue?) {
         let now = nowMs()
         switch job.type {
-        case .titre, .journal:
+        case .title, .journal:
             let o = try Self.parseObject(r.text)
             let id = input.sessions[0]
             try db.write { db in
@@ -113,17 +114,17 @@ extension LLMEngine {
                           generated_run_id=excluded.generated_run_id, generated_at=excluded.generated_at
                         """, arguments: [id, field, v, run, now])
                 }
-                try put("titre", o["titre"]?.stringValue.map { oneLine($0, max: 120) })
+                try put("title", o["titre"]?.stringValue.map { oneLine($0, max: 120) })
                 guard job.type == .journal else { return }
-                try put("resume", o["resume"]?.stringValue)
+                try put("summary", o["resume"]?.stringValue)
                 try put("journal", o["journal"]?.stringValue ?? o["journal"]?.stringArray.joined(separator: "\n"))
                 let tags = o["etiquettes"]?.stringArray ?? []
-                if !tags.isEmpty { try put("etiquettes", tags.joined(separator: ", ")) }
-                // Seuls les points « machine » non cochés sont remplacés ; ceux de l'utilisateur ne bougent jamais.
+                if !tags.isEmpty { try put("tags", tags.joined(separator: ", ")) }
+                // Only unchecked "machine" items are replaced; the user's items never move.
                 if let points = o["points_ouverts"]?.arrayValue {
                     try db.execute(sql: "DELETE FROM open_points WHERE session_id=? AND origin='machine' AND done=0", arguments: [id])
                     let kept = Set(try String.fetchAll(db, sql: "SELECT lower(text) FROM open_points WHERE session_id=?", arguments: [id]))
-                    // Le modèle rend parfois des puces Markdown, ou toute la liste dans une seule chaîne.
+                    // The model sometimes returns Markdown bullets, or the whole list in a single string.
                     let texts = points.compactMap(\.stringValue).flatMap { $0.components(separatedBy: "\n") }.map { line -> String in
                         var t = line.trimmingCharacters(in: .whitespacesAndNewlines)
                         while let c = t.first, "-*•".contains(c) { t = String(t.dropFirst()).trimmingCharacters(in: .whitespaces) }
@@ -137,19 +138,19 @@ extension LLMEngine {
                 }
             }
             return (nil, .object(o))
-        case .retrospective, .rapport:
+        case .retrospective, .report:
             let body = Self.stripFence(r.text)
             let id = try storeResult(kind: job.type.rawValue, run: run, scope: input.sessions, body: body, data: nil)
             return (id, nil)
-        case .nettoyage:
+        case .cleanup:
             let o = try Self.parseObject(r.text)
             let data = JSONValue.object(["sessions": o["sessions"] ?? .array([])])
-            let id = try storeResult(kind: "nettoyage", run: run, scope: input.sessions, body: o["synthese"]?.stringValue ?? "", data: data)
+            let id = try storeResult(kind: "cleanup", run: run, scope: input.sessions, body: o["synthese"]?.stringValue ?? "", data: data)
             return (id, data)
-        case .doublons:
+        case .duplicates:
             let o = try Self.parseObject(r.text)
             let known = Set(input.sessions)
-            // Garde-fou : un identifiant inventé ou abrégé par le modèle est retiré ; un groupe de moins de deux sessions disparaît.
+            // Safeguard: an id invented or shortened by the model is removed; a group of fewer than two sessions disappears.
             let groups: [JSONValue] = (o["groupes"]?.arrayValue ?? []).compactMap { g in
                 let ids = g["sessions"]?.stringArray.compactMap { s in known.contains(s) ? s : known.first { $0.hasPrefix(s) && s.count >= 8 } } ?? []
                 guard Set(ids).count >= 2 else { return nil }
@@ -161,18 +162,18 @@ extension LLMEngine {
             }
             let proofs = try db.read { try TaskContext.proofs($0, sessions: input.sessions) }
             let data = JSONValue.object(["groupes": .array(groups), "preuves": try JSONValue.from(proofs)])
-            let body = Self.renderDoublons(groups: groups, proofs: proofs)
-            let id = try storeResult(kind: "doublons", run: run, scope: input.sessions, body: body, data: data)
+            let body = Self.renderDuplicates(groups: groups, proofs: proofs)
+            let id = try storeResult(kind: "duplicates", run: run, scope: input.sessions, body: body, data: data)
             return (id, data)
-        case .recherche:
+        case .search:
             let o = try Self.parseObject(r.text)
             guard job.params["phase"]?.stringValue == "tri" else { return (nil, try NLSearch.parseQueries(o)) }
             let data = NLSearch.parsePicks(o, job: job, known: input.sessions)
-            let id = try storeResult(kind: "recherche", run: run, scope: input.sessions, body: NLSearch.render(data), data: data)
+            let id = try storeResult(kind: "search", run: run, scope: input.sessions, body: NLSearch.render(data), data: data)
             return (id, data)
         case .export:
             let o = try Self.parseObject(r.text)
-            guard o["titre"]?.stringValue != nil, o["corps"]?.stringValue != nil else { throw LLMFailure(.reponse, "rédaction incomplète (titre ou corps manquant)") }
+            guard o["titre"]?.stringValue != nil, o["corps"]?.stringValue != nil else { throw LLMFailure(.response, L("incomplete draft (title or body missing)")) }
             return (nil, .object(o))
         }
     }
@@ -187,8 +188,8 @@ extension LLMEngine {
         }
     }
 
-    static func renderDoublons(groups: [JSONValue], proofs: [TaskContext.Proof]) -> String {
-        var out = ["# Sujets éclatés", "", "\(groups.count) groupe\(groups.count > 1 ? "s" : "") proposé\(groups.count > 1 ? "s" : ""), \(proofs.count) preuve\(proofs.count > 1 ? "s" : "") mécanique\(proofs.count > 1 ? "s" : "")."]
+    static func renderDuplicates(groups: [JSONValue], proofs: [TaskContext.Proof]) -> String {
+        var out = ["# " + L("Split topics"), "", L(format: "%1$lld proposed group%2$@, %3$lld piece%4$@ of mechanical evidence.", groups.count, groups.count > 1 ? "s" : "", proofs.count, proofs.count > 1 ? "s" : "")]
         for g in groups {
             out.append("")
             out.append("## \(g["sujet"]?.stringValue ?? "?") (\(g["type"]?.stringValue ?? "?"))")
@@ -198,18 +199,18 @@ extension LLMEngine {
         }
         if !proofs.isEmpty {
             out.append("")
-            out.append("## Preuves mécaniques")
+            out.append("## " + L("Mechanical evidence"))
             for p in proofs { out.append("- `\(p.session)` : \(p.detail)") }
         }
         return out.joined(separator: "\n")
     }
 
-    /// Objet JSON d'une réponse : tolère une clôture ```json et du texte autour.
+    /// JSON object of a reply: tolerates a ```json fence and text around it.
     static func parseObject(_ text: String) throws -> [String: JSONValue] {
         let t = stripFence(text)
         guard let a = t.firstIndex(of: "{"), let b = t.lastIndex(of: "}"), a < b,
               let v = try? JSONDecoder().decode(JSONValue.self, from: Data(t[a...b].utf8)), let o = v.objectValue else {
-            throw LLMFailure(.reponse, "réponse sans objet JSON lisible")
+            throw LLMFailure(.response, L("response without a readable JSON object"))
         }
         return o
     }
@@ -223,7 +224,7 @@ extension LLMEngine {
         return t.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    // MARK: Déclencheurs de fond (§7.2 : N messages, X minutes d'inactivité, fin de session)
+    // MARK: Background triggers (§7.2: N messages, X minutes idle, end of session)
 
     public func startBackground(interval: TimeInterval = 60) {
         let t = DispatchSource.makeTimerSource(queue: DispatchQueue.global(qos: .utility))
@@ -233,7 +234,7 @@ extension LLMEngine {
         timer = t
     }
 
-    /// Une passe : met en file les journaux à recalculer. Rien si le moteur de fond est désactivé ou sans fournisseur.
+    /// One pass: queues the logs to recompute. Nothing if the background engine is disabled or has no provider.
     @discardableResult
     public func backgroundTick(now: Int64 = nowMs(), limit: Int = 3) -> [String] {
         guard setting("llm.background.enabled")?.boolValue == true else { return [] }
@@ -244,8 +245,8 @@ extension LLMEngine {
         let every = Int(route.params["every_messages"]?.intValue ?? 20)
         let idleMs = (route.params["idle_minutes"]?.intValue ?? 15) * 60_000
         let busy = queuedSessions
-        // Un journal coupé par l'arrêt du démon (réinstallation, redémarrage) ne compte pas comme un essai :
-        // sinon il resterait en échec jusqu'au prochain message de la session.
+        // A log cut short by the daemon stopping (reinstall, restart) does not count as an attempt:
+        // otherwise it would stay failed until the session's next message.
         let rows = (try? db.read { db in
             try Row.fetchAll(db, sql: """
                 SELECT s.id, s.message_count, s.last_message_at,
@@ -268,59 +269,59 @@ extension LLMEngine {
             let lastTry: Int64? = r["last_try"]
             let fresh = n - done
             guard fresh > 0 else { continue }
-            // Rien de nouveau depuis le dernier essai ; après un échec, au moins 30 min avant de réessayer.
+            // Nothing new since the last attempt; after a failure, at least 30 min before retrying.
             if let lt = lastTry {
                 if lt > last { continue }
-                if (r["last_status"] as String?) == "echec", now - lt < 1_800_000 { continue }
+                if (r["last_status"] as String?) == "failed", now - lt < 1_800_000 { continue }
             }
             guard fresh >= every || now - last >= idleMs else { continue }
-            if (try? submit(LLMJob(type: .journal, sessions: [id], trigger: "fond"))) != nil { queued.append(id) }
+            if (try? submit(LLMJob(type: .journal, sessions: [id], trigger: "background"))) != nil { queued.append(id) }
             if queued.count >= limit { break }
         }
         return queued
     }
 }
 
-/// Textes à deux couches et points ouverts (§3.2) : l'utilisateur n'écrit que `user_*` et les points « utilisateur ».
+/// Two-layer texts and open items (§3.2): the user only writes `user_*` and "user" items.
 public enum TwoLayer {
-    public static let fields = ["titre", "resume", "journal", "etiquettes", "notes"]
+    public static let fields = ["title", "summary", "journal", "tags", "notes"]
 
     public static func edit(_ db: Database, session: String, field: String, value: String) throws {
-        guard fields.contains(field) else { throw LLMFailure(.configuration, "champ inconnu : \(field)") }
+        guard fields.contains(field) else { throw LLMFailure(.configuration, L(format: "unknown field: %@", field)) }
         try db.execute(sql: """
             INSERT INTO text_fields(session_id, field, user_value, user_at) VALUES(?, ?, ?, ?)
             ON CONFLICT(session_id, field) DO UPDATE SET user_value=excluded.user_value, user_at=excluded.user_at
             """, arguments: [session, field, value, nowMs()])
     }
 
-    /// « Revenir à la version générée » : `user_value` à NULL.
+    /// "Revert to the generated version": `user_value` set to NULL.
     public static func revert(_ db: Database, session: String, field: String) throws {
-        guard fields.contains(field) else { throw LLMFailure(.configuration, "champ inconnu : \(field)") }
+        guard fields.contains(field) else { throw LLMFailure(.configuration, L(format: "unknown field: %@", field)) }
         try db.execute(sql: "UPDATE text_fields SET user_value=NULL, user_at=NULL WHERE session_id=? AND field=?", arguments: [session, field])
     }
 
     @discardableResult
     public static func addPoint(_ db: Database, session: String, text: String) throws -> Int64 {
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !t.isEmpty else { throw LLMFailure(.configuration, "point vide") }
-        try db.execute(sql: "INSERT INTO open_points(session_id, text, origin, created_at) VALUES(?, ?, 'utilisateur', ?)", arguments: [session, t, nowMs()])
+        guard !t.isEmpty else { throw LLMFailure(.configuration, L("empty item")) }
+        try db.execute(sql: "INSERT INTO open_points(session_id, text, origin, created_at) VALUES(?, ?, 'user', ?)", arguments: [session, t, nowMs()])
         return db.lastInsertedRowID
     }
 
-    /// Cocher ou décocher : permis sur tout point (un point machine coché n'est plus remplacé).
+    /// Check or uncheck: allowed on any item (a checked machine item is no longer replaced).
     public static func setDone(_ db: Database, session: String, point: Int64, done: Bool) throws {
         try db.execute(sql: "UPDATE open_points SET done=?, done_at=? WHERE id=? AND session_id=?",
                        arguments: [done ? 1 : 0, done ? nowMs() : nil, point, session])
-        guard db.changesCount == 1 else { throw LLMFailure(.configuration, "point \(point) introuvable pour cette session") }
+        guard db.changesCount == 1 else { throw LLMFailure(.configuration, L(format: "item %@ not found for this session", "\(point)")) }
     }
 
-    /// Supprimer : seulement un point écrit par l'utilisateur.
+    /// Delete: only an item written by the user.
     public static func deletePoint(_ db: Database, session: String, point: Int64) throws {
-        try db.execute(sql: "DELETE FROM open_points WHERE id=? AND session_id=? AND origin='utilisateur'", arguments: [point, session])
-        guard db.changesCount == 1 else { throw LLMFailure(.configuration, "seul un point écrit par toi se supprime") }
+        try db.execute(sql: "DELETE FROM open_points WHERE id=? AND session_id=? AND origin='user'", arguments: [point, session])
+        guard db.changesCount == 1 else { throw LLMFailure(.configuration, L("only an item you wrote can be deleted")) }
     }
 
-    /// Points de la session dans l'ordre d'affichage (numérotés à partir de 1 par le CLI).
+    /// Items of the session in display order (numbered from 1 by the CLI).
     public static func points(_ db: Database, session: String) throws -> [Row] {
         try Row.fetchAll(db, sql: "SELECT * FROM open_points WHERE session_id=? ORDER BY id", arguments: [session])
     }

@@ -3,12 +3,12 @@ import Darwin
 import Foundation
 import GRDB
 
-/// Vue Performance : une mesure par minute de chaque session vivante (mémoire et CPU, la session et ses
-/// sous-processus) et du Mac (charge, mémoire, swap). Gardées 7 jours (`perf_samples`, `perf_system`).
+/// Performance view: one measurement per minute of each live session (memory and CPU, the session and its
+/// subprocesses) and of the Mac (load, memory, swap). Kept 7 days (`perf_samples`, `perf_system`).
 ///
-/// Le CPU est la part d'un cœur sur la minute écoulée (100 % = un cœur occupé en continu, 250 % = deux cœurs
-/// et demi), tirée du temps CPU cumulé du processus. Le temps des sous-processus baisse quand l'un d'eux se
-/// termine : une baisse compte pour zéro.
+/// CPU is the share of one core over the last minute (100 % = one core busy the whole time, 250 % = two and a
+/// half cores), derived from the process's cumulative CPU time. The subprocesses' time drops when one of them
+/// exits: a drop counts as zero.
 public final class PerfSampler {
     public static let interval: Int64 = 60_000
     public static let retention: Int64 = 7 * 86_400_000
@@ -19,7 +19,7 @@ public final class PerfSampler {
 
     public init() {}
 
-    /// Appelée à chaque relevé des processus vivants (toutes les 5 s) : n'écrit qu'une fois par minute.
+    /// Called on every live process scan (every 5 s): writes only once per minute.
     func sample(_ live: [LiveSession], skip: Set<String>, db: DatabasePool, now: Int64 = nowMs()) {
         guard now - lastAt >= Self.interval else { return }
         lastAt = now
@@ -53,20 +53,20 @@ public final class PerfSampler {
     }
 }
 
-/// Charge et mémoire du Mac, comme le Moniteur d'activité : mémoire utilisée = active + câblée + compressée.
-/// Plus la pression mémoire de macOS, qui pilote l'hibernation adaptative (écart 93).
+/// Load and memory of the Mac, as in Activity Monitor: used memory = active + wired + compressed.
+/// Plus macOS memory pressure, which drives adaptive hibernation (gap 93).
 public struct SystemStats: Sendable {
     public var load1: Double
     public var memUsed: Int64
     public var memTotal: Int64
     public var swapUsed: Int64
     public var cpuCount: Int
-    /// Mémoire libre selon macOS, en % (`kern.memorystatus_level`, le chiffre de `memory_pressure`).
+    /// Free memory according to macOS, in % (`kern.memorystatus_level`, the figure shown by `memory_pressure`).
     public var freePct: Int?
-    /// Alerte de macOS (`kern.memorystatus_vm_pressure_level`) : 1 normal, 2 avertissement, 4 critique.
+    /// macOS alert (`kern.memorystatus_vm_pressure_level`): 1 normal, 2 warning, 4 critical.
     public var pressureLevel: Int
 
-    /// Les deux signaux de pression seuls, sans le reste du relevé : lus chaque minute par l'hibernation.
+    /// The two pressure signals alone, without the rest of the sample: read every minute by hibernation.
     public static func pressure() -> (freePct: Int?, level: Int) {
         var free: Int32 = 0, level: Int32 = 0
         var size = MemoryLayout<Int32>.size

@@ -1,19 +1,19 @@
 import Foundation
 import GRDB
 
-// Liste de tâches native d'une session, reconstituée sans modèle depuis les appels `TaskCreate`, `TaskUpdate` et
-// `TodoWrite` du transcript. Logique reprise de Nimbalyst
-// (`packages/runtime/src/ai/server/providers/claudeCode/taskListReconstruct.ts`, MIT, voir THIRD_PARTY_NOTICES.md) :
-// Claude Code ne rapporte que des mutations (`TaskUpdate` ne porte que les champs changés, l'identifiant d'une
-// tâche créée n'apparaît que dans le résultat « Task #3 created successfully: … »), on les rejoue dans l'ordre.
+// A session's native task list, rebuilt without a model from the `TaskCreate`, `TaskUpdate` and
+// `TodoWrite` calls in the transcript. Logic taken from Nimbalyst
+// (`packages/runtime/src/ai/server/providers/claudeCode/taskListReconstruct.ts`, MIT, see THIRD_PARTY_NOTICES.md):
+// Claude Code only reports mutations (`TaskUpdate` only carries the changed fields, the identifier of a created
+// task only appears in the result "Task #3 created successfully: …"), so they are replayed in order.
 
-/// Une tâche de la liste.
+/// One task of the list.
 public struct TaskItem: Codable, Sendable, Hashable, Identifiable {
     public enum Status: String, Codable, Sendable { case pending, inProgress = "in_progress", completed }
     public var id: String
     public var subject: String
     public var status: Status
-    /// Forme active (« Lancement des tests ») : ce qu'on montre pour la tâche en cours.
+    /// Active form ("Running the tests"): what is shown for the task in progress.
     public var activeForm: String?
 
     public init(id: String, subject: String, status: Status = .pending, activeForm: String? = nil) {
@@ -21,19 +21,19 @@ public struct TaskItem: Codable, Sendable, Hashable, Identifiable {
     }
 }
 
-/// Mutation lue dans le transcript (une ligne de `task_ops`).
+/// Mutation read from the transcript (a row of `task_ops`).
 public enum TaskOp: Sendable, Equatable {
-    /// `TaskCreate`, lu dans son résultat (l'identifiant n'est que là).
+    /// `TaskCreate`, read from its result (the identifier is only there).
     case create(id: String, subject: String, activeForm: String?)
-    /// `TaskUpdate` : seuls les champs présents changent ; `status` vaut aussi `deleted`.
+    /// `TaskUpdate`: only the fields present change; `status` can also be `deleted`.
     case update(id: String, status: String?, subject: String?, activeForm: String?)
-    /// `TodoWrite` : la liste entière, qui remplace la précédente.
+    /// `TodoWrite`: the whole list, which replaces the previous one.
     case todos([TaskItem])
 }
 
-/// État reconstitué.
+/// Rebuilt state.
 public struct TaskList: Sendable, Equatable {
-    /// Tâches `TaskCreate`, par identifiant ; liste `TodoWrite` à part (elle se remplace d'un bloc).
+    /// `TaskCreate` tasks, by identifier; `TodoWrite` list kept apart (it is replaced as a whole).
     public private(set) var tasks: [String: TaskItem] = [:]
     public private(set) var todos: [TaskItem] = []
 
@@ -46,7 +46,7 @@ public struct TaskList: Sendable, Equatable {
         case .update(let id, let status, let subject, let activeForm):
             guard !id.isEmpty else { return }
             if status == "deleted" { tasks[id] = nil; return }
-            // Une mise à jour peut arriver pour une tâche jamais vue créée (session reprise, tâche d'un coéquipier).
+            // An update can arrive for a task never seen being created (resumed session, a teammate's task).
             var t = tasks[id] ?? TaskItem(id: id, subject: "Task #\(id)")
             if let s = status.flatMap(TaskItem.Status.init(rawValue:)) { t.status = s }
             if let s = subject, !s.isEmpty { t.subject = s }
@@ -57,7 +57,7 @@ public struct TaskList: Sendable, Equatable {
         }
     }
 
-    /// Tâches dans l'ordre de création (identifiant numérique), puis la liste `TodoWrite`.
+    /// Tasks in creation order (numeric identifier), then the `TodoWrite` list.
     public var items: [TaskItem] {
         tasks.values.sorted { (Int($0.id) ?? Int.max, $0.id) < (Int($1.id) ?? Int.max, $1.id) } + todos
     }
@@ -70,7 +70,7 @@ public struct TaskList: Sendable, Equatable {
                                current: current.map { $0.activeForm ?? $0.subject }, items: all)
     }
 
-    /// Rejoue des mutations dans l'ordre.
+    /// Replays mutations in order.
     public static func reconstruct(_ ops: [TaskOp]) -> TaskList {
         var l = TaskList()
         for o in ops { l.apply(o) }
@@ -82,7 +82,7 @@ public struct TaskList: Sendable, Equatable {
 public struct TaskListSummary: Codable, Sendable, Hashable {
     public var done: Int
     public var total: Int
-    /// Tâche en cours (forme active si elle existe), la première s'il y en a plusieurs.
+    /// Task in progress (active form if it exists), the first one if there are several.
     public var current: String?
     public var items: [TaskItem]
 
@@ -92,8 +92,8 @@ public struct TaskListSummary: Codable, Sendable, Hashable {
 }
 
 extension TaskOp {
-    /// Lignes `task_ops` d'une mutation : (genre, identifiant, sujet, état, forme active), dans l'ordre `seq`.
-    /// `todos` s'écrit comme une remise à zéro suivie de ses éléments, pour qu'une liste vide se rejoue aussi.
+    /// `task_ops` rows of a mutation: (kind, identifier, subject, status, active form), in `seq` order.
+    /// `todos` is written as a reset followed by its items, so that an empty list replays too.
     public var rows: [(kind: String, taskID: String?, subject: String?, status: String?, activeForm: String?)] {
         switch self {
         case .create(let id, let subject, let a): return [("create", id, subject, nil, a)]
@@ -102,7 +102,7 @@ extension TaskOp {
         }
     }
 
-    /// Relit les lignes `task_ops` d'une session (déjà triées par message puis `seq`).
+    /// Reads back a session's `task_ops` rows (already sorted by message then `seq`).
     public static func fromRows(_ rows: [(kind: String, taskID: String?, subject: String?, status: String?, activeForm: String?)]) -> [TaskOp] {
         var out: [TaskOp] = []
         var pendingTodos: [TaskItem]?
@@ -128,7 +128,7 @@ extension TaskOp {
 }
 
 public extension Queries {
-    /// Liste de tâches du fil principal d'une session, nil si elle n'en a pas.
+    /// Task list of a session's main thread, nil if it has none.
     static func tasks(_ db: Database, session id: String) throws -> TaskListSummary? {
         let rows = try Row.fetchAll(db, sql: """
             SELECT o.kind, o.task_id, o.subject, o.status, o.active_form FROM messages m
@@ -144,12 +144,12 @@ public extension Queries {
     }
 }
 
-/// Texte court d'une liste de tâches, pour la fiche et la carte d'équipe.
+/// Short text of a task list, for the detail page and the team card.
 public enum TaskSummaryText {
     /// « 3/7 faites, en cours : X ».
     public static func line(_ t: TaskListSummary) -> String {
-        let base = L(format: "%lld/%lld faites", t.done, t.total)
+        let base = L(format: "%lld/%lld done", t.done, t.total)
         guard let c = t.current, !c.isEmpty else { return base }
-        return base + ", " + L(format: "en cours : %@", c)
+        return base + ", " + L(format: "in progress: %@", c)
     }
 }

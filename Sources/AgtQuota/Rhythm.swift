@@ -1,7 +1,7 @@
 import AgtCore
 import Foundation
 
-/// Un relevé gardé en base : la part utilisée d'une fenêtre, sa réinitialisation annoncée et l'heure du relevé.
+/// A reading stored in the database: the used share of a window, its announced reset and the time of the reading.
 public struct QuotaReading: Hashable, Sendable {
     public var readAt: Int64
     public var utilization: Double
@@ -11,27 +11,27 @@ public struct QuotaReading: Hashable, Sendable {
     }
 }
 
-/// Le rythme de consommation mesuré : points de quota par heure, pour chaque heure de la journée.
+/// The measured consumption rhythm: quota points per hour, for each hour of the day.
 ///
-/// La projection hebdomadaire s'en sert à la place de la moyenne depuis l'ouverture de la fenêtre. Mesuré le
-/// 24/11 sur 45 jours de relevés (historique d'Agent Burn, deux profils) : erreur moyenne à 48 h de 8,2 points
-/// contre 11,1, à 72 h de 10,1 contre 15,2. Le rythme compte ce qui a été consommé, pas le temps écoulé : une
-/// remise à zéro anticipée par Anthropic ne le fausse pas, et il sert dès l'ouverture d'une nouvelle semaine.
-/// Le rythme des dernières heures du créneau, seul ou mêlé à celui-ci, prédit moins bien (essayé le 24/11) : erreur
-/// moyenne sur le reste à la réinitialisation de 17 à 25 points seul, de 10 à 14 points mêlé, contre 7,9 points ici.
+/// The weekly projection uses it instead of the average since the window opened. Measured on 24/11 over
+/// 45 days of readings (Agent Burn history, two profiles): mean error at 48 h of 8.2 points versus 11.1,
+/// at 72 h of 10.1 versus 15.2. The rhythm counts what was consumed, not elapsed time: an early reset by
+/// Anthropic does not skew it, and it is usable as soon as a new week opens.
+/// The rhythm of the last hours of the slot, alone or blended with this one, predicts worse (tried on 24/11): mean
+/// error on the remainder at reset of 17 to 25 points alone, 10 to 14 points blended, versus 7.9 points here.
 public struct QuotaRhythm: Equatable, Sendable {
-    /// 24 valeurs, de 0 h à 23 h (heure locale), en points par heure.
+    /// 24 values, from 0 h to 23 h (local time), in points per hour.
     public var perHour: [Double]
     public var timeZone: TimeZone
 
-    /// Fenêtre de mesure et demi-vie du poids des jours : les meilleures du banc d'essai (14 j, 7 j).
+    /// Measurement window and half-life of the day weights: the best from the benchmark (14 d, 7 d).
     public static let days = 14.0
     public static let halfLife = 7.0 * 86_400
-    /// Un écart plus long entre deux relevés (Mac éteint plusieurs jours) ne dit rien de l'heure de la consommation.
+    /// A longer gap between two readings (Mac off for several days) says nothing about the hour of consumption.
     static let maxGap = 12.0 * 3_600
-    /// Au moins une journée observée, pour que chaque heure ait été vue.
+    /// At least one observed day, so that every hour has been seen.
     static let minimumCoverage = 24.0 * 3_600
-    /// Une heure vue moins longtemps prend la moyenne de toutes les heures.
+    /// An hour seen for less time takes the average of all hours.
     static let minimumHourCoverage = 0.25
 
     public init(perHour: [Double], timeZone: TimeZone = .current) {
@@ -45,13 +45,12 @@ public struct QuotaRhythm: Equatable, Sendable {
         return c
     }
 
-    /// Rythme des `days` derniers jours, les jours récents pesant plus. Nil sans une journée de relevés.
+    /// Rhythm over the last `days` days, with recent days weighing more. Nil without a day of readings.
     ///
-    /// Entre deux relevés, la consommation est répartie à parts égales sur l'intervalle. Elle se lit sur le plus haut
-    /// atteint dans le cycle : un relevé qui baisse d'un point puis remonte ne compte pas deux fois. Une nouvelle date
-    /// de réinitialisation, ou une chute à 10 % au plus, est une remise à zéro (date prévue ou geste d'Anthropic) :
-    /// ce qui suit compte depuis zéro. Un
-    /// intervalle commencé à 100 % ne compte pas : bloqué, on ne consommait pas parce qu'on ne pouvait pas.
+    /// Between two readings, consumption is spread evenly over the interval. It is read from the highest value
+    /// reached in the cycle: a reading that drops one point and then climbs back is not counted twice. A new reset
+    /// date, or a drop to 10% or less, is a reset (scheduled date or Anthropic's doing): what follows counts from
+    /// zero. An interval starting at 100% does not count: while blocked, nothing was consumed because nothing could be.
     public static func measured(_ readings: [QuotaReading], now: Date, timeZone: TimeZone = .current) -> QuotaRhythm? {
         let sorted = readings.sorted { $0.readAt < $1.readAt }
         guard sorted.count > 1 else { return nil }
@@ -70,8 +69,8 @@ public struct QuotaRhythm: Equatable, Sendable {
                 consumed = b.utilization
                 peak = b.utilization
             } else if b.utilization + 1 < peak {
-                // Forte baisse sans remise à zéro visible (correction, ou remise suivie d'un long écart) : on repart
-                // de ce niveau sans rien compter.
+                // Sharp drop with no visible reset (correction, or reset followed by a long gap): restart
+                // from this level without counting anything.
                 consumed = 0
                 peak = b.utilization
             } else {
@@ -94,7 +93,7 @@ public struct QuotaRhythm: Equatable, Sendable {
         return rhythm
     }
 
-    /// Consommation attendue entre deux dates, heure par heure.
+    /// Expected consumption between two dates, hour by hour.
     public func use(from: Date, to: Date) -> Double {
         guard to > from else { return 0 }
         return Self.slices(from: from, to: to, calendar: calendar).reduce(0) { sum, s in
@@ -102,7 +101,7 @@ public struct QuotaRhythm: Equatable, Sendable {
         }
     }
 
-    /// Heure où la consommation attendue depuis `from` atteint `amount`, ou nil si ce n'est pas avant `until`.
+    /// Time at which the consumption expected since `from` reaches `amount`, or nil if not before `until`.
     public func date(reaching amount: Double, from: Date, until: Date) -> Date? {
         guard amount > 0 else { return from }
         var total = 0.0
@@ -117,7 +116,7 @@ public struct QuotaRhythm: Equatable, Sendable {
 
     struct Slice { var start: Date; var end: Date; var hour: Int }
 
-    /// Découpe un intervalle aux changements d'heure locale.
+    /// Splits an interval at local hour boundaries.
     static func slices(from: Date, to: Date, calendar: Calendar) -> [Slice] {
         var out: [Slice] = []
         var cursor = from

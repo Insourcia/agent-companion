@@ -1,27 +1,27 @@
 import CryptoKit
 import Foundation
 
-// Kit d'une équipe de l'espace (ticket « App : kit d'équipe »). Un admin le publie depuis un dossier :
+// Kit of a space team (ticket « App : kit d'équipe »). An admin publishes it from a folder:
 //
-//   kit.json        note, skills (dépôt git, skills choisis, version épinglée), indications de secrets
-//   CLAUDE.md       instructions communes, importées par une ligne @ dans le CLAUDE.md de chaque profil
-//   settings.json   réglages communs, fusionnés dans le settings.json de chaque profil et retirables
-//   plugins/<nom>/  plugins Claude Code (serveurs MCP, hooks), servis par une marketplace locale
+//   kit.json        note, skills (git repository, chosen skills, pinned version), hints for secrets
+//   CLAUDE.md       shared instructions, imported by an @ line in each profile's CLAUDE.md
+//   settings.json   shared settings, merged into each profile's settings.json and removable
+//   plugins/<nom>/  Claude Code plugins (MCP servers, hooks), served by a local marketplace
 //
-// Le kit est rangé chiffré dans l'espace (objets `kit`). Les skills n'y sont qu'une référence : `npx skills`
-// les installe depuis leur dépôt et en reste le seul propriétaire. Les secrets n'y sont jamais : un plugin les
-// déclare en `userConfig`, et le kit peut dire où les trouver.
+// The kit is stored encrypted in the space (`kit` objects). Skills are only a reference there: `npx skills`
+// installs them from their repository and remains their sole owner. Secrets are never in it: a plugin
+// declares them in `userConfig`, and the kit can say where to find them.
 
-/// Contenu d'un kit publié, ou proposé par un membre.
+/// Content of a published kit, or of one proposed by a member.
 public struct KitBundle: Codable, Equatable, Sendable {
     public var v = 1
-    /// Numéro de publication, croissant ; 0 pour une proposition ou un dossier pas encore publié.
+    /// Publication number, increasing; 0 for a proposal or a folder not yet published.
     public var version: Int = 0
     public var publishedAt: Int64 = 0
     public var publishedBy: String = ""
     public var note: String?
     public var claudeMd: String?
-    /// Réglages communs : un objet JSON.
+    /// Shared settings: a JSON object.
     public var settings: JSONValue?
     public var skills: [KitSkillSource] = []
     public var plugins: [KitPlugin] = []
@@ -33,7 +33,7 @@ public struct KitBundle: Codable, Equatable, Sendable {
         self.skills = skills; self.plugins = plugins; self.secrets = secrets
     }
 
-    /// Empreinte du contenu (sans numéro ni auteur) : deux publications du même dossier ont la même.
+    /// Content hash (without number or author): two publications of the same folder have the same one.
     public var digest: String {
         var c = self
         c.version = 0; c.publishedAt = 0; c.publishedBy = ""; c.note = nil
@@ -44,32 +44,33 @@ public struct KitBundle: Codable, Equatable, Sendable {
 
     public var isEmpty: Bool { (claudeMd ?? "").isEmpty && settings == nil && skills.isEmpty && plugins.isEmpty }
 
-    /// Noms des skills du kit, toutes sources confondues.
+    /// Names of the kit's skills, across all sources.
     public var skillNames: [String] { skills.flatMap(\.skills) }
 }
 
-/// Skills tirés d'un dépôt git par `npx skills add <dépôt>[#<ref>] -s <skills>`.
+/// Skills pulled from a git repository by `npx skills add <dépôt>[#<ref>] -s <skills>`.
 public struct KitSkillSource: Codable, Equatable, Hashable, Sendable {
-    public var depot: String
+    enum CodingKeys: String, CodingKey { case repo = "depot", skills, ref }
+    public var repo: String
     public var skills: [String]
-    /// Branche, étiquette ou commit à installer ; la branche par défaut du dépôt sinon.
+    /// Branch, tag or commit to install; the repository's default branch otherwise.
     public var ref: String?
 
-    public init(depot: String, skills: [String], ref: String? = nil) { self.depot = depot; self.skills = skills; self.ref = ref }
+    public init(repo: String, skills: [String], ref: String? = nil) { self.repo = repo; self.skills = skills; self.ref = ref }
 
-    /// Source telle que la lit `npx skills add`.
-    public var source: String { ref.map { "\(depot)#\($0)" } ?? depot }
+    /// Source as `npx skills add` reads it.
+    public var source: String { ref.map { "\(repo)#\($0)" } ?? repo }
 }
 
-/// Plugin Claude Code du kit : ses fichiers, tels que l'admin les a publiés.
+/// Claude Code plugin of the kit: its files, as the admin published them.
 public struct KitPlugin: Codable, Equatable, Sendable {
     public var name: String
     public var description: String?
     public var version: String?
     public var files: [KitFile]
 
-    /// Empreinte des fichiers : la version servie par la marketplace locale en dépend, pour que
-    /// `claude plugin update` ne réinstalle que ce qui a changé.
+    /// Hash of the files: the version served by the local marketplace depends on it, so that
+    /// `claude plugin update` only reinstalls what changed.
     public var hash: String {
         var h = SHA256()
         for f in files.sorted(by: { $0.path < $1.path }) {
@@ -79,10 +80,10 @@ public struct KitPlugin: Codable, Equatable, Sendable {
         return h.finalize().hex
     }
 
-    /// Version annoncée à Claude Code : celle du plugin, suivie de l'empreinte de ses fichiers.
+    /// Version announced to Claude Code: the plugin's, followed by the hash of its files.
     public var servedVersion: String { "\(version ?? "0.0.0")-\(hash.prefix(12))" }
 
-    /// Serveurs MCP déclarés (`.mcp.json` ou `mcpServers` de `plugin.json`), pour la relecture.
+    /// Declared MCP servers (`.mcp.json` or `mcpServers` in `plugin.json`), for review.
     public var mcpServers: [String] {
         var names: Set<String> = []
         for path in [".mcp.json", ".claude-plugin/plugin.json"] {
@@ -93,7 +94,7 @@ public struct KitPlugin: Codable, Equatable, Sendable {
         return names.sorted()
     }
 
-    /// Le plugin déclare-t-il des hooks (commandes lancées par Claude Code) ?
+    /// Does the plugin declare hooks (commands run by Claude Code)?
     public var hasHooks: Bool {
         if files.contains(where: { $0.path.hasPrefix("hooks/") }) { return true }
         guard let f = files.first(where: { $0.path == ".claude-plugin/plugin.json" }), let d = Data(base64Encoded: f.data),
@@ -111,15 +112,16 @@ public struct KitFile: Codable, Equatable, Sendable {
     public init(path: String, executable: Bool, data: Data) { self.path = path; self.executable = executable; self.data = data.base64EncodedString() }
 }
 
-/// Où trouver la valeur d'un secret qu'un plugin demande (jamais la valeur elle-même).
+/// Where to find the value of a secret a plugin asks for (never the value itself).
 public struct KitSecretHint: Codable, Equatable, Hashable, Sendable {
+    enum CodingKeys: String, CodingKey { case plugin, key = "cle", bitwarden, note }
     public var plugin: String?
-    public var cle: String
+    public var key: String
     public var bitwarden: String?
     public var note: String?
 
-    public init(plugin: String? = nil, cle: String, bitwarden: String? = nil, note: String? = nil) {
-        self.plugin = plugin; self.cle = cle; self.bitwarden = bitwarden; self.note = note
+    public init(plugin: String? = nil, key: String, bitwarden: String? = nil, note: String? = nil) {
+        self.plugin = plugin; self.key = key; self.bitwarden = bitwarden; self.note = note
     }
 }
 
@@ -130,22 +132,22 @@ public enum KitFolder {
     public static let claudeMd = "CLAUDE.md"
     public static let settings = "settings.json"
     public static let pluginsDir = "plugins"
-    /// Taille totale des fichiers des plugins, et nombre de fichiers.
+    /// Total size of the plugins' files, and number of files.
     public static let maxBytes = 16 << 20
     public static let maxFiles = 2000
 
-    /// Réglages qui font lancer une commande ou fournissent des identifiants : refusés dans la couche commune (les
-    /// hooks passent par un plugin, que chacun installe en le voyant).
-    /// `fileSuggestion` lance une commande ; `enabledPlugins` et `extraKnownMarketplaces` activeraient un plugin sans
-    /// passer par son installation visible. `env` et `permissions` restent admis, le kit sert à les partager, mais
-    /// filtrés (`forbiddenEnv`, `forbiddenPermissions`).
+    /// Settings that run a command or provide credentials: refused in the shared layer (hooks
+    /// go through a plugin, which everyone installs knowingly).
+    /// `fileSuggestion` runs a command; `enabledPlugins` and `extraKnownMarketplaces` would enable a plugin without
+    /// going through its visible installation. `env` and `permissions` remain allowed, the kit is there to share them, but
+    /// filtered (`forbiddenEnv`, `forbiddenPermissions`).
     public static let forbiddenSettings: Set<String> = ["hooks", "apiKeyHelper", "awsAuthRefresh", "awsCredentialExport",
                                                         "otelHeadersHelper", "statusLine", "forceLoginMethod",
                                                         "fileSuggestion", "enabledPlugins", "extraKnownMarketplaces"]
 
-    /// Variables que la couche commune ne pose pas chez les membres : elles changent où partent les conversations et
-    /// le jeton (adresse de l'API, fournisseur, proxy), ou font charger du code au lancement de Claude Code, de Node,
-    /// d'un shell ou de git. Liste d'interdits, donc incomplète par nature : elle couvre les cas connus.
+    /// Variables the shared layer does not set for members: they change where conversations and the
+    /// token go (API address, provider, proxy), or make code load at the start of Claude Code, Node,
+    /// a shell or git. A deny list, hence incomplete by nature: it covers the known cases.
     static let forbiddenEnvPrefixes = ["ANTHROPIC_", "CLAUDE_", "AWS_", "GOOGLE_", "VERTEX_", "BEDROCK_", "DYLD_", "LD_", "NODE_",
                                        "NPM_CONFIG_", "GIT_", "SSH_", "PYTHON", "RUBY", "PERL", "BUN_", "DENO_"]
     static let forbiddenEnvNames: Set<String> = ["PATH", "HOME", "SHELL", "ENV", "BASH_ENV", "ZDOTDIR", "IFS", "TMPDIR", "EDITOR", "VISUAL",
@@ -158,11 +160,11 @@ public enum KitFolder {
         return forbiddenEnvNames.contains(n) || forbiddenEnvPrefixes.contains { n.hasPrefix($0) }
     }
 
-    /// Ce que la couche commune ne peut pas dire dans `permissions` : rien d'autre que les listes `allow`, `ask` et
-    /// `deny` (pas de `defaultMode` : le mode sans demande ne s'impose pas à une équipe), et dans `allow` ni `*` ni un
-    /// `Bash` ouvert à toute commande (`Bash`, `Bash(*)`).
+    /// What the shared layer cannot say in `permissions`: nothing but the `allow`, `ask` and
+    /// `deny` lists (no `defaultMode`: the no-prompt mode is not imposed on a team), and in `allow` neither `*` nor a
+    /// `Bash` open to any command (`Bash`, `Bash(*)`).
     static func forbiddenPermissions(_ v: JSONValue) -> [String] {
-        guard case .object(let o) = v else { return ["permissions (un objet est attendu)"] }
+        guard case .object(let o) = v else { return [L("permissions (an object is expected)")] }
         var bad = o.keys.filter { !["allow", "ask", "deny"].contains($0) }.sorted().map { "permissions.\($0)" }
         for rule in o["allow"]?.stringArray ?? [] {
             let r = rule.replacingOccurrences(of: " ", with: "")
@@ -170,7 +172,7 @@ public enum KitFolder {
             let arg = r.dropFirst(tool.count).dropFirst().dropLast()
             let open = arg.isEmpty || arg.allSatisfy { $0 == "*" || $0 == ":" }
             if tool == "*" || (tool == "Bash" && open) {
-                bad.append("permissions.allow « \(rule) »")
+                bad.append(L(format: "permissions.allow “%@”", rule))
             }
         }
         return bad
@@ -182,17 +184,17 @@ public enum KitFolder {
         var secrets: [KitSecretHint]?
     }
 
-    /// Lit et vérifie un dossier de kit. Rend un kit non publié (version 0).
+    /// Reads and checks a kit folder. Returns an unpublished kit (version 0).
     public static func read(_ dir: URL) throws -> KitBundle {
         let fm = FileManager.default
         var isDir: ObjCBool = false
-        guard fm.fileExists(atPath: dir.path, isDirectory: &isDir), isDir.boolValue else { throw AgtError.invalid("dossier introuvable : \(dir.path)") }
+        guard fm.fileExists(atPath: dir.path, isDirectory: &isDir), isDir.boolValue else { throw AgtError.invalid(L(format: "folder not found: %@", dir.path)) }
         var b = KitBundle()
         let mf = dir.appendingPathComponent(manifest)
         if fm.fileExists(atPath: mf.path) {
             let m: Manifest
             do { m = try JSONDecoder().decode(Manifest.self, from: Data(contentsOf: mf)) } catch {
-                throw AgtError.invalid("\(manifest) illisible : \(error)")
+                throw AgtError.invalid(L(format: "%@ unreadable: %@", manifest, "\(error)"))
             }
             b.note = m.note.flatMap { $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
             b.skills = m.skills ?? []
@@ -200,13 +202,13 @@ public enum KitFolder {
         }
         let md = dir.appendingPathComponent(claudeMd)
         if fm.fileExists(atPath: md.path) {
-            guard let text = String(data: try Data(contentsOf: md), encoding: .utf8) else { throw AgtError.invalid("\(claudeMd) n'est pas du texte UTF-8") }
+            guard let text = String(data: try Data(contentsOf: md), encoding: .utf8) else { throw AgtError.invalid(L(format: "%@ is not UTF-8 text", claudeMd)) }
             b.claudeMd = text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : text
         }
         let st = dir.appendingPathComponent(settings)
         if fm.fileExists(atPath: st.path) {
             guard let v = try? JSONDecoder().decode(JSONValue.self, from: Data(contentsOf: st)), case .object(let o) = v else {
-                throw AgtError.invalid("\(settings) doit contenir un objet JSON")
+                throw AgtError.invalid(L(format: "%@ must contain a JSON object", settings))
             }
             b.settings = o.isEmpty ? nil : v
         }
@@ -225,19 +227,19 @@ public enum KitFolder {
         let fm = FileManager.default
         let manifestURL = dir.appendingPathComponent(".claude-plugin/plugin.json")
         guard let data = try? Data(contentsOf: manifestURL), let m = try? JSONDecoder().decode(JSONValue.self, from: data) else {
-            throw AgtError.invalid("plugin \(name) : .claude-plugin/plugin.json absent ou illisible")
+            throw AgtError.invalid(L(format: "plugin %@: .claude-plugin/plugin.json missing or unreadable", name))
         }
-        guard m["name"]?.stringValue == name else { throw AgtError.invalid("plugin \(name) : le nom de plugin.json doit être celui du dossier") }
+        guard m["name"]?.stringValue == name else { throw AgtError.invalid(L(format: "plugin %@: the name in plugin.json must be the folder's name", name)) }
         var files: [KitFile] = []
         let root = dir.resolvingSymlinksInPath().path
         guard let en = fm.enumerator(at: dir, includingPropertiesForKeys: [.isSymbolicLinkKey, .isRegularFileKey, .isDirectoryKey]) else {
-            throw AgtError.invalid("plugin \(name) : dossier illisible")
+            throw AgtError.invalid(L(format: "plugin %@: folder unreadable", name))
         }
         for case let url as URL in en {
             let last = url.lastPathComponent
             let values = try url.resourceValues(forKeys: [.isSymbolicLinkKey, .isRegularFileKey, .isDirectoryKey])
             if last == ".git" || last == ".DS_Store" { if values.isDirectory == true { en.skipDescendants() }; continue }
-            if values.isSymbolicLink == true { throw AgtError.invalid("plugin \(name) : lien symbolique refusé (\(last))") }
+            if values.isSymbolicLink == true { throw AgtError.invalid(L(format: "plugin %@: symbolic link refused (%@)", name, last)) }
             guard values.isRegularFile == true else { continue }
             let full = url.resolvingSymlinksInPath().path
             guard full.hasPrefix(root + "/") else { continue }
@@ -245,7 +247,7 @@ public enum KitFolder {
             let d = try Data(contentsOf: url)
             total += d.count; count += 1
             guard total <= maxBytes, count <= maxFiles else {
-                throw AgtError.invalid("plugins trop lourds : \(maxBytes >> 20) Mo et \(maxFiles) fichiers au plus")
+                throw AgtError.invalid(L(format: "plugins too large: %lld MB and %lld files at most", maxBytes >> 20, maxFiles))
             }
             let perms = (try fm.attributesOfItem(atPath: url.path)[.posixPermissions] as? NSNumber)?.intValue ?? 0o644
             files.append(KitFile(path: rel, executable: perms & 0o111 != 0, data: d))
@@ -261,61 +263,61 @@ public enum KitFolder {
         re.firstMatch(in: s, range: NSRange(s.startIndex..., in: s)) != nil
     }
 
-    /// Vérifie un kit lu d'un dossier ou reçu de l'espace : noms, chemins, réglages.
+    /// Checks a kit read from a folder or received from the space: names, paths, settings.
     public static func validate(_ b: KitBundle) throws {
         var pluginNames: Set<String> = []
         for p in b.plugins {
-            guard matches(namePattern, p.name) else { throw AgtError.invalid("nom de plugin invalide : \(p.name) (minuscules, chiffres, tirets)") }
-            guard pluginNames.insert(p.name).inserted else { throw AgtError.invalid("plugin en double : \(p.name)") }
-            guard p.files.contains(where: { $0.path == ".claude-plugin/plugin.json" }) else { throw AgtError.invalid("plugin \(p.name) sans plugin.json") }
+            guard matches(namePattern, p.name) else { throw AgtError.invalid(L(format: "invalid plugin name: %@ (lowercase letters, digits, hyphens)", p.name)) }
+            guard pluginNames.insert(p.name).inserted else { throw AgtError.invalid(L(format: "duplicate plugin: %@", p.name)) }
+            guard p.files.contains(where: { $0.path == ".claude-plugin/plugin.json" }) else { throw AgtError.invalid(L(format: "plugin %@ has no plugin.json", p.name)) }
             for f in p.files {
                 let parts = f.path.split(separator: "/", omittingEmptySubsequences: false)
                 guard !f.path.hasPrefix("/"), !parts.contains(".."), !parts.contains(""), Data(base64Encoded: f.data) != nil else {
-                    throw AgtError.invalid("plugin \(p.name) : chemin refusé \(f.path)")
+                    throw AgtError.invalid(L(format: "plugin %@: path refused %@", p.name, f.path))
                 }
             }
         }
         var skillNames: Set<String> = []
         for s in b.skills {
-            let depot = s.depot.trimmingCharacters(in: .whitespaces)
-            guard !depot.isEmpty, !depot.hasPrefix("-"), !depot.contains(where: \.isWhitespace), !depot.contains("#") else {
-                throw AgtError.invalid("dépôt de skills invalide : « \(s.depot) »")
+            let repo = s.repo.trimmingCharacters(in: .whitespaces)
+            guard !repo.isEmpty, !repo.hasPrefix("-"), !repo.contains(where: \.isWhitespace), !repo.contains("#") else {
+                throw AgtError.invalid(L(format: "invalid skills repository: “%@”", s.repo))
             }
-            if let r = s.ref, r.isEmpty || r.hasPrefix("-") || r.contains(where: \.isWhitespace) { throw AgtError.invalid("version invalide pour \(s.depot) : « \(r) »") }
-            guard !s.skills.isEmpty else { throw AgtError.invalid("aucun skill choisi dans \(s.depot)") }
+            if let r = s.ref, r.isEmpty || r.hasPrefix("-") || r.contains(where: \.isWhitespace) { throw AgtError.invalid(L(format: "invalid version for %@: “%@”", s.repo, r)) }
+            guard !s.skills.isEmpty else { throw AgtError.invalid(L(format: "no skill chosen in %@", s.repo)) }
             for n in s.skills {
-                guard matches(skillPattern, n) else { throw AgtError.invalid("nom de skill invalide : \(n)") }
-                guard skillNames.insert(n).inserted else { throw AgtError.invalid("skill présent deux fois dans le kit : \(n)") }
+                guard matches(skillPattern, n) else { throw AgtError.invalid(L(format: "invalid skill name: %@", n)) }
+                guard skillNames.insert(n).inserted else { throw AgtError.invalid(L(format: "skill listed twice in the kit: %@", n)) }
             }
         }
         if let st = b.settings {
-            guard case .object(let o) = st else { throw AgtError.invalid("réglages communs : un objet JSON est attendu") }
+            guard case .object(let o) = st else { throw AgtError.invalid(L("shared settings: a JSON object is expected")) }
             let bad = o.keys.filter(forbiddenSettings.contains).sorted()
             guard bad.isEmpty else {
-                throw AgtError.invalid("réglages refusés dans la couche commune : \(bad.joined(separator: ", ")) (une commande passe par un plugin)")
+                throw AgtError.invalid(L(format: "settings refused in the shared layer: %@ (a command goes through a plugin)", bad.joined(separator: ", ")))
             }
             if let env = o["env"] {
-                guard case .object(let e) = env else { throw AgtError.invalid("réglages communs : env doit être un objet") }
+                guard case .object(let e) = env else { throw AgtError.invalid(L("shared settings: env must be an object")) }
                 let names = e.keys.filter(forbiddenEnv).sorted()
                 guard names.isEmpty else {
-                    throw AgtError.invalid("variables refusées dans la couche commune : \(names.joined(separator: ", ")) (elles redirigent Claude Code ou font charger du code ; chacun les pose chez soi)")
+                    throw AgtError.invalid(L(format: "variables refused in the shared layer: %@ (they redirect Claude Code or load code; each person sets them on their own Mac)", names.joined(separator: ", ")))
                 }
             }
             if let p = o["permissions"] {
                 let rules = forbiddenPermissions(p)
                 guard rules.isEmpty else {
-                    throw AgtError.invalid("permissions refusées dans la couche commune : \(rules.joined(separator: ", ")) (ni mode par défaut, ni outil autorisé sans limite)")
+                    throw AgtError.invalid(L(format: "permissions refused in the shared layer: %@ (no default mode, no tool allowed without limits)", rules.joined(separator: ", ")))
                 }
             }
         }
-        for h in b.secrets where h.cle.trimmingCharacters(in: .whitespaces).isEmpty { throw AgtError.invalid("indication de secret sans clé") }
+        for h in b.secrets where h.key.trimmingCharacters(in: .whitespaces).isEmpty { throw AgtError.invalid(L("secret hint without a key")) }
     }
 
-    /// Écrit le kit dans un dossier vide ou absent, au format lu par `read`.
+    /// Writes the kit into an empty or missing folder, in the format read by `read`.
     public static func write(_ b: KitBundle, to dir: URL) throws {
         let fm = FileManager.default
         if fm.fileExists(atPath: dir.path), !(try fm.contentsOfDirectory(atPath: dir.path).filter { $0 != ".DS_Store" }).isEmpty {
-            throw AgtError.refused("le dossier \(dir.path) n'est pas vide")
+            throw AgtError.refused(L(format: "the folder %@ is not empty", dir.path))
         }
         try fm.createDirectory(at: dir, withIntermediateDirectories: true)
         let enc = JSONEncoder()
@@ -339,8 +341,8 @@ public enum KitFolder {
         }
     }
 
-    /// Marketplace locale servie à Claude Code : `.claude-plugin/marketplace.json` et un dossier par plugin, la
-    /// version de chacun suivant l'empreinte de ses fichiers. Le dossier est réécrit en entier.
+    /// Local marketplace served to Claude Code: `.claude-plugin/marketplace.json` and one folder per plugin, each one's
+    /// version following the hash of its files. The folder is rewritten entirely.
     public static func writeMarketplace(_ b: KitBundle, name: String, teamName: String, to dir: URL) throws {
         let fm = FileManager.default
         let staging = dir.deletingLastPathComponent().appendingPathComponent(".\(dir.lastPathComponent)-\(UUID().uuidString)")
@@ -350,7 +352,7 @@ public enum KitFolder {
         for p in b.plugins {
             let pdir = staging.appendingPathComponent(pluginsDir).appendingPathComponent(p.name)
             try writePlugin(p, to: pdir)
-            // La version de plugin.json l'emporte sur celle de la marketplace : les deux portent l'empreinte.
+            // plugin.json's version wins over the marketplace's: both carry the hash.
             let mURL = pdir.appendingPathComponent(".claude-plugin/plugin.json")
             if case .object(var m)? = try? JSONDecoder().decode(JSONValue.self, from: Data(contentsOf: mURL)) {
                 m["version"] = .string(p.servedVersion)
@@ -363,7 +365,7 @@ public enum KitFolder {
             entries.append(.object(e))
         }
         let market: JSONValue = ["name": .string(name), "owner": ["name": .string("Agent Companion")],
-                                 "metadata": ["description": .string("Kit de l'équipe \(teamName)")], "plugins": .array(entries)]
+                                 "metadata": ["description": .string(L(format: "%@ team kit", teamName))], "plugins": .array(entries)]
         let enc = JSONEncoder()
         enc.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
         try enc.encode(market).write(to: staging.appendingPathComponent(".claude-plugin/marketplace.json"))
@@ -376,21 +378,21 @@ public enum KitFolder {
     }
 }
 
-// MARK: - Couche de réglages communs
+// MARK: - Shared settings layer
 
-/// Ce que la couche commune a ajouté au settings.json d'un profil, pour le retirer sans toucher au reste.
+/// What the shared layer added to a profile's settings.json, to remove it without touching the rest.
 public enum KitSettingsChange: Codable, Equatable, Sendable {
-    /// Valeur posée là où il n'y en avait pas.
+    /// Value set where there was none.
     case value(path: [String], value: JSONValue)
-    /// Élément ajouté à un tableau.
+    /// Element added to an array.
     case item(path: [String], value: JSONValue)
-    /// Objet ou tableau créé pour accueillir la couche (retiré s'il est vide au retrait).
+    /// Object or array created to hold the layer (removed on removal if it is empty).
     case container(path: [String])
 }
 
 public enum KitSettings {
-    /// Fusionne la couche dans les réglages d'un profil : objets fusionnés, tableaux complétés, valeurs posées là
-    /// où il n'y en a pas. Une valeur différente déjà présente est gardée et signalée.
+    /// Merges the layer into a profile's settings: objects merged, arrays extended, values set where
+    /// there are none. A different value already present is kept and reported.
     public static func merge(_ layer: [String: JSONValue], into settings: inout [String: JSONValue])
         -> (changes: [KitSettingsChange], conflicts: [String]) {
         var changes: [KitSettingsChange] = [], conflicts: [String] = []
@@ -426,7 +428,7 @@ public enum KitSettings {
         }
     }
 
-    /// Retire ce que la couche avait ajouté et qui est resté tel quel ; ce que l'utilisateur a changé depuis reste.
+    /// Removes what the layer had added and that stayed unchanged; what the user changed since stays.
     public static func remove(_ changes: [KitSettingsChange], from settings: inout [String: JSONValue]) {
         var root = JSONValue.object(settings)
         for c in changes.reversed() {
@@ -463,18 +465,18 @@ public enum KitSettings {
         v = .object(o)
     }
 
-    /// Lit un settings.json (absent : objet vide). Un fichier illisible n'est jamais réécrit.
+    /// Reads a settings.json (missing: empty object). An unreadable file is never rewritten.
     public static func load(_ url: URL) throws -> [String: JSONValue] {
         guard FileManager.default.fileExists(atPath: url.path) else { return [:] }
         let data = try Data(contentsOf: url)
         if data.allSatisfy({ $0 == 0x20 || $0 == 0x0a || $0 == 0x0d || $0 == 0x09 }) { return [:] }
         guard case .object(let o)? = try? JSONDecoder().decode(JSONValue.self, from: data) else {
-            throw AgtError.refused("\(url.path) n'est pas un objet JSON lisible : rien n'y est écrit")
+            throw AgtError.refused(L(format: "%@ is not a readable JSON object: nothing is written to it", url.path))
         }
         return o
     }
 
-    /// Réécrit un settings.json d'un seul coup (fichier temporaire puis remplacement), sans suivre ni casser un lien.
+    /// Rewrites a settings.json in one go (temporary file then replacement), without following or breaking a link.
     public static func save(_ o: [String: JSONValue], to url: URL) throws {
         let enc = JSONEncoder()
         enc.outputFormatting = [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes]
@@ -487,18 +489,18 @@ public enum KitSettings {
 // MARK: - CLAUDE.md commun
 
 public enum KitClaudeMd {
-    /// Fichier du CLAUDE.md commun, posé à côté du CLAUDE.md du profil (import relatif, sans espace dans le chemin).
+    /// Shared CLAUDE.md file, placed next to the profile's CLAUDE.md (relative import, no space in the path).
     public static func fileName(team: String) -> String { "agco-kit-\(team).md" }
 
-    /// Lignes ajoutées au CLAUDE.md du profil.
+    /// Lines added to the profile's CLAUDE.md.
     public static func lines(team: String, teamName: String) -> [String] {
         ["<!-- Kit de l'équipe \(label(teamName)) (Agent Companion, \(team)) -->", "@\(fileName(team: team))"]
     }
 
-    /// Nom d'équipe tel qu'il entre dans le CLAUDE.md du profil. Il vient du serveur, sans signature : seuls des
-    /// lettres, des chiffres, des espaces et quelques signes y passent, sur une ligne. Ni saut de ligne (une ligne de
-    /// plus serait une consigne donnée à chaque session), ni « > » ou tirets doublés (fin du commentaire), ni « @ »
-    /// ou « / » (import d'un autre fichier).
+    /// Team name as it goes into the profile's CLAUDE.md. It comes from the server, unsigned: only
+    /// letters, digits, spaces and a few symbols get through, on one line. No newline (an extra
+    /// line would be an instruction given to every session), no ">" or double dashes (end of the comment), no "@"
+    /// or "/" (import of another file).
     static func label(_ name: String) -> String {
         var out = ""
         for u in name.unicodeScalars {
@@ -519,7 +521,7 @@ public enum KitClaudeMd {
         text.components(separatedBy: "\n").contains("@\(fileName(team: team))")
     }
 
-    /// Ajoute l'import en fin de fichier s'il n'y est pas.
+    /// Appends the import at the end of the file if it is not there.
     public static func add(to text: String, team: String, teamName: String) -> String {
         guard !isInstalled(text, team: team) else { return text }
         var t = text
@@ -528,7 +530,7 @@ public enum KitClaudeMd {
         return t + lines(team: team, teamName: teamName).joined(separator: "\n") + "\n"
     }
 
-    /// Retire l'import et son commentaire, et la ligne vide laissée avant eux.
+    /// Removes the import and its comment, and the empty line left before them.
     public static func remove(from text: String, team: String) -> String {
         var out: [String] = []
         let marker = "(Agent Companion, \(team)) -->"

@@ -3,13 +3,13 @@ import AgtQuota
 import AppKit
 import SwiftUI
 
-/// Quotas dans la barre de menus, repris d'Agent Burn Custom (un fork d'Agent Burn) : à la place de
-/// l'icône, ce qui reste de la semaine pour un ou deux profils, chacun précédé d'un point de rythme, vert en
-/// avance sur un rythme régulier jusqu'à la réinitialisation, rouge en retard, gris quand le relevé a plus d'une
-/// heure. Deux profils s'empilent sur deux lignes pour rester étroits.
+/// Quotas in the menu bar, taken from Agent Burn Custom (a fork of Agent Burn): instead of
+/// the icon, what is left of the week for one or two profiles, each preceded by a pace dot, green when
+/// ahead of a steady pace until the reset, red when behind, grey when the reading is more than an
+/// hour old. Two profiles stack on two lines to stay narrow.
 ///
-/// Réglage `menubar.quotas` (menu de la barre › Barre de menus) : vide = automatique (un profil par compte,
-/// ceux qui ont un relevé), `icone` = l'icône seule, sinon les identifiants des profils choisis, de haut en bas
+/// `menubar.quotas` setting (bar menu › Menu bar): empty = automatic (one profile per account,
+/// those with a reading), `icone` = the icon alone, otherwise the identifiers of the chosen profiles, top to bottom
 /// (`MenuBarSelection`).
 enum MenuBarQuota {
     static let limit = MenuBarSelection.limit
@@ -18,22 +18,22 @@ enum MenuBarQuota {
 
     struct Reading: Equatable {
         var label: String
-        /// Ce qui reste de la semaine, en pour cent.
+        /// What is left of the week, in percent.
         var remaining: Double?
-        /// Ce qui reste moins un rythme régulier, en points : négatif en retard.
+        /// What is left minus a steady pace, in points: negative when behind.
         var pace: Double?
         var stale: Bool
         var behind: Bool? { pace.map { $0 < -0.05 } }
     }
 
-    /// Profils affichés, de haut en bas, dans l'ordre choisi.
+    /// Displayed profiles, top to bottom, in the chosen order.
     static func displayed(_ cards: [QuotaCardData], saved: String) -> [QuotaCardData] {
         let ids = MenuBarSelection.displayed(available: cards.map(\.profileID), saved: saved) { automatic(cards).map(\.profileID) }
         return ids.compactMap { id in cards.first { $0.profileID == id } }
     }
 
-    /// Automatique : un profil par compte (deux profils du même compte ont les mêmes quotas), parmi ceux qui ont un
-    /// relevé, dans l'ordre des onglets de la vue Quotas.
+    /// Automatic: one profile per account (two profiles of the same account have the same quotas), among those with a
+    /// reading, in the order of the Quotas view tabs.
     static func automatic(_ cards: [QuotaCardData]) -> [QuotaCardData] {
         var kept: [QuotaCardData] = []
         for c in cards where !c.windows.isEmpty {
@@ -46,7 +46,7 @@ enum MenuBarQuota {
     static func reading(_ c: QuotaCardData, now: Date) -> Reading {
         let stale = c.readAt.map { now.timeIntervalSince(Date(ms: $0)) > 3_600 } ?? true
         guard let w = c.win("seven_day") else { return Reading(label: c.label, remaining: nil, pace: nil, stale: stale) }
-        // Semaine réinitialisée depuis le relevé : tout est disponible, le rythme repart de zéro.
+        // Week reset since the reading: everything is available, the pace starts again from zero.
         if let r = w.resetsAt, Date(ms: r) <= now { return Reading(label: c.label, remaining: 100, pace: nil, stale: stale) }
         let f = c.forecast("seven_day")
         return Reading(label: c.label, remaining: f?.remaining ?? max(0, min(100, 100 - w.utilization)), pace: f?.paceDelta, stale: stale)
@@ -54,29 +54,29 @@ enum MenuBarQuota {
 
     static func accessibility(_ rs: [Reading], waiting: Int = 0) -> String {
         var parts: [String] = []
-        if waiting == 1 { parts.append(L("1 session attend ta réponse")) }
-        if waiting > 1 { parts.append(L(format: "%lld sessions attendent ta réponse", waiting)) }
+        if waiting == 1 { parts.append(L("1 session is waiting for your reply")) }
+        if waiting > 1 { parts.append(L(format: "%lld sessions are waiting for your reply", waiting)) }
         parts += rs.map { r in
-            let left = r.remaining.map { L(format: "%lld pour cent restants sur la semaine", Int($0.rounded())) } ?? L("pas de relevé")
-            let pace = r.stale ? L(", relevé ancien") : r.behind == true ? L(", en retard sur le rythme") : r.behind == false ? L(", en avance sur le rythme") : ""
-            return L(format: "%@ : %@%@", r.label, left, pace)
+            let left = r.remaining.map { L(format: "%lld percent left this week", Int($0.rounded())) } ?? L("no reading")
+            let pace = r.stale ? L(", old reading") : r.behind == true ? L(", behind pace") : r.behind == false ? L(", ahead of pace") : ""
+            return L(format: "%@: %@%@", r.label, left, pace)
         }
         return parts.isEmpty ? "Agent Companion" : "Agent Companion, " + parts.joined(separator: " ; ")
     }
 }
 
-/// Libellé de l'icône de barre des menus : les quotas, ou l'icône quand il n'y a rien à montrer.
+/// Menu bar icon label: the quotas, or the icon when there is nothing to show.
 struct MenuBarLabel: View {
     @ObservedObject var model: AppModel
     @AppStorage(MenuBarQuota.settingKey) private var saved = ""
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        // Pas de TimelineView : dans un libellé de MenuBarExtra, elle invalide l'élément de barre en continu
-        // (constaté dans Agent Burn). Le libellé suit les relevés, rafraîchis par le démon toutes les 5 min.
+        // No TimelineView: in a MenuBarExtra label, it invalidates the bar item continuously
+        // (seen in Agent Burn). The label follows the readings, refreshed by the daemon every 5 min.
         let readings = MenuBarQuota.displayed(model.quotaCards, saved: saved).map { MenuBarQuota.reading($0, now: Date()) }
-        // Une session qui attend une permission ou une réponse se signale par une main orange et leur nombre,
-        // devant les quotas : c'est le seul signal de la barre qui appelle un geste.
+        // A session waiting for a permission or an answer shows up as an orange hand and their count,
+        // before the quotas: it is the only signal in the bar that calls for an action.
         let waiting = model.waitingSessions.count
         if readings.isEmpty && waiting == 0 {
             Image(nsImage: Self.lantern).accessibilityLabel("Agent Companion")
@@ -85,8 +85,8 @@ struct MenuBarLabel: View {
         }
     }
 
-    /// Glyphe de la barre des menus : la lanterne de l'icône, en gabarit monochrome (macOS choisit sa couleur), avec
-    /// le verre plein. Jamais l'icône réduite : ses couleurs ne tiennent pas à 18 points.
+    /// Menu bar glyph: the icon's lantern, as a monochrome template (macOS picks its color), with
+    /// the glass filled. Never the scaled-down icon: its colors do not hold at 18 points.
     static let lantern: NSImage = {
         let img = NSImage(size: NSSize(width: 18, height: 18), flipped: true) { _ in
             NSColor.black.setStroke(); NSColor.black.setFill()
@@ -102,7 +102,7 @@ struct MenuBarLabel: View {
         return img
     }()
 
-    /// La barre des menus rend le texte d'un libellé en gabarit monochrome : on dessine une image pour garder les points en couleur.
+    /// The menu bar renders a label's text as a monochrome template: an image is drawn to keep the dots in color.
     @MainActor private func render(_ readings: [MenuBarQuota.Reading], waiting: Int) -> NSImage {
         let renderer = ImageRenderer(content: MenuBarValues(readings: readings, waiting: waiting, scheme: scheme))
         renderer.scale = NSScreen.main?.backingScaleFactor ?? 2
@@ -117,7 +117,7 @@ private struct MenuBarValues: View {
     var waiting = 0
     let scheme: ColorScheme
     private var neutral: Color { scheme == .dark ? .white : .black }
-    /// Orange système, lisible sur une barre claire comme sombre.
+    /// System orange, readable on a light bar as well as a dark one.
     private var attention: Color { scheme == .dark ? Color(red: 1, green: 0.62, blue: 0.04) : Color(red: 0.93, green: 0.5, blue: 0) }
 
     var body: some View {
@@ -153,18 +153,18 @@ private struct MenuBarValues: View {
     }
 }
 
-/// Choix de la barre de menus, dans le menu de l'icône : automatique, l'icône seule, ou un ou deux profils, et leur
-/// ordre. Un profil coché s'ajoute en bas ; « Inverser l'ordre » échange les deux lignes en un clic (Agent Burn
-/// Custom, 3727b20 puis dd954cc).
+/// Menu bar choice, in the icon's menu: automatic, the icon alone, or one or two profiles, and their
+/// order. A checked profile is added at the bottom; "Inverser l'ordre" swaps the two lines in one click (Agent Burn
+/// Custom, 3727b20 then dd954cc).
 struct MenuBarQuotaMenu: View {
     @EnvironmentObject var model: AppModel
     @AppStorage(MenuBarQuota.settingKey) private var saved = ""
 
     var body: some View {
         let shown = MenuBarQuota.displayed(model.quotaCards, saved: saved).map(\.profileID)
-        Menu("Barre de menus") {
-            Toggle("Automatique (un profil par compte)", isOn: Binding(get: { saved.isEmpty }, set: { if $0 { saved = "" } }))
-            Toggle("Icône seule", isOn: Binding(get: { saved == MenuBarQuota.iconOnly }, set: { saved = $0 ? MenuBarQuota.iconOnly : "" }))
+        Menu("Menu bar") {
+            Toggle("Automatic (one profile per account)", isOn: Binding(get: { saved.isEmpty }, set: { if $0 { saved = "" } }))
+            Toggle("Icon only", isOn: Binding(get: { saved == MenuBarQuota.iconOnly }, set: { saved = $0 ? MenuBarQuota.iconOnly : "" }))
             Divider()
             ForEach(model.quotaCards) { c in
                 let on = shown.contains(c.profileID)
@@ -175,16 +175,16 @@ struct MenuBarQuotaMenu: View {
             }
             if let swapped = MenuBarSelection.swapped(displayed: shown) {
                 Divider()
-                Button("Inverser l'ordre") { saved = swapped }
+                Button("Swap the order") { saved = swapped }
             }
         }
     }
 
-    /// Nom du profil et son offre, puis sa ligne quand deux valeurs s'empilent : dans la barre, elles ne portent
-    /// pas de nom.
+    /// Profile name and its plan, then its line when two values stack: in the bar, they carry
+    /// no name.
     func label(_ c: QuotaCardData, shown: [Int64]) -> String {
         let name = c.label + (c.plan.map { " (Claude \($0))" } ?? "")
         guard shown.count == 2, let row = shown.firstIndex(of: c.profileID) else { return name }
-        return name + " · " + (row == 0 ? L("en haut") : L("en bas"))
+        return name + " · " + (row == 0 ? L("top") : L("bottom"))
     }
 }

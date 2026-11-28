@@ -1,26 +1,26 @@
 import AgtCore
 import Foundation
 
-/// Relais stdio ↔ HTTP : lit les messages JSON-RPC sur l'entrée (un par ligne), les poste au pont et écrit les
-/// réponses sur la sortie. Il garde la requête `initialize` du client pour rouvrir une session si le pont l'a
-/// oubliée (404), et attend le démon s'il redémarre.
+/// Stdio ↔ HTTP relay: reads JSON-RPC messages from stdin (one per line), posts them to the bridge and writes the
+/// responses to stdout. It keeps the client's `initialize` request to reopen a session if the bridge has
+/// forgotten it (404), and waits for the daemon if it restarts.
 ///
-/// Quand le pont ne peut pas servir la session (déclaration différente, serveur retiré, démon parti pour de bon),
-/// le relais lance la commande d'origine et lui passe la suite : la session garde son serveur, sans erreur.
+/// When the bridge cannot serve the session (different declaration, server removed, daemon gone for good),
+/// the relay launches the original command and hands over to it: the session keeps its server, with no error.
 public final class MCPRelay: @unchecked Sendable {
     let url: URL
     let output: FileHandle
     let session: URLSession
-    /// Commande d'origine, lancée par le relais quand le pont ne peut pas servir la session.
+    /// Original command, launched by the relay when the bridge cannot serve the session.
     let fallback: [String]?
-    /// Empreinte de la déclaration reçue par la session ; le pont refuse la session si ce n'est pas la sienne.
+    /// Fingerprint of the declaration the session received; the bridge rejects the session if it is not its own.
     let fingerprint: String?
-    /// Clé du pont : chaque requête la prouve, et chaque réponse doit la prouver en retour. nil : rien n'est envoyé
-    /// (le pont refusera) ni vérifié.
+    /// Bridge key: every request proves it, and every response must prove it back. nil: nothing is sent
+    /// (the bridge will refuse) or checked.
     let auth: MCPBridgeAuth?
-    /// Attentes du démon injoignable (redémarrage) avant de passer à la copie locale.
+    /// Waits for an unreachable daemon (restart) before falling back to the local copy.
     var retryDelays: [Double] = [0.5, 1, 2, 3, 5, 8, 10]
-    /// Fin de la copie locale lancée en secours : le relais doit se terminer avec elle.
+    /// End of the local copy launched as a fallback: the relay must exit along with it.
     public var onLocalExit: ((Int32) -> Void)?
 
     private let lock = NSLock()
@@ -47,20 +47,20 @@ public final class MCPRelay: @unchecked Sendable {
         session = URLSession(configuration: c)
     }
 
-    /// Arrête la copie locale (tests).
+    /// Stops the local copy (tests).
     func closeLocalForTests() { lock.withLock { local }?.closeInput() }
 
-    /// Le relais a-t-il basculé sur sa propre copie du serveur ?
+    /// Has the relay switched over to its own copy of the server?
     public var isLocal: Bool { lock.withLock { local != nil } }
 
-    /// Lit l'entrée jusqu'à sa fin. Chaque requête part dans sa propre tâche : un appel long ne bloque pas les autres.
+    /// Reads stdin until it ends. Each request runs in its own task: a long call does not block the others.
     public func run(input: FileHandle = .standardInput) async {
         for await data in Self.lines(of: input) {
-            // Copie locale : simple tuyau, dans l'ordre d'arrivée.
+            // Local copy: a plain pipe, in order of arrival.
             if let l = lock.withLock({ local }) { l.send(data); continue }
             guard let msg = try? JSONDecoder().decode(JSONValue.self, from: data) else { continue }
             if msg["method"]?.stringValue == "initialize" {
-                // L'initialisation passe seule : les messages suivants ont besoin de l'identifiant de session.
+                // Initialization goes through alone: subsequent messages need the session identifier.
                 await forward(msg, raw: data)
             } else {
                 lock.withLock { inFlight += 1 }
@@ -83,7 +83,7 @@ public final class MCPRelay: @unchecked Sendable {
         }
     }
 
-    /// Lignes de l'entrée, lues sur un fil à part (`FileHandle.bytes` partage sa lecture entre les poignées).
+    /// Input lines, read on a separate thread (`FileHandle.bytes` shares its reading across handles).
     static func lines(of input: FileHandle) -> AsyncStream<Data> {
         AsyncStream { cont in
             let t = Thread {
@@ -121,18 +121,18 @@ public final class MCPRelay: @unchecked Sendable {
                 if msg["method"]?.stringValue == "notifications/initialized" { startListening() }
                 return
             case .refused(let why), .unreachable(let why):
-                // Rien n'a été traité par le pont : la copie locale reprend ce message.
+                // Nothing was handled by the bridge: the local copy takes over this message.
                 if goLocal(why, replayInit: !isInit), let l = lock.withLock({ local }) { l.send(raw); return }
-                if isRequest, let id { write(MCPHub.error(id, -32603, "pont MCP : \(why)")) }
+                if isRequest, let id { write(MCPHub.error(id, -32603, L(format: "MCP bridge: %@", why))) }
                 return
             case .sessionLost:
                 if attempt == 0, await reopen() { continue }
-                if goLocal("session perdue par le pont", replayInit: true), let l = lock.withLock({ local }) { l.send(raw); return }
-                if isRequest, let id { write(MCPHub.error(id, -32603, "pont MCP : session perdue")) }
+                if goLocal(L("session lost by the bridge"), replayInit: true), let l = lock.withLock({ local }) { l.send(raw); return }
+                if isRequest, let id { write(MCPHub.error(id, -32603, L("MCP bridge: session lost"))) }
                 return
             case .failed(let why):
-                // Coupé en cours de route : le serveur a peut-être exécuté la requête, on ne la rejoue pas.
-                if isRequest, let id { write(MCPHub.error(id, -32603, "pont MCP : \(why)")) }
+                // Cut off midway: the server may have executed the request, so it is not replayed.
+                if isRequest, let id { write(MCPHub.error(id, -32603, L(format: "MCP bridge: %@", why))) }
                 return
             }
         }
@@ -140,13 +140,13 @@ public final class MCPRelay: @unchecked Sendable {
 
     enum Outcome {
         case delivered
-        /// Session inconnue du pont (404 hors `initialize`) : une réouverture le dira.
+        /// Session unknown to the bridge (404 outside `initialize`): reopening will tell.
         case sessionLost
-        /// Le pont refuse de servir cette session (déclaration différente, serveur non partagé).
+        /// The bridge refuses to serve this session (different declaration, server not shared).
         case refused(String)
-        /// Démon injoignable après les attentes : rien n'a été envoyé.
+        /// Daemon unreachable after waiting: nothing was sent.
         case unreachable(String)
-        /// Erreur après envoi : la requête a pu être traitée.
+        /// Error after sending: the request may have been processed.
         case failed(String)
     }
 
@@ -166,14 +166,14 @@ public final class MCPRelay: @unchecked Sendable {
         return r
     }
 
-    /// La réponse à `r` vient-elle du pont ? Un autre processus qui aurait pris son port ne peut pas le prouver.
+    /// Does the response to `r` come from the bridge? Another process that took its port cannot prove it.
     private func fromBridge(_ resp: URLResponse, _ r: URLRequest) -> Bool {
         guard let auth else { return true }
         guard let sent = r.value(forHTTPHeaderField: MCPBridgeAuth.header) else { return false }
         return auth.proves((resp as? HTTPURLResponse)?.value(forHTTPHeaderField: MCPBridgeAuth.proofHeader), for: sent)
     }
 
-    /// Poste un message. Le démon fermé (redémarrage) est attendu ; une connexion coupée après l'envoi ne l'est pas.
+    /// Posts a message. A closed daemon (restart) is waited for; a connection cut after sending is not.
     func post(_ msg: JSONValue) async -> Outcome {
         let isInit = msg["method"]?.stringValue == "initialize"
         var delays = retryDelays[...]
@@ -181,11 +181,11 @@ public final class MCPRelay: @unchecked Sendable {
             do {
                 let r = request("POST", msg)
                 let (bytes, resp) = try await session.bytes(for: r)
-                guard let http = resp as? HTTPURLResponse else { return .failed("réponse inattendue") }
-                // Rien de ce qu'envoie un pont non prouvé n'est lu ni écrit : la copie locale prend la suite.
-                guard fromBridge(resp, r) else { return .refused("réponse non authentifiée sur le port du pont") }
-                if http.statusCode == 404 { return isInit ? .refused("serveur non partagé par le pont") : .sessionLost }
-                if http.statusCode == 409 { return .refused("déclaration différente de celle du pont") }
+                guard let http = resp as? HTTPURLResponse else { return .failed(L("unexpected response")) }
+                // Nothing sent by an unproven bridge is read or written: the local copy takes over.
+                guard fromBridge(resp, r) else { return .refused(L("unauthenticated response on the bridge's port")) }
+                if http.statusCode == 404 { return isInit ? .refused(L("server not shared by the bridge")) : .sessionLost }
+                if http.statusCode == 409 { return .refused(L("declaration differs from the bridge's")) }
                 if isInit, let s = http.value(forHTTPHeaderField: "Mcp-Session-Id") {
                     lock.withLock { sid = s }
                 }
@@ -193,7 +193,7 @@ public final class MCPRelay: @unchecked Sendable {
                     var body = Data()
                     for try await b in bytes { body.append(b) }
                     let text = (try? JSONDecoder().decode(JSONValue.self, from: body))?["error"]?["message"]?.stringValue
-                    return .failed("HTTP \(http.statusCode)\(text.map { " : \($0)" } ?? "")")
+                    return .failed(text.map { L(format: "HTTP %lld: %@", Int64(http.statusCode), $0) } ?? "HTTP \(http.statusCode)")
                 }
                 if (http.value(forHTTPHeaderField: "Content-Type") ?? "").contains("text/event-stream") {
                     try await readEvents(bytes) { self.received($0) }
@@ -201,16 +201,16 @@ public final class MCPRelay: @unchecked Sendable {
                     var body = Data()
                     for try await b in bytes { body.append(b) }
                     if !body.isEmpty, let v = try? JSONDecoder().decode(JSONValue.self, from: body) {
-                        // `initialize` en échec côté pont (serveur impossible à lancer) : la copie locale essaiera.
+                        // `initialize` failed on the bridge side (server cannot be launched): the local copy will try.
                         if isInit, v["error"] != nil, fallback != nil {
-                            return .refused(v["error"]?["message"]?.stringValue ?? "initialisation refusée")
+                            return .refused(v["error"]?["message"]?.stringValue ?? L("initialization refused"))
                         }
                         received(v)
                     }
                 }
                 return .delivered
             } catch let e as URLError where e.code == .cannotConnectToHost || e.code == .cannotFindHost {
-                guard let d = delays.popFirst() else { return .unreachable("démon injoignable") }
+                guard let d = delays.popFirst() else { return .unreachable(L("daemon unreachable")) }
                 try? await Task.sleep(for: .seconds(d))
             } catch {
                 return .failed(error.localizedDescription)
@@ -218,7 +218,7 @@ public final class MCPRelay: @unchecked Sendable {
         }
     }
 
-    /// Réponse ou message du serveur : la version négociée est retenue pour les en-têtes suivants.
+    /// Response or message from the server: the negotiated version is kept for the following headers.
     private func received(_ v: JSONValue) {
         if let pv = v["result"]?["protocolVersion"]?.stringValue {
             lock.withLock { version = pv }
@@ -226,7 +226,7 @@ public final class MCPRelay: @unchecked Sendable {
         write(v)
     }
 
-    /// Rouvre une session avec l'`initialize` d'origine, sans rien renvoyer au client (il est déjà initialisé).
+    /// Reopens a session with the original `initialize`, without sending anything back to the client (it is already initialized).
     func reopen() async -> Bool {
         let t: Task<Bool, Never>? = lock.withLock {
             if let t = reopening { return t }
@@ -255,8 +255,8 @@ public final class MCPRelay: @unchecked Sendable {
         } catch { return false }
     }
 
-    /// Passe à la copie locale (une seule fois). `replayInit` : le client est déjà initialisé, la copie reçoit son
-    /// `initialize` d'origine et sa réponse n'est pas renvoyée.
+    /// Switches to the local copy (only once). `replayInit`: the client is already initialized, the copy receives its
+    /// original `initialize` and its response is not sent back.
     func goLocal(_ why: String, replayInit: Bool) -> Bool {
         lock.withLock {
             if local != nil { return true }
@@ -271,16 +271,16 @@ public final class MCPRelay: @unchecked Sendable {
                     if let n = try? JSONEncoder().encode(["jsonrpc": "2.0", "method": "notifications/initialized"] as JSONValue) { l.send(n) }
                 }
                 local = l
-                FileHandle.standardError.write(Data("agco mcp-relais : \(why), copie locale lancée\n".utf8))
+                FileHandle.standardError.write(Data((L(format: "agco mcp-relay: %@, local copy started", why) + "\n").utf8))
                 return true
             } catch {
-                FileHandle.standardError.write(Data("agco mcp-relais : copie locale impossible (\(error))\n".utf8))
+                FileHandle.standardError.write(Data((L(format: "agco mcp-relay: cannot start the local copy (%@)", "\(error)") + "\n").utf8))
                 return false
             }
         }
     }
 
-    /// Flux GET des notifications du serveur (`tools/list_changed`…), rouvert s'il se coupe.
+    /// GET stream of server notifications (`tools/list_changed`…), reopened if it drops.
     private func startListening() {
         guard lock.withLock({ () -> Bool in
             if listening { return false }
@@ -309,7 +309,7 @@ public final class MCPRelay: @unchecked Sendable {
         }
     }
 
-    /// Lit un flux SSE : chaque événement porte un message JSON-RPC sur ses lignes `data:`.
+    /// Reads an SSE stream: each event carries a JSON-RPC message on its `data:` lines.
     func readEvents(_ bytes: URLSession.AsyncBytes, _ emit: (JSONValue) -> Void) async throws {
         var data = ""
         for try await line in bytes.lines {
@@ -317,7 +317,7 @@ public final class MCPRelay: @unchecked Sendable {
                 let part = line.dropFirst(5).drop { $0 == " " }
                 data += data.isEmpty ? String(part) : "\n" + part
             }
-            // `lines` saute les lignes vides qui séparent les événements : un JSON complet clôt l'événement.
+            // `lines` skips the empty lines separating events: a complete JSON closes the event.
             if !data.isEmpty, let d = data.data(using: .utf8), let v = try? JSONDecoder().decode(JSONValue.self, from: d) {
                 emit(v); data = ""
             }
@@ -336,18 +336,18 @@ public final class MCPRelay: @unchecked Sendable {
     }
 }
 
-/// Copie du serveur lancée par le relais lui-même : la commande d'origine, avec l'environnement de la session.
+/// Copy of the server launched by the relay itself: the original command, with the session's environment.
 final class LocalServer: @unchecked Sendable {
     private let process = Process()
     private let input = Pipe(), out = Pipe()
     private let lock = NSLock()
-    /// Verrou à part pour l'entrée du serveur : une écriture bloquée (tube plein) ne doit pas arrêter la lecture.
+    /// Separate lock for the server's stdin: a blocked write (full pipe) must not stop reading.
     private let inputLock = NSLock()
     private var swallow: JSONValue?
     private var buffer = Data()
     var onExit: ((Int32) -> Void)?
 
-    /// `swallow` : identifiant de l'`initialize` rejoué, dont la réponse ne doit pas atteindre le client.
+    /// `swallow`: identifier of the replayed `initialize`, whose response must not reach the client.
     init(argv: [String], swallow: JSONValue?, emit: @escaping (Data) -> Void) throws {
         self.swallow = swallow
         process.executableURL = URL(fileURLWithPath: "/usr/bin/env")

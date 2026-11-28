@@ -3,7 +3,7 @@ import AgtCore
 import Foundation
 import GRDB
 
-/// Méthodes `team.*` du démon : étape « observer » de l'équipe.
+/// Daemon `team.*` methods: the team's "observe" step.
 extension Services {
     nonisolated(unsafe) static var team: TeamService!
 
@@ -12,15 +12,15 @@ extension Services {
                               bucket: d.setting("team.bucket", as: String.self).flatMap { $0.isEmpty ? nil : $0 } ?? TeamService.defaultBucket)
         team = svc
         svc.resolveBus = { s in teamBus(bus, settings: s) }
-        svc.espaceChannel = { espaceBuses?.channel(for: $0) }
+        svc.spaceChannel = { spaceBuses?.channel(for: $0) }
         svc.onChange = { d.server.notifyChanged($0) }
         svc.start()
         registerTeamMethods(d, svc, bus)
     }
 
-    /// Bus du seau : celui du réglage `team.bus` s'il est actif, sinon la première équipe de l'espace, sinon le premier
-    /// bus d'équipe actif. Un réglage resté sur un ancien bus coupé (passage à l'espace) ne laisse donc plus la
-    /// fonction sans bus. Le bus local ne sert que choisi explicitement (essais sur un seul Mac).
+    /// Bucket bus: the one from the `team.bus` setting if it is active, otherwise the first space team, otherwise the
+    /// first active team bus. A setting left on an old, turned-off bus (move to the space) therefore no longer leaves
+    /// the feature without a bus. The local bus is only used when explicitly chosen (tests on a single Mac).
     static func teamBus(_ bus: BusService, settings s: TeamSettings) -> BusConfig? {
         TeamService.pickBus(bus.activeConfigs(), chosen: s.bus)
     }
@@ -48,7 +48,7 @@ extension Services {
             if let busName = p?["bus"] {
                 try setSetting(d, TeamSettings.busKey, busName.stringValue.flatMap { $0.isEmpty ? nil : JSONValue.string($0) } ?? .null)
             }
-            // Ajouts de ce Mac aux règles de l'espace : URL de dépôt ou espace de noms (`TeamRules`).
+            // This Mac's additions to the space rules: repository URL or namespace (`TeamRules`).
             if let repos = p?["repos"]?.arrayValue {
                 let out = try TeamRules.validate(repos.compactMap(\.stringValue))
                 try setSetting(d, TeamSettings.reposKey, .array(out.map { .string($0) }))
@@ -57,12 +57,12 @@ extension Services {
             return teamSettingsJSON(try d.db.read { try TeamSettings.load($0) })
         }
         s.register("team.discreet") { p in
-            guard let sid = p?["session"]?.stringValue, let on = p?["discreet"]?.boolValue else { throw AgtError.invalid("session et discreet attendus") }
+            guard let sid = p?["session"]?.stringValue, let on = p?["discreet"]?.boolValue else { throw AgtError.invalid(L("session and discreet expected")) }
             let id = try d.resolveSession(sid)
             var list = try d.db.read { try TeamSettings.load($0) }.discreet
             list.removeAll { $0 == id }
             if on { list.append(id) }
-            // Les sessions supprimées sortent de la liste au passage.
+            // Deleted sessions drop out of the list along the way.
             let alive = try d.db.read { db in
                 try Set(String.fetchAll(db, sql: "SELECT id FROM sessions WHERE deleted_at IS NULL"))
             }
@@ -72,14 +72,15 @@ extension Services {
             return ["session": .string(id), "discreet": .bool(on)]
         }
         s.register("team.preview") { p in
-            guard let sid = p?["session"]?.stringValue else { throw AgtError.invalid("session attendue") }
+            guard let sid = p?["session"]?.stringValue else { throw AgtError.invalid(L("session expected")) }
             let r = try svc.preview(session: try d.resolveSession(sid))
             return ["card": try r.card.map { try JSONValue.from($0) } ?? .null, "reasons": .array(r.reasons.map { .string($0) }),
                     "published": .bool(r.reasons.isEmpty)]
         }
         s.register("team.verdict") { p in
-            guard let id = p?["id"]?.intValue else { throw AgtError.invalid("id attendu") }
-            let v = p?["verdict"]?.stringValue.flatMap { $0 == "aucun" || $0.isEmpty ? nil : $0 }
+            guard let id = p?["id"]?.intValue else { throw AgtError.invalid(L("id expected")) }
+            let raw = p?["verdict"]?.stringValue ?? ""
+            let v: String? = raw.isEmpty ? nil : (TeamMatchStore.verdictInput[raw] ?? raw)
             try d.db.write { try TeamMatchStore.setVerdict($0, id: id, verdict: v, now: nowMs()) }
             d.server.notifyChanged(["team_matches"])
             return ["ok": true]
@@ -94,16 +95,16 @@ extension Services {
             return ["ok": true]
         }
 
-        // Espace d'équipe : description dans le seau (`_espace`), membres, vérification de l'accès.
+        // Team space: description in the bucket (`_espace`), members, access check.
         s.register("team.space") { _ in
             let v = try svc.spaceView()
-            // Description expirée et copie locale présente : le passage la recrée tout de suite.
+            // Description expired and local copy present: the pass recreates it right away.
             if v.state == "sans_espace" && v.me.enabled { svc.refresh() }
             return try JSONValue.from(v)
         }
         s.register("team.space.create") { p in
             guard let name = p?["name"]?.stringValue, let repos = p?["repos"]?.stringArray else {
-                throw AgtError.invalid("name et repos attendus")
+                throw AgtError.invalid(L("name and repos expected"))
             }
             let r = try svc.createSpace(name: name, repos: repos)
             svc.refresh()
@@ -117,7 +118,7 @@ extension Services {
             d.server.notifyChanged(["settings"])
             return ["ok": true, "bus": .string(r.bus.name), "revision": .int(Int64(r.entry.revision))]
         }
-        // Sur un bus en clair, les règles qu'un autre ajoute à l'espace attendent cet accord pour être suivies ici.
+        // On a plaintext bus, rules someone else adds to the space wait for this approval to be followed here.
         s.register("team.space.accept") { _ in
             let rules = try svc.acceptSpaceRules()
             svc.refresh()

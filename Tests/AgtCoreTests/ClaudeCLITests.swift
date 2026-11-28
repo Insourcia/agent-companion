@@ -2,7 +2,7 @@
 import Foundation
 import Testing
 
-/// Environnement des `claude` lancés par le démon.
+/// Environment of the `claude` processes launched by the daemon.
 @Suite struct ClaudeCLITests {
     @Test func userIsAlwaysSetSoTheKeychainItemKeepsItsAccount() {
         let env = ClaudeCLI.cleanEnvironment(configDir: "/p/.claude-2", base: ["PATH": "/bin", "HOME": "/Users/x"])

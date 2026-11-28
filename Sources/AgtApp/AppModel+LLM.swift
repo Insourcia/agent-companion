@@ -2,11 +2,11 @@ import AgtCore
 import AppKit
 import Foundation
 
-/// Actions du jalon 4 : textes à deux couches, points ouverts, analyses, doublons et fusion. Tout passe par le
-/// démon, seul écrivain de la base.
+/// Milestone 4 actions: two-layer texts, open items, analyses, duplicates and merge. Everything goes through the
+/// daemon, the database's only writer.
 extension AppModel {
     static let providerLabels: [(id: String, label: String)] = [
-        ("openrouter", "OpenRouter"), ("claude-p", "claude -p"), ("anthropic", "Anthropic"), ("openai", "Compatible OpenAI"),
+        ("openrouter", "OpenRouter"), ("claude-p", "claude -p"), ("anthropic", "Anthropic"), ("openai", L("OpenAI-compatible")),
     ]
 
     func refreshLLMStatus() {
@@ -16,9 +16,9 @@ extension AppModel {
         }
     }
 
-    /// Au moins un fournisseur réglé : sans lui, la fiche montre l'état vide du §5.
+    /// At least one provider configured: without one, the sheet shows the §5 empty state.
     var llmConfigured: Bool {
-        guard let s = llmStatus else { return true }   // inconnu : ne pas afficher l'état vide à tort
+        guard let s = llmStatus else { return true }   // unknown: do not wrongly show the empty state
         return Self.providerLabels.contains { s[$0.id]?.boolValue == true }
     }
 
@@ -28,7 +28,7 @@ extension AppModel {
 
     static func taskKey(_ type: String, _ ids: [String]) -> String { "\(type):\(ids.sorted().joined(separator: ","))" }
 
-    /// Lance une tâche à la demande et attend son résultat (la file du démon la passe avant les tâches de fond).
+    /// Runs an on-demand task and waits for its result (the daemon queue runs it ahead of background tasks).
     @discardableResult
     func analyze(_ type: String, ids: [String], provider: String? = nil, params: [String: JSONValue] = [:]) async -> JSONValue? {
         let key = Self.taskKey(type, ids)
@@ -38,11 +38,11 @@ extension AppModel {
         p["type"] = .string(type)
         p["ids"] = .array(ids.map { .string($0) })
         p["wait"] = true
-        p["trigger"] = "manuel"
+        p["trigger"] = "manual"
         if let provider { p["provider"] = .string(provider) }
         guard let r = await act("analyze.run", p) else { return nil }
         if r["ok"]?.boolValue == false {
-            errorMessage = "\(TaskLabels.label(type)) : échec. \(r["failure"]?.stringValue ?? "")"
+            errorMessage = L(format: "%@: failed. %@", TaskLabels.label(type), r["failure"]?.stringValue ?? "")
         }
         return r
     }
@@ -57,19 +57,19 @@ extension AppModel {
         Task { await act("text.edit", ["id": .string(session), "field": .string(field), "value": .string(value)]) }
     }
 
-    /// Renommer = renommer dans Claude Code (un seul nom partout). Une session ouverte garde son nom tant qu'elle
-    /// tourne : la commande `/rename` est copiée, et l'app ouvre son onglet pour qu'on l'y colle.
+    /// Renaming = renaming in Claude Code (one name everywhere). An open session keeps its name while it runs:
+    /// the `/rename` command is copied, and the app opens its tab so it can be pasted there.
     func rename(_ s: SessionSummary, to name: String) {
         let n = name.split(whereSeparator: \.isNewline).joined(separator: " ").trimmingCharacters(in: .whitespaces)
         guard !n.isEmpty, n != s.title else { return }
         if s.pid != nil {
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString("/rename \(n)", forType: .string)
-            undo = UndoBanner(text: L(format: "« /rename %@ » copié : colle-le dans l'onglet de la session (⌘V puis Entrée)", n), sessions: [])
+            undo = UndoBanner(text: L(format: "“/rename %@” copied: paste it in the session's tab (⌘V then Return)", n), sessions: [])
             Task { await act("sessions.open", ["id": .string(s.id)]) }
             return
         }
-        Task { await act("text.edit", ["id": .string(s.id), "field": "titre", "value": .string(n)]) }
+        Task { await act("text.edit", ["id": .string(s.id), "field": "title", "value": .string(n)]) }
     }
 
     func revertText(_ session: String, field: String) {
@@ -83,12 +83,12 @@ extension AppModel {
         Task { await act("point.set", p) }
     }
 
-    /// Rapport sur la sélection : le résultat s'ouvre dans une feuille.
+    /// Report on the selection: the result opens in a sheet.
     func report(_ list: [SessionSummary]) {
         Task {
-            guard let r = await analyze("rapport", ids: list.map(\.id)), r["ok"]?.boolValue == true, let id = r["result"]?.intValue,
+            guard let r = await analyze("report", ids: list.map(\.id)), r["ok"]?.boolValue == true, let id = r["result"]?.intValue,
                   let db = openDB() else { return }
-            shownAnalysis = try? await db.read { db in try Queries.analyses(db, kind: "rapport", limit: 20).first { $0.id == id } }
+            shownAnalysis = try? await db.read { db in try Queries.analyses(db, kind: "report", limit: 20).first { $0.id == id } }
         }
     }
 }
@@ -96,15 +96,15 @@ extension AppModel {
 enum TaskLabels {
     static func label(_ type: String) -> String {
         switch type {
-        case "titre": return L("Titre")
+        case "title": return L("Title")
         case "journal": return L("Journal")
-        case "retrospective": return L("Rétrospective")
-        case "rapport": return L("Rapport")
-        case "nettoyage": return L("Nettoyage")
-        case "doublons": return L("Doublons")
+        case "retrospective": return L("Retrospective")
+        case "report": return L("Report")
+        case "cleanup": return L("Cleanup")
+        case "duplicates": return L("Duplicates")
         case "export": return L("Export")
         case "question": return L("Question")
-        case "recherche": return L("Recherche par le modèle")
+        case "search": return L("Model search")
         default: return type
         }
     }

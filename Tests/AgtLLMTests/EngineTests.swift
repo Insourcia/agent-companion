@@ -4,7 +4,7 @@ import Foundation
 import GRDB
 import Testing
 
-/// Fournisseur simulé (tests seulement, §14) : rend une réponse ou lève un échec, et compte ses appels.
+/// Simulated provider (tests only, §14): returns a response or throws a failure, and counts its calls.
 final class FakeProvider: LLMProvider, @unchecked Sendable {
     let handler: (LLMRequest) throws -> String
     var calls: [LLMRequest] = []
@@ -15,7 +15,7 @@ final class FakeProvider: LLMProvider, @unchecked Sendable {
     }
 }
 
-/// Base synthétique : une session de `n` messages alternés, jamais tirée d'un vrai transcript.
+/// Synthetic database: a session of `n` alternating messages, never taken from a real transcript.
 final class LLMSandbox {
     let paths: AgtPaths
     let pool: DatabasePool
@@ -56,8 +56,8 @@ final class LLMSandbox {
 
     func runs() throws -> [Row] { try pool.read { try Row.fetchAll($0, sql: "SELECT * FROM llm_runs ORDER BY id") } }
 
-    /// Attend que les tâches mises en file par la passe de fond soient finies : une attente fixe ne suffit pas
-    /// quand toute la suite tourne en parallèle.
+    /// Waits until the tasks queued by the background pass are finished: a fixed wait is not enough
+    /// when the whole suite runs in parallel.
     func waitIdle(timeout: TimeInterval = 10) {
         let end = Date().addingTimeInterval(timeout)
         while !engine.queuedSessions.isEmpty, Date() < end { Thread.sleep(forTimeInterval: 0.02) }
@@ -69,36 +69,36 @@ final class LLMSandbox {
 @Suite struct EngineTests {
     @Test func fallbackChainRecordsEachAttempt() throws {
         let s = try LLMSandbox()
-        s.providers[.openrouter] = FakeProvider { _ in throw LLMFailure(.cle, "OpenRouter : clé refusée (401)") }
+        s.providers[.openrouter] = FakeProvider { _ in throw LLMFailure(.key, "OpenRouter : clé refusée (401)") }
         s.providers[.claudeCLI] = FakeProvider { _ in LLMSandbox.journalJSON }
-        let out = try s.engine.run(LLMJob(type: .journal, sessions: [s.sid], trigger: "manuel"))
+        let out = try s.engine.run(LLMJob(type: .journal, sessions: [s.sid], trigger: "manual"))
         #expect(out.ok)
         let runs = try s.runs()
         #expect(runs.count == 2)
-        #expect(runs[0]["status"] as String == "echec")
+        #expect(runs[0]["status"] as String == "failed")
         #expect((runs[0]["failure_reason"] as String).contains("401"))
         #expect(runs[1]["status"] as String == "ok")
         #expect(runs[1]["fallback_of"] as Int64? == runs[0]["id"] as Int64)
         #expect(runs[1]["provider"] as String == "claude-p")
         #expect(runs[1]["prompt_version"] as String == "journal-1")
         #expect(runs[1]["input_messages"] as Int? == 6)
-        #expect(try s.text("titre")?["generated_value"] as String? == "Migration du flamant")
+        #expect(try s.text("title")?["generated_value"] as String? == "Migration du flamant")
         #expect(try s.points().count == 2)
     }
 
     @Test func endOfChainFailsAndRetryStartsOver() throws {
         let s = try LLMSandbox()
-        s.providers[.openrouter] = FakeProvider { _ in throw LLMFailure(.reseau, "réseau coupé") }
+        s.providers[.openrouter] = FakeProvider { _ in throw LLMFailure(.network, "réseau coupé") }
         s.providers[.claudeCLI] = FakeProvider { _ in throw LLMFailure(.quota, "quota essai épuisé") }
-        let out = try s.engine.run(LLMJob(type: .retrospective, sessions: [s.sid], trigger: "manuel"))
+        let out = try s.engine.run(LLMJob(type: .retrospective, sessions: [s.sid], trigger: "manual"))
         #expect(!out.ok)
-        #expect(out.failure?.contains("quota essai épuisé, puis réseau coupé") == true)
-        #expect(try s.runs().allSatisfy { ($0["status"] as String) == "echec" })
+        #expect(out.failure?.contains("quota essai épuisé, then réseau coupé") == true)
+        #expect(try s.runs().allSatisfy { ($0["status"] as String) == "failed" })
         s.providers[.claudeCLI] = FakeProvider { _ in "## 1. Résumé\nFait." }
         let sem = DispatchSemaphore(value: 0)
         nonisolated(unsafe) var ok = false
         let job = try JSONDecoder().decode(LLMJob.self, from: Data((try s.runs()[0]["job"] as String).utf8))
-        _ = try s.engine.submit(LLMJob(type: job.type, sessions: job.sessions, trigger: "relance")) { ok = $0.ok; sem.signal() }
+        _ = try s.engine.submit(LLMJob(type: job.type, sessions: job.sessions, trigger: "retry")) { ok = $0.ok; sem.signal() }
         sem.wait()
         #expect(ok)
         #expect(try s.pool.read { try Int.fetchOne($0, sql: "SELECT count(*) FROM analysis_results WHERE kind='retrospective'") } == 1)
@@ -107,25 +107,25 @@ final class LLMSandbox {
     @Test func userLayerSurvivesRegeneration() throws {
         let s = try LLMSandbox()
         s.providers[.openrouter] = FakeProvider { _ in LLMSandbox.journalJSON }
-        _ = try s.engine.run(LLMJob(type: .journal, sessions: [s.sid], trigger: "manuel"))
+        _ = try s.engine.run(LLMJob(type: .journal, sessions: [s.sid], trigger: "manual"))
         let machine = try s.points()
         try s.pool.write { db in
-            try TwoLayer.edit(db, session: s.sid, field: "titre", value: "Mon titre")
+            try TwoLayer.edit(db, session: s.sid, field: "title", value: "Mon titre")
             try TwoLayer.addPoint(db, session: s.sid, text: "rappeler Paul")
             try TwoLayer.setDone(db, session: s.sid, point: machine[0]["id"], done: true)
         }
         s.providers[.openrouter] = FakeProvider { _ in #"{"titre":"Nouveau titre","resume":"r","journal":"- j","points_ouverts":["déployer"],"etiquettes":[]}"# }
-        _ = try s.engine.run(LLMJob(type: .journal, sessions: [s.sid], trigger: "manuel"))
-        let t = try #require(try s.text("titre"))
+        _ = try s.engine.run(LLMJob(type: .journal, sessions: [s.sid], trigger: "manual"))
+        let t = try #require(try s.text("title"))
         #expect(t["user_value"] as String? == "Mon titre")
         #expect(t["generated_value"] as String? == "Nouveau titre")
         let pts = try s.points().map { ($0["text"] as String, $0["origin"] as String, ($0["done"] as Int) == 1) }
-        #expect(pts.contains { $0 == ("écrire les tests", "machine", true) })   // machine coché : gardé
-        #expect(!pts.contains { $0.0 == "pousser la branche" })               // machine non coché : remplacé
-        #expect(pts.contains { $0 == ("rappeler Paul", "utilisateur", false) }) // utilisateur : jamais touché
+        #expect(pts.contains { $0 == ("écrire les tests", "machine", true) })   // machine, checked: kept
+        #expect(!pts.contains { $0.0 == "pousser la branche" })               // machine, unchecked: replaced
+        #expect(pts.contains { $0 == ("rappeler Paul", "user", false) }) // user: never touched
         #expect(pts.contains { $0 == ("déployer", "machine", false) })
-        try s.pool.write { try TwoLayer.revert($0, session: s.sid, field: "titre") }
-        #expect(try s.text("titre")?["user_value"] as String? == nil)
+        try s.pool.write { try TwoLayer.revert($0, session: s.sid, field: "title") }
+        #expect(try s.text("title")?["user_value"] as String? == nil)
     }
 
     @Test func policySkipsDisallowedProvider() throws {
@@ -134,7 +134,7 @@ final class LLMSandbox {
         let or = FakeProvider { _ in LLMSandbox.journalJSON }
         s.providers[.openrouter] = or
         s.providers[.claudeCLI] = FakeProvider { _ in LLMSandbox.journalJSON }
-        let out = try s.engine.run(LLMJob(type: .journal, sessions: [s.sid], trigger: "manuel"))
+        let out = try s.engine.run(LLMJob(type: .journal, sessions: [s.sid], trigger: "manual"))
         #expect(out.ok)
         #expect(or.calls.isEmpty)
         #expect(try s.runs().count == 1)
@@ -142,21 +142,21 @@ final class LLMSandbox {
 
     @Test func providerOrderAndOffSwitchApplyToEveryTask() throws {
         let s = try LLMSandbox()
-        // Ordre choisi : claude -p d'abord, OpenRouter coupé. Les titres passent sur haiku, les analyses sur sonnet.
+        // Chosen order: claude -p first, OpenRouter off. Titles go to haiku, analyses to sonnet.
         try s.engine.setProviderPrefs(ProviderPrefs(order: ["claude-p", "openrouter"], off: ["openrouter"]))
         #expect(s.engine.route(.journal).chain.map(\.provider) == ["claude-p", "anthropic"])
         #expect(s.engine.route(.journal).chain.first?.model == "haiku")
         #expect(s.engine.route(.retrospective).chain.first?.model == "sonnet")
         #expect(s.engine.route(.retrospective).chain.last?.model == "claude-sonnet-5-5")
-        // Une chaîne écrite à la main garde son ordre, sans le fournisseur coupé.
-        try s.engine.setRoute(Route(taskType: .titre, chain: [ChainLink(provider: "openrouter", model: "x"), ChainLink(provider: "anthropic", model: "claude-haiku-5-5"),
+        // A hand-written chain keeps its order, without the disabled provider.
+        try s.engine.setRoute(Route(taskType: .title, chain: [ChainLink(provider: "openrouter", model: "x"), ChainLink(provider: "anthropic", model: "claude-haiku-5-5"),
                                                               ChainLink(provider: "claude-p", model: "haiku")]))
-        #expect(s.engine.route(.titre).chain.map(\.provider) == ["anthropic", "claude-p"])
+        #expect(s.engine.route(.title).chain.map(\.provider) == ["anthropic", "claude-p"])
 
         let or = FakeProvider { _ in LLMSandbox.journalJSON }
         s.providers[.openrouter] = or
         s.providers[.claudeCLI] = FakeProvider { _ in LLMSandbox.journalJSON }
-        let out = try s.engine.run(LLMJob(type: .journal, sessions: [s.sid], trigger: "manuel"))
+        let out = try s.engine.run(LLMJob(type: .journal, sessions: [s.sid], trigger: "manual"))
         #expect(out.ok)
         #expect(or.calls.isEmpty)
         #expect(s.engine.providersStatus()["order"] == ["claude-p", "openrouter", "anthropic", "openai"])
@@ -165,25 +165,25 @@ final class LLMSandbox {
     @Test func backgroundTriggersOnNewMessagesOrIdleOnly() throws {
         let s = try LLMSandbox(messages: 6, lastAt: nowMs() - 60_000)
         s.providers[.openrouter] = FakeProvider { _ in LLMSandbox.journalJSON }
-        #expect(s.engine.backgroundTick().isEmpty)                    // désactivé par défaut
+        #expect(s.engine.backgroundTick().isEmpty)                    // disabled by default
         try s.pool.write { db in
             try db.execute(sql: "INSERT INTO settings(key, value) VALUES('llm.background.enabled', 'true'), ('llm.background.since', '0')")
         }
-        #expect(s.engine.backgroundTick().isEmpty)                    // 6 messages, actif il y a 1 min : ni N ni X
-        #expect(s.engine.backgroundTick(now: nowMs() + 20 * 60_000).count == 1)   // 15 min d'inactivité
+        #expect(s.engine.backgroundTick().isEmpty)                    // 6 messages, active 1 min ago: neither N nor X
+        #expect(s.engine.backgroundTick(now: nowMs() + 20 * 60_000).count == 1)   // 15 min of inactivity
         s.waitIdle()
         #expect(try s.runs().last?["status"] as String? == "ok")
-        #expect(s.engine.backgroundTick(now: nowMs() + 20 * 60_000).isEmpty)       // rien de nouveau
+        #expect(s.engine.backgroundTick(now: nowMs() + 20 * 60_000).isEmpty)       // nothing new
         try s.addMessages(21, from: 6, lastAt: nowMs())
         #expect(s.engine.backgroundTick().count == 1)                 // 21 nouveaux messages ≥ N
         s.waitIdle()
         let req = try #require(s.providers[.openrouter]?.calls.last)
-        #expect(req.user.contains("JOURNAL PRÉCÉDENT"))              // incrémental
-        #expect(!req.user.contains("numéro 2 sur"))                   // anciens messages non renvoyés
+        #expect(req.user.contains("JOURNAL PRÉCÉDENT"))              // incremental
+        #expect(!req.user.contains("numéro 2 sur"))                   // old messages not sent again
         #expect(req.user.contains("numéro 26 sur"))
     }
 
-    /// Un journal coupé par l'arrêt du démon est refait à la passe suivante, sans attendre un nouveau message.
+    /// A journal cut short by the daemon stopping is redone on the next pass, without waiting for a new message.
     @Test func backgroundRedoesAJournalInterruptedByADaemonStop() throws {
         let s = try LLMSandbox(messages: 6, lastAt: nowMs() - 60_000)
         s.providers[.openrouter] = FakeProvider { _ in LLMSandbox.journalJSON }
@@ -192,7 +192,7 @@ final class LLMSandbox {
         }
         #expect(s.engine.backgroundTick(now: nowMs() + 20 * 60_000).count == 1)
         s.waitIdle()
-        try s.pool.write { db in try db.execute(sql: "UPDATE llm_runs SET status='en_cours', finished_at=NULL") }
+        try s.pool.write { db in try db.execute(sql: "UPDATE llm_runs SET status='in_progress', finished_at=NULL") }
         s.engine.markInterrupted()
         #expect(try s.runs().last?["failure_reason"] as String? == LLMEngine.interruptedReason)
         #expect(s.engine.backgroundTick(now: nowMs() + 20 * 60_000).count == 1)
@@ -205,16 +205,16 @@ final class LLMSandbox {
         let fake = FakeProvider { _ in "## 1. Résumé\nPremière rétrospective." }
         s.providers[.openrouter] = fake
         s.providers[.claudeCLI] = fake
-        #expect(try s.engine.run(LLMJob(type: .retrospective, sessions: [s.sid], trigger: "manuel")).ok)
+        #expect(try s.engine.run(LLMJob(type: .retrospective, sessions: [s.sid], trigger: "manual")).ok)
         #expect(!(fake.calls.last?.user.contains("RÉTROSPECTIVE PRÉCÉDENTE") ?? true))
         try s.addMessages(4, from: 6, lastAt: nowMs())
-        #expect(try s.engine.run(LLMJob(type: .retrospective, sessions: [s.sid], trigger: "manuel")).ok)
+        #expect(try s.engine.run(LLMJob(type: .retrospective, sessions: [s.sid], trigger: "manual")).ok)
         let req = try #require(fake.calls.last)
         #expect(req.user.contains("RÉTROSPECTIVE PRÉCÉDENTE\n## 1. Résumé\nPremière rétrospective."))
         #expect(req.user.contains("depuis la rétrospective précédente"))
         #expect(!req.user.contains("numéro 2 sur") && req.user.contains("numéro 8 sur"))
-        // --full : relecture complète, sans la précédente.
-        #expect(try s.engine.run(LLMJob(type: .retrospective, sessions: [s.sid], trigger: "manuel", params: ["full": .bool(true)])).ok)
+        // --full: complete reread, without the previous one.
+        #expect(try s.engine.run(LLMJob(type: .retrospective, sessions: [s.sid], trigger: "manual", params: ["full": .bool(true)])).ok)
         let all = try #require(fake.calls.last)
         #expect(!all.user.contains("RÉTROSPECTIVE PRÉCÉDENTE") && all.user.contains("numéro 2 sur"))
     }
@@ -229,7 +229,7 @@ final class LLMSandbox {
         #expect(t.text.utf8.count < 700)
     }
 
-    /// Rien de ce qui est privé ou injecté par Claude Code ne part vers le modèle, ni les secrets.
+    /// Nothing private or injected by Claude Code goes to the model, and no secrets either.
     @Test func transcriptSentToTheModelIsCleaned() throws {
         let s = try LLMSandbox(messages: 0)
         try s.pool.write { db in
@@ -256,7 +256,7 @@ final class LLMSandbox {
         s.providers[.claudeCLI] = FakeProvider { _ in
             #"```json{"groupes":[{"sujet":"flamant","type":"paralleles","pivot":"aaaaaaaa","sessions":["aaaaaaaa","bbbbbbbb-1111-2222-3333-444444444444","inventee"],"raison":"même sujet"},{"sujet":"seul","type":"utilitaire","pivot":"x","sessions":["x"]}]}```"#
         }
-        let out = try s.engine.run(LLMJob(type: .doublons, sessions: [s.sid, other], trigger: "manuel"))
+        let out = try s.engine.run(LLMJob(type: .duplicates, sessions: [s.sid, other], trigger: "manual"))
         #expect(out.ok)
         let groups = out.output?["groupes"]?.arrayValue ?? []
         #expect(groups.count == 1)
@@ -265,9 +265,11 @@ final class LLMSandbox {
     }
 
     @Test func promptsCarryTheirVersion() {
+        // Version headers keep the French type names they had (`llm_runs.prompt_version` records them).
+        let versionName: [TaskType: String] = [.title: "titre", .report: "rapport", .cleanup: "nettoyage", .duplicates: "doublons", .search: "recherche"]
         for t in TaskType.allCases {
             let p = Prompts.prompt(t)
-            #expect(p.version.hasPrefix(t.rawValue + "-"))
+            #expect(p.version.hasPrefix((versionName[t] ?? t.rawValue) + "-"))
             #expect(!p.text.contains("<!--"))
         }
     }

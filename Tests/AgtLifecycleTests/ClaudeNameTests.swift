@@ -5,7 +5,7 @@ import Foundation
 import GRDB
 import Testing
 
-/// Un seul nom par session : renommer dans l'app écrit le nom dans Claude Code, sur des transcripts synthétiques.
+/// One name per session: renaming in the app writes the name into Claude Code, on synthetic transcripts.
 @Suite(.serialized) struct ClaudeNameTests {
     let N1 = "cccccccc-1111-4111-8111-000000000001"
 
@@ -31,7 +31,7 @@ import Testing
         let s = try #require(try sb.pool.read { try Queries.summary($0, id: N1) })
         #expect(s.title == "Reprise du skill job-search")
         #expect(s.titleOrigin == .claude)
-        // Le relevé suivant relit la même ligne sans rien changer.
+        // The next reading rereads the same line without changing anything.
         try sb.ingester.fullScan()
         #expect(try sb.pool.read { try Queries.summary($0, id: N1) }?.title == "Reprise du skill job-search")
     }
@@ -65,7 +65,7 @@ import Testing
                                 #"{"type":"custom-title","customTitle":"RJ · Reprise du skill job-search","sessionId":"\#(N1)"}"# + "\n"])
         try sb.ingester.fullScan()
         try sb.pool.write {
-            try $0.execute(sql: "INSERT INTO text_fields(session_id, field, generated_value, generated_at) VALUES(?, 'titre', 'Recherche d''emploi', 1)",
+            try $0.execute(sql: "INSERT INTO text_fields(session_id, field, generated_value, generated_at) VALUES(?, 'title', 'Recherche d''emploi', 1)",
                            arguments: [N1])
         }
         let s = try #require(try sb.pool.read { try Queries.summary($0, id: N1) })
@@ -83,15 +83,15 @@ import Testing
                                 #"{"type":"custom-title","customTitle":"RJ · Reprise du skill job-search","sessionId":"\#(N1)"}"# + "\n"])
         try sb.ingester.fullScan()
         try sb.pool.write { db in
-            try db.execute(sql: "INSERT INTO text_fields(session_id, field, user_value, user_at) VALUES(?, 'titre', 'Recherche d''emploi', 1)",
+            try db.execute(sql: "INSERT INTO text_fields(session_id, field, user_value, user_at) VALUES(?, 'title', 'Recherche d''emploi', 1)",
                            arguments: [N1])
             try db.execute(sql: "INSERT INTO live_processes(pid, proc_start, session_id) VALUES(4242, 1, ?)", arguments: [N1])
         }
-        // Ouverte : rien n'est écrit, l'app montre le nom choisi et le signale.
+        // Open: nothing is written, the app shows the chosen name and flags it.
         #expect(try sb.pool.write { try ClaudeName.flushPending($0) }.isEmpty)
         let open = try #require(try sb.pool.read { try Queries.summary($0, id: N1) })
         #expect(open.title == "Recherche d'emploi")
-        #expect(open.titleOrigin == .utilisateur)
+        #expect(open.titleOrigin == .user)
 
         try sb.pool.write { try $0.execute(sql: "DELETE FROM live_processes") }
         #expect(try sb.pool.write { try ClaudeName.flushPending($0) } == [N1])

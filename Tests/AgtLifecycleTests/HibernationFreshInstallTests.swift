@@ -4,7 +4,7 @@ import Foundation
 import GRDB
 import Testing
 
-/// Installation neuve : l'hibernation observe tant que l'utilisateur n'a pas choisi dans l'assistant de démarrage.
+/// Fresh install: hibernation only observes until the user has chosen in the setup assistant.
 @Suite struct HibernationFreshInstallTests {
     func mode(_ box: LSandbox) throws -> String? {
         try box.pool.read { try String.fetchOne($0, sql: "SELECT value FROM settings WHERE key='hibernation.mode'") }

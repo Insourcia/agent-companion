@@ -1,7 +1,8 @@
+import AgtCore
 import Foundation
 
-/// Arrêt d'une tâche à la demande (recherche par le modèle) : tue le processus du fournisseur en cours
-/// (`claude -p`, curl) et empêche les maillons et les phases suivants.
+/// On-demand stop of a task (model-assisted search): kills the running provider process
+/// (`claude -p`, curl) and prevents the following links and phases from running.
 public final class LLMCancel: @unchecked Sendable {
     private let lock = NSLock()
     private var cancelled = false
@@ -9,7 +10,7 @@ public final class LLMCancel: @unchecked Sendable {
 
     public init() {}
 
-    public static let reason = "arrêtée à la demande"
+    public static let reason = L("stopped on request")
 
     public var isCancelled: Bool {
         lock.lock(); defer { lock.unlock() }
@@ -26,7 +27,7 @@ public final class LLMCancel: @unchecked Sendable {
         hs.forEach { $0() }
     }
 
-    /// Retient `stop` pour l'arrêt ; l'appelle tout de suite si l'arrêt est déjà demandé.
+    /// Keeps `stop` for the cancellation; calls it right away if the stop was already requested.
     public func onCancel(_ stop: @escaping () -> Void) {
         lock.lock()
         if cancelled { lock.unlock(); stop(); return }
@@ -34,12 +35,12 @@ public final class LLMCancel: @unchecked Sendable {
         lock.unlock()
     }
 
-    /// Le processus lancé pour cet appel est tué à l'arrêt.
+    /// The process launched for this call is killed on stop.
     func watch(_ p: Process) {
         onCancel { if p.isRunning { p.terminate() } }
     }
 
     func check() throws {
-        if isCancelled { throw LLMFailure(.annulee, Self.reason) }
+        if isCancelled { throw LLMFailure(.cancelled, Self.reason) }
     }
 }

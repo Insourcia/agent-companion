@@ -2,8 +2,8 @@ import AgtCore
 import AppKit
 import SwiftUI
 
-/// Destinations (spec §10, P6) : état par session, feuille d'envoi, Réglages › Intégrations. Seul Notion est proposé
-/// pour l'instant : Obsidian reste dans le démon, retiré de l'app (décision du 28/11).
+/// Destinations (spec §10, P6): per-session state, send sheet, Settings › Integrations. Only Notion is offered
+/// for now: Obsidian stays in the daemon, removed from the app (decision of 11/28).
 
 struct DestState: Identifiable, Hashable {
     var id: String { destination }
@@ -61,7 +61,7 @@ extension AppModel {
     }
 }
 
-/// Section « Envois » de la fiche : « Envoyé le 21/11 · Ouvrir · Renvoyer (contenu modifié) ».
+/// "Envois" section of the sheet: "Envoyé le 21/11 · Ouvrir · Renvoyer (contenu modifié)".
 struct DestinationsSection: View {
     @Environment(\.theme) private var theme
     @EnvironmentObject var model: AppModel
@@ -71,26 +71,26 @@ struct DestinationsSection: View {
     var body: some View {
         let shown = loader.states.filter { $0.enabled || $0.sentAt != nil }
         VStack(alignment: .leading, spacing: 6) {
-            SectionHeader(text: "Envois")
+            SectionHeader(text: "Sent")
             if shown.isEmpty {
-                Text("Notion n'est pas activé : Réglages › Intégrations.")
+                Text("Notion is off: Settings › Integrations.")
                     .font(Typo.secondary).foregroundStyle(theme.muted)
             }
             ForEach(shown) { st in
                 HStack(spacing: 8) {
                     Text(st.label).font(Typo.body.weight(.semibold)).foregroundStyle(theme.text)
-                    Text(st.content).font(Typo.secondary).foregroundStyle(theme.muted)
+                    Text(L(st.content)).font(Typo.secondary).foregroundStyle(theme.muted)
                     if let sent = st.sentAt {
-                        Text("Envoyé le \(Format.date(sent))").font(Typo.secondary).foregroundStyle(theme.muted)
-                        if st.url != nil { Button("Ouvrir") { model.openURL(st.url) }.buttonStyle(.link).font(Typo.secondary) }
+                        Text("Sent on \(Format.date(sent))").font(Typo.secondary).foregroundStyle(theme.muted)
+                        if st.url != nil { Button("Open") { model.openURL(st.url) }.buttonStyle(.link).font(Typo.secondary) }
                         if st.changed && st.usable {
-                            Button("Renvoyer (contenu modifié)") { model.exportTarget = ExportTarget(sessionID: sessionID, destination: st.destination, label: st.label, resend: true) }
+                            Button("Resend (content changed)") { model.exportTarget = ExportTarget(sessionID: sessionID, destination: st.destination, label: st.label, resend: true) }
                                 .buttonStyle(.link).font(Typo.secondary)
                         }
                     } else if !st.missing.isEmpty {
-                        Text("à régler : \(st.missing.joined(separator: ", "))").font(Typo.secondary).foregroundStyle(theme.muted)
+                        Text("to set up: \(st.missing.joined(separator: ", "))").font(Typo.secondary).foregroundStyle(theme.muted)
                     } else if st.ready {
-                        Button("Envoyer…") { model.exportTarget = ExportTarget(sessionID: sessionID, destination: st.destination, label: st.label, resend: false) }
+                        Button("Send…") { model.exportTarget = ExportTarget(sessionID: sessionID, destination: st.destination, label: st.label, resend: false) }
                             .buttonStyle(.link).font(Typo.secondary)
                     } else if let r = st.reason {
                         Text(r).font(Typo.secondary).foregroundStyle(theme.muted)
@@ -102,7 +102,7 @@ struct DestinationsSection: View {
     }
 }
 
-/// Menu « Envoyer vers… » de la barre d'actions.
+/// "Envoyer vers…" menu of the action bar.
 struct SendToMenu: View {
     @EnvironmentObject var model: AppModel
     let states: [DestState]
@@ -111,7 +111,7 @@ struct SendToMenu: View {
     var body: some View {
         let usable = states.filter(\.usable)
         if !usable.isEmpty {
-            Menu("Envoyer vers…") {
+            Menu("Send to…") {
                 ForEach(usable) { st in
                     Button(menuLabel(st)) {
                         model.exportTarget = ExportTarget(sessionID: sessionID, destination: st.destination, label: st.label, resend: st.sentAt != nil)
@@ -123,13 +123,13 @@ struct SendToMenu: View {
     }
 
     func menuLabel(_ st: DestState) -> String {
-        if st.sentAt != nil { return st.changed ? "\(st.label) : renvoyer (contenu modifié)" : "\(st.label) : déjà envoyé, inchangé" }
-        if !st.ready { return "\(st.label) : \(st.reason ?? "rien à envoyer")" }
-        return "\(st.label) (\(st.content))"
+        if st.sentAt != nil { return st.changed ? L(format: "%@: send again (content changed)", st.label) : L(format: "%@: already sent, unchanged", st.label) }
+        if !st.ready { return L(format: "%@: %@", st.label, st.reason ?? L("nothing to send")) }
+        return "\(st.label) (\(L(st.content)))"
     }
 }
 
-/// Feuille d'envoi : brouillon rédigé, modifiable, puis envoi.
+/// Send sheet: drafted content, editable, then sent.
 struct ExportSheet: View {
     @Environment(\.theme) private var theme
     @Environment(\.dismiss) private var dismiss
@@ -144,26 +144,26 @@ struct ExportSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("\(target.resend ? "Renvoyer vers" : "Envoyer vers") \(target.label)").font(Typo.sessionTitle)
+            Text(target.resend ? L(format: "Send again to %@", target.label) : L(format: "Send to %@", target.label)).font(Typo.sessionTitle)
             if drafting {
-                HStack(spacing: 8) { ProgressView().controlSize(.small); Text("Rédaction…").font(Typo.secondary).foregroundStyle(theme.muted) }
+                HStack(spacing: 8) { ProgressView().controlSize(.small); Text("Drafting…").font(Typo.secondary).foregroundStyle(theme.muted) }
                     .frame(maxWidth: .infinity, minHeight: 200)
             } else {
-                TextField("Titre", text: $title).textFieldStyle(.roundedBorder)
+                TextField("Title", text: $title).textFieldStyle(.roundedBorder)
                 if target.destination == "obsidian" {
-                    TextField("Étiquettes (séparées par des virgules)", text: $tags).textFieldStyle(.roundedBorder)
+                    TextField("Tags (comma-separated)", text: $tags).textFieldStyle(.roundedBorder)
                 }
                 TextEditor(text: $bodyText).font(Typo.mono).frame(minHeight: 260)
                     .overlay(RoundedRectangle(cornerRadius: 6).stroke(theme.muted.opacity(0.3)))
                 if target.destination == "notion" {
-                    Text("Remplace la colonne Retrospective et le corps de la ligne Notion de cette session.").font(Typo.secondary).foregroundStyle(theme.muted)
+                    Text("Replaces the Retrospective column and the body of this session's Notion row.").font(Typo.secondary).foregroundStyle(theme.muted)
                 }
             }
             if let error { Text(error).font(Typo.secondary).foregroundStyle(.red).textSelection(.enabled) }
             HStack {
                 Spacer()
-                Button("Annuler") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button(sending ? "Envoi…" : (target.resend ? "Renvoyer" : "Envoyer")) { send() }
+                Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(sending ? "Sending…" : (target.resend ? "Resend" : "Send")) { send() }
                     .themedButton(primary: true).keyboardShortcut(.defaultAction)
                     .disabled(drafting || sending || title.trimmingCharacters(in: .whitespaces).isEmpty)
             }
@@ -201,7 +201,7 @@ struct ExportSheet: View {
     }
 }
 
-// MARK: Réglages › Intégrations
+// MARK: Settings › Integrations
 
 @MainActor
 final class DestSettingsModel: ObservableObject {
@@ -222,65 +222,65 @@ final class DestSettingsModel: ObservableObject {
     }
 }
 
-/// Réglages › Intégrations : Notion, connexion, envoi des rétrospectives et miroir des sessions, puis le webhook.
+/// Settings › Integrations: Notion, connection, sending retrospectives and session mirror, then the webhook.
 struct DestinationsSettings: View {
-    /// Destinations proposées dans l'app. Obsidian est retiré pour l'instant.
+    /// Destinations offered in the app. Obsidian is removed for now.
     static let offered: Set<String> = ["notion"]
     @EnvironmentObject var model: AppModel
     @StateObject private var m = DestSettingsModel()
     var kinds: Set<String> = offered
 
     static let fields: [String: [(String, String, String)]] = [
-        "obsidian": [("vault", "Coffre", "dossier du coffre (ex. ~/Obsidian)"), ("folder", "Sous-dossier", "Claude Code")],
-        "notion": [("database_id", "Base", "identifiant de la base des sessions"),
-                   ("title_property", "Colonne de la session", "Session ID"), ("property", "Colonne de la rétrospective", "Retrospective")],
+        "obsidian": [("vault", L("Vault"), L("vault folder (e.g. ~/Obsidian)")), ("folder", L("Subfolder"), "Claude Code")],
+        "notion": [("database_id", L("Database"), L("sessions database ID")),
+                   ("title_property", L("Session column"), "Session ID"), ("property", L("Retrospective column"), "Retrospective")],
     ]
 
     var body: some View {
         Form {
-            Text("Notion reçoit une page par session : rétrospective à la demande, et, si tu l'actives, le miroir tenu à jour après chaque journal. Le jeton va dans le trousseau, jamais dans la base ni dans un fichier.")
+            Text("Notion gets one page per session: a retrospective on demand and, if you turn it on, a mirror kept up to date after each log. The token goes in the keychain, never in the database or a file.")
                 .font(Typo.secondary).foregroundStyle(.secondary)
             ForEach(Array(m.items.filter { kinds.contains($0["destination"]?.stringValue ?? "") }.enumerated()), id: \.offset) { _, d in
                 let dest = d["destination"]?.stringValue ?? ""
-                Section("\(d["label"]?.stringValue ?? dest) : \(d["content"]?.stringValue ?? "")") {
-                    Toggle("Activer", isOn: Binding(get: { d["enabled"]?.boolValue ?? false }, set: { on in
+                Section("\(d["label"]?.stringValue ?? dest): \(L(d["content"]?.stringValue ?? ""))") {
+                    Toggle("Enable", isOn: Binding(get: { d["enabled"]?.boolValue ?? false }, set: { on in
                         Task { await model.act("dest.set", ["destination": .string(dest), "enabled": .bool(on)]); m.load(model) }
                     }))
-                    // Miroir Notion : titre, résumé, journal et points ouverts après chaque journal, et disposition iTerm.
+                    // Notion mirror: title, summary, log and open items after each log, and iTerm layout.
                     if dest == "notion" {
-                        Toggle("Recopier Title, Summary, Journal et Open items après chaque journal", isOn: Binding(
+                        Toggle("Copy Title, Summary, Journal and Open items after each journal", isOn: Binding(
                             get: { d["journal_sync"]?.boolValue ?? false }, set: { on in
                                 Task { await model.act("dest.set", ["destination": .string(dest), "journal_sync": .bool(on)]); m.load(model) }
                             }))
-                        Toggle("Recopier Window, Tab #, Pane et Claude status depuis iTerm", isOn: Binding(
+                        Toggle("Copy Window, Tab #, Pane and Claude status from iTerm", isOn: Binding(
                             get: { d["layout_sync"]?.boolValue ?? false }, set: { on in
                                 Task { await model.act("dest.set", ["destination": .string(dest), "layout_sync": .bool(on)]); m.load(model) }
                             }))
                     }
                     ForEach(Self.fields[dest] ?? [], id: \.0) { f in
-                        TextField(f.1, text: Binding(get: { m.values["\(dest).\(f.0)"] ?? "" }, set: { m.values["\(dest).\(f.0)"] = $0 }), prompt: Text(f.2))
+                        TextField(f.1, text: Binding(get: { m.values["\(dest).\(f.0)"] ?? "" }, set: { m.values["\(dest).\(f.0)"] = $0 }), prompt: Text(verbatim: f.2))
                             .onSubmit { save(dest, f.0) }
                     }
                     if let has = d["token"]?.boolValue {
                         HStack {
-                            SecureField("Jeton", text: Binding(get: { m.tokens[dest] ?? "" }, set: { m.tokens[dest] = $0 }),
-                                        prompt: Text(has ? "rangé dans le trousseau" : "secret_… ou ntn_…"))
-                            Button("Ranger") {
+                            SecureField("Token", text: Binding(get: { m.tokens[dest] ?? "" }, set: { m.tokens[dest] = $0 }),
+                                        prompt: Text(has ? "stored in the keychain" : "secret_… or ntn_…"))
+                            Button("Store") {
                                 let k = m.tokens[dest] ?? ""
                                 m.tokens[dest] = ""
                                 Task { await model.act("dest.key", ["destination": .string(dest), "key": .string(k)]); m.load(model) }
                             }.disabled((m.tokens[dest] ?? "").isEmpty)
                             if has {
-                                Button("Retirer") { Task { await model.act("dest.key", ["destination": .string(dest), "key": ""]); m.load(model) } }
+                                Button("Remove") { Task { await model.act("dest.key", ["destination": .string(dest), "key": ""]); m.load(model) } }
                             }
                         }
                     }
                     HStack {
-                        Button("Enregistrer") { for f in Self.fields[dest] ?? [] { save(dest, f.0) } }
-                        Button("Tester la connexion") { test(dest) }
+                        Button("Save") { for f in Self.fields[dest] ?? [] { save(dest, f.0) } }
+                        Button("Test connection") { test(dest) }
                     }
                     let miss = d["missing"]?.stringArray ?? []
-                    if !miss.isEmpty { Text("À régler : \(miss.joined(separator: ", "))").font(Typo.secondary).foregroundStyle(.secondary) }
+                    if !miss.isEmpty { Text("To set up: \(miss.joined(separator: ", "))").font(Typo.secondary).foregroundStyle(.secondary) }
                     if let r = m.results[dest] { Text(r).font(Typo.secondary).foregroundStyle(.secondary).textSelection(.enabled) }
                 }
             }
@@ -296,10 +296,10 @@ struct DestinationsSettings: View {
     }
 
     func test(_ dest: String) {
-        m.results[dest] = "essai…"
+        m.results[dest] = L("testing…")
         Task {
-            if let r = await model.act("dest.test", ["destination": .string(dest)], onRefused: { m.results[dest] = "Échec : \($0)" }) {
-                m.results[dest] = "Connexion bonne : \(r["detail"]?.stringValue ?? "ok")"
+            if let r = await model.act("dest.test", ["destination": .string(dest)], onRefused: { m.results[dest] = L(format: "Failed: %@", $0) }) {
+                m.results[dest] = L(format: "Connection OK: %@", r["detail"]?.stringValue ?? "ok")
             }
         }
     }

@@ -1,7 +1,7 @@
 import Foundation
 import GRDB
 
-/// Exécution d'une tâche du moteur LLM, telle que la fiche et Quotas › Tâches de l'app la montrent.
+/// Run of an LLM engine task, as the app's detail view and Quotas › Tâches show it.
 public struct RunInfo: Codable, Sendable, Hashable, Identifiable {
     public var id: Int64
     public var taskType: String
@@ -25,7 +25,7 @@ public struct RunInfo: Codable, Sendable, Hashable, Identifiable {
     }
 }
 
-/// Résultat d'analyse (rétrospective, rapport, nettoyage, doublons) avec l'exécution qui l'a produit.
+/// Analysis result (retrospective, report, cleanup, duplicates) with the run that produced it.
 public struct AnalysisInfo: Codable, Sendable, Hashable, Identifiable {
     public var id: Int64
     public var kind: String
@@ -39,7 +39,7 @@ public struct AnalysisInfo: Codable, Sendable, Hashable, Identifiable {
 }
 
 extension Queries {
-    /// Analyses qui portent sur la session (seule ou dans une sélection), les plus récentes d'abord.
+    /// Analyses covering the session (alone or in a selection), most recent first.
     public static func analyses(_ db: Database, session id: String? = nil, kind: String? = nil, limit: Int = 50) throws -> [AnalysisInfo] {
         var sql = """
             SELECT a.*, r.model, r.provider, r.cost_usd FROM analysis_results a LEFT JOIN llm_runs r ON r.id=a.run_id WHERE 1=1
@@ -55,7 +55,7 @@ extension Queries {
         }
     }
 
-    /// Dernière exécution de chaque type de tâche pour la session (pour « en cours » et « Échec … Relancer »).
+    /// Last run of each task type for the session (for « en cours » and « Échec … Relancer »).
     public static func latestRuns(_ db: Database, session id: String) throws -> [String: RunInfo] {
         let rows = try Row.fetchAll(db, sql: """
             SELECT * FROM llm_runs WHERE id IN (SELECT max(id) FROM llm_runs WHERE session_id=? GROUP BY task_type)
@@ -63,7 +63,7 @@ extension Queries {
         return Dictionary(rows.map { r in let i = RunInfo(row: r); return (i.taskType, i) }, uniquingKeysWith: { a, _ in a })
     }
 
-    /// Chaîne de replis d'une exécution : ses tentatives précédentes, de la première à la dernière.
+    /// Fallback chain of a run: its previous attempts, from first to last.
     public static func attempts(_ db: Database, run id: Int64) throws -> [RunInfo] {
         var out: [RunInfo] = [], cur: Int64? = id
         while let c = cur, out.count < 20, let r = try Row.fetchOne(db, sql: "SELECT * FROM llm_runs WHERE id=?", arguments: [c]) {
@@ -74,8 +74,8 @@ extension Queries {
         return out.reversed()
     }
 
-    /// Exécutions récentes, toutes sessions confondues (Quotas › Tâches de l'app).
+    /// Recent runs, across all sessions (the app's Quotas › Tâches).
     public static func runs(_ db: Database, failedOnly: Bool = false, limit: Int = 200) throws -> [RunInfo] {
-        try Row.fetchAll(db, sql: "SELECT * FROM llm_runs \(failedOnly ? "WHERE status='echec'" : "") ORDER BY id DESC LIMIT \(limit)").map(RunInfo.init(row:))
+        try Row.fetchAll(db, sql: "SELECT * FROM llm_runs \(failedOnly ? "WHERE status='failed'" : "") ORDER BY id DESC LIMIT \(limit)").map(RunInfo.init(row:))
     }
 }

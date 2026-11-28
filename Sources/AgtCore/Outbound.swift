@@ -1,31 +1,31 @@
 import Foundation
 
-/// Nettoyage du texte de session avant qu'il quitte la machine ou parte vers un modèle (journal et résumé LLM,
-/// carte d'équipe, réponses publiées sur le bus, envoi d'une session) : un seul passage, testé, pour tous.
+/// Cleanup of session text before it leaves the machine or goes to a model (LLM log and summary,
+/// team card, replies published on the bus, sending a session): a single, tested pass for all of them.
 ///
-/// 1. Les blocs que l'utilisateur ou Claude Code n'ont pas écrits pour être relus ailleurs sont retirés :
-///    `<private>…</private>` (ce que l'utilisateur a marqué privé), `<system-reminder>…</system-reminder>` et
-///    `<persisted-output>…</persisted-output>` (contexte injecté par Claude Code), imbriqués compris.
-/// 2. Ce qui ressemble à un secret est masqué (`Diagnostic.redact` : chemins ramenés à `~`, e-mails, jetons).
+/// 1. Blocks the user or Claude Code did not write to be read elsewhere are removed:
+///    `<private>…</private>` (what the user marked private), `<system-reminder>…</system-reminder>` and
+///    `<persisted-output>…</persisted-output>` (context injected by Claude Code), nested ones included.
+/// 2. Anything that looks like a secret is masked (`Diagnostic.redact`: paths reduced to `~`, e-mails, tokens).
 ///
-/// Le balayage des balises reprend claude-mem (`src/utils/tag-stripping.ts`, Apache-2.0, voir
-/// THIRD_PARTY_NOTICES.md) : linéaire, une balise fermante ferme la plus ancienne ouverte du même nom (le retrait
-/// est maximal, un ordre de balises tordu ne protège rien), une balise fermante écrite dans les attributs de
-/// l'ouvrante n'en est pas une. Écart voulu : une balise ouverte jamais fermée est retirée jusqu'à la fin du texte
-/// quand elle commence une ligne (bloc tronqué, `<private>` oublié en fin de prompt) ; citée au fil d'une phrase
-/// (« comment marche <private> »), elle reste.
+/// The tag scan follows claude-mem (`src/utils/tag-stripping.ts`, Apache-2.0, see
+/// THIRD_PARTY_NOTICES.md): linear, a closing tag closes the oldest open tag of the same name (removal
+/// is maximal, a twisted tag order protects nothing), a closing tag written inside the attributes of the
+/// opening tag is not one. Deliberate difference: an opening tag never closed is removed up to the end of the text
+/// when it starts a line (truncated block, `<private>` forgotten at the end of a prompt); mentioned within a sentence
+/// (« comment marche <private> »), it stays.
 public enum Outbound {
-    /// Balises retirées avec leur contenu.
+    /// Tags removed along with their content.
     public static let strippedTags: Set<String> = [
         "private", "system-reminder", "persisted-output", "system_instruction", "system-instruction",
     ]
 
-    /// Texte prêt à partir : balises retirées, secrets masqués.
+    /// Text ready to go out: tags removed, secrets masked.
     public static func clean(_ text: String, home: String = NSHomeDirectory()) -> String {
         Diagnostic.redact(stripTags(text), home: home)
     }
 
-    /// Retire les blocs des balises `strippedTags`. Un texte sans `<` est rendu tel quel.
+    /// Removes the blocks of the `strippedTags` tags. A text without `<` is returned as is.
     public static func stripTags(_ text: String) -> String {
         var utf8 = text.utf8
         guard utf8.contains(0x3C) else { return text }
@@ -44,7 +44,7 @@ public enum Outbound {
         return String(utf8)
     }
 
-    /// Le texte contient-il une balise à retirer ? (Test rapide avant de décoder une ligne JSON.)
+    /// Does the text contain a tag to remove? (Quick test before decoding a JSON line.)
     static func mayContainTag(_ bytes: UnsafeRawBufferPointer) -> Bool {
         for name in strippedTags {
             let needle = Array(("<" + name).utf8)
@@ -53,10 +53,10 @@ public enum Outbound {
         return false
     }
 
-    /// Plages `[début, fin)` à retirer, en octets UTF-8 (les balises sont en ASCII : on ne coupe jamais un caractère).
+    /// `[start, end)` ranges to remove, in UTF-8 bytes (tags are ASCII: a character is never cut).
     static func tagRanges(_ b: [UInt8]) -> [(Int, Int)] {
         let n = b.count
-        // Premier `>` à partir de chaque position : l'étendue d'une ouvrante se lit en O(1).
+        // First `>` from each position: the extent of an opening tag is read in O(1).
         var nextGt = [Int](repeating: n, count: n + 1)
         var j = n - 1
         while j >= 0 { nextGt[j] = b[j] == 0x3E ? j : nextGt[j + 1]; j -= 1 }
@@ -76,7 +76,7 @@ public enum Outbound {
         var i = 0
         while i < n {
             guard b[i] == 0x3C else { i += 1; continue }
-            // Fermante : `</nom` puis des blancs puis `>`.
+            // Closing tag: `</nom`, then whitespace, then `>`.
             if i + 1 < n, b[i + 1] == 0x2F, let (nm, k0) = name(at: i + 2) {
                 var k = k0
                 while k < n, b[k] == 0x20 || b[k] == 0x09 || b[k] == 0x0A || b[k] == 0x0D { k += 1 }
@@ -93,13 +93,13 @@ public enum Outbound {
             if let (nm, k) = name(at: i + 1), strippedTags.contains(nm) {
                 let item = Open(start: i, attrEnd: nextGt[k])
                 opens[nm, default: ([], 0)].items.append(item)
-                // On repart juste après le nom : une balise écrite dans les attributs est lue pour elle-même.
+                // Resume right after the name: a tag written inside the attributes is read on its own.
                 i = k
                 continue
             }
             i += 1
         }
-        // Ouvrantes jamais fermées, en début de ligne et bien formées : retirées jusqu'à la fin.
+        // Opening tags never closed, at the start of a line and well formed: removed up to the end.
         for (_, e) in opens where e.head < e.items.count {
             for o in e.items[e.head...] where o.attrEnd < n && startsLine(b, o.start) {
                 removed.append((o.start, n))
@@ -114,8 +114,8 @@ public enum Outbound {
         return k < 0 || b[k] == 0x0A
     }
 
-    /// Transcript JSONL : les balises sont retirées de chaque chaîne des lignes qui en contiennent ; les autres
-    /// lignes passent à l'octet près. Une ligne illisible reste telle quelle.
+    /// JSONL transcript: tags are removed from each string of the lines that contain some; other
+    /// lines pass through byte for byte. An unreadable line stays as is.
     public static func stripTagsJSONL(_ data: Data) -> Data {
         var out = Data()
         out.reserveCapacity(data.count)

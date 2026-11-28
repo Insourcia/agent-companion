@@ -4,9 +4,9 @@ import Foundation
 import GRDB
 import Testing
 
-/// Fusion sur des sessions synthétiques qui reproduisent les cas du test de format de `session-dedup` : deux
-/// sources compactées, une copie dans l'autre profil qui partage l'historique de l'une puis diverge, un segment
-/// gardé tel quel par la compaction.
+/// Merge on synthetic sessions reproducing the cases of the `session-dedup` format test: two
+/// compacted sources, a copy in the other profile that shares one's history then diverges, a segment
+/// kept as is by compaction.
 @Suite(.serialized) struct MergeTests {
     let S1 = "11111111-aaaa-4aaa-8aaa-000000000001"
     let S2 = "22222222-bbbb-4bbb-8bbb-000000000002"
@@ -31,8 +31,8 @@ import Testing
         entry(uuid, parent, sid, text, at: ts, cwd: cwd, extra: ["isCompactSummary": true, "isVisibleInTranscriptOnly": true])
     }
 
-    /// S1 (p1) : ALPHA-7, BRAVO-3, compactée. S2 (p1) : CHARLIE-5, DELTA-9, compactée avec un segment gardé, puis
-    /// FOXTROT-4. Copie de S2 dans p2, prolongée par ECHO-2 (même id : copie divergée entre profils).
+    /// S1 (p1): ALPHA-7, BRAVO-3, compacted. S2 (p1): CHARLIE-5, DELTA-9, compacted with a kept segment, then
+    /// FOXTROT-4. Copy of S2 in p2, extended by ECHO-2 (same id: copy diverged between profiles).
     func fixture(_ sb: LSandbox) throws {
         let c = sb.project
         try sb.write("p1", S1, [
@@ -53,7 +53,7 @@ import Testing
         ]
         try sb.write("p1", S2, shared + [entry("f1", "s2", S2, "Autre : FOXTROT-4", at: "2026-11-04T10:00:00.000Z", cwd: c)])
         try sb.write("p2", S2, shared + [entry("e1", "s2", S2, "Autre : ECHO-2", at: "2026-11-03T10:00:00.000Z", cwd: c)])
-        // Résultat d'outil cité par son chemin dans le transcript.
+        // Tool result cited by its path in the transcript.
         let files = sb.dir("p1").appendingPathComponent("\(S1)/tool-results")
         try FileManager.default.createDirectory(at: files, withIntermediateDirectories: true)
         try "sortie".write(to: files.appendingPathComponent("r1.txt"), atomically: true, encoding: .utf8)
@@ -75,7 +75,7 @@ import Testing
         let m = try merger(sb)
         let (pivot, ordered, notes) = try m.gather(pivot: S2, others: [S1], pivotProfile: "p1")
         #expect(notes.isEmpty)
-        #expect(ordered.map(\.profile) == ["p1", "p2", "p1"])   // S1, copie p2 de S2, S2 de p1
+        #expect(ordered.map(\.profile) == ["p1", "p2", "p1"])   // S1, p2 copy of S2, S2 from p1
         let (id, dest, wnotes, lost) = try m.write(pivot: pivot, ordered: ordered, name: "Sujet fusionné")
         #expect(lost.isEmpty)
         let text = SessionMerge.loadedText(dest)
@@ -83,15 +83,15 @@ import Testing
             #expect(text.contains(code), "\(code) absent de la chaîne chargée")
         }
         let lines = SessionMerge.load(dest).lines
-        // Une seule borne, celle de la première source ; plus aucun résumé marqué comme tel après elle.
+        // A single boundary, the first source's; no summary marked as such after it.
         #expect(lines.filter(SessionMerge.isBoundary).count == 1)
         #expect(lines.filter { ($0["isCompactSummary"] as? Bool) == true }.count == 1)
-        // L'historique partagé par les deux copies de S2 n'est écrit qu'une fois.
+        // The history shared by both copies of S2 is written only once.
         #expect(lines.filter { ($0["uuid"] as? String) == "c1" }.count == 1)
         #expect(lines.allSatisfy { ($0["sessionId"] as? String) == id })
         #expect(lines.last?["customTitle"] as? String == "Sujet fusionné")
-        #expect(wnotes.contains { $0.contains("borne de compaction retirée") && $0.contains("2 message(s)") })
-        // Le pivot fixe le projet ; les fichiers des sources sont recopiés.
+        #expect(wnotes.contains { $0.contains("compaction boundary removed") && $0.contains("2 kept message(s)") })
+        // The pivot sets the project; the sources' files are copied over.
         #expect((dest as NSString).deletingLastPathComponent == sb.dir("p1").path)
         #expect(FileManager.default.fileExists(atPath: "\((dest as NSString).deletingPathExtension)/tool-results/r1.txt"))
     }
@@ -116,11 +116,11 @@ import Testing
         let r = try m.run(pivot: S2, others: [S1], options: o)
         #expect(r.trashed == [S1])
         #expect(!FileManager.default.fileExists(atPath: sb.file("p1", S1).path))
-        #expect(FileManager.default.fileExists(atPath: sb.file("p1", S2).path))   // le pivot reste
+        #expect(FileManager.default.fileExists(atPath: sb.file("p1", S2).path))   // the pivot stays
         #expect(FileManager.default.fileExists(atPath: r.transcript))
         #expect(try sb.count("SELECT count(*) FROM sessions WHERE id=? AND deleted_at IS NULL", [r.session]) == 1)
         #expect(r.resume_command.contains(r.session))
-        // Une autre version de Claude Code redemande le test.
+        // Another Claude Code version asks for the test again.
         let other = try merger(sb, version: "9.9.10")
         #expect(!other.selftestOK("9.9.10"))
     }

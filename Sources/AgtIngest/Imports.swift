@@ -2,9 +2,9 @@ import AgtCore
 import Foundation
 import GRDB
 
-/// Reprise de l'existant (spec §13), faite une seule fois : résumés de `cc-notion-logger` comme valeur
-/// générée du champ `resume`, résumés natifs `session-summaries/*.txt` comme titre de départ.
-/// Les lignes importées pointent vers une exécution fictive de type `import`.
+/// One-time import of existing data (spec §13): `cc-notion-logger` summaries as the generated value
+/// of the `resume` field, native `session-summaries/*.txt` summaries as the initial title.
+/// Imported rows point to a dummy run of kind `import`.
 public enum Imports {
     static let doneKey = "imports.v1"
 
@@ -12,7 +12,7 @@ public enum Imports {
         let done = try db.read { try String.fetchOne($0, sql: "SELECT value FROM settings WHERE key=?", arguments: [doneKey]) }
         guard done == nil else { return }
         let profiles = try db.read { try ProfileRow.fetchAll($0) }
-        var summaries: [(String, String)] = []   // (session, résumé)
+        var summaries: [(String, String)] = []   // (session, summary)
         var titles: [(String, String)] = []      // (session, titre)
         let fm = FileManager.default
         for p in profiles {
@@ -37,19 +37,19 @@ public enum Imports {
             let now = nowMs()
             try db.execute(sql: """
                 INSERT INTO llm_runs(task_type, provider, model, status, trigger, started_at, finished_at)
-                VALUES('import', 'import', NULL, 'ok', 'reprise de l''existant (spec §13)', ?, ?)
+                VALUES('import', 'import', NULL, 'ok', 'import', ?, ?)
                 """, arguments: [now, now])
             let run = db.lastInsertedRowID
             for (sid, s) in summaries {
                 try db.execute(sql: """
                     INSERT INTO text_fields(session_id, field, generated_value, generated_run_id, generated_at)
-                    VALUES(?, 'resume', ?, ?, ?) ON CONFLICT(session_id, field) DO NOTHING
+                    VALUES(?, 'summary', ?, ?, ?) ON CONFLICT(session_id, field) DO NOTHING
                     """, arguments: [sid, s, run, now])
             }
             for (sid, t) in titles {
                 try db.execute(sql: """
                     INSERT INTO text_fields(session_id, field, generated_value, generated_run_id, generated_at)
-                    VALUES(?, 'titre', ?, ?, ?) ON CONFLICT(session_id, field) DO NOTHING
+                    VALUES(?, 'title', ?, ?, ?) ON CONFLICT(session_id, field) DO NOTHING
                     """, arguments: [sid, t, run, now])
             }
             try db.execute(sql: "INSERT INTO settings(key, value) VALUES(?, ?)",

@@ -1,28 +1,28 @@
 import Foundation
 
-// Rattachement des sous-agents à l'appel d'outil qui les a lancés, et des lignes de sous-agent écrites dans le
-// transcript de la session mère (`isSidechain`, anciens formats). Logique reprise de Happy
-// (`packages/happy-cli/src/claude/utils/sessionProtocolMapper.ts`, MIT, voir THIRD_PARTY_NOTICES.md) :
-// d'abord `parent_tool_use_id` quand la ligne le porte, puis la chaîne des `parentUuid` (une ligne hérite du
-// sous-agent de son parent), et pour la racine d'une chaîne, le prompt passé à l'appel `Task` / `Agent`.
+// Linking subagents to the tool call that launched them, and subagent lines written in the
+// parent session's transcript (`isSidechain`, old formats). Logic taken from Happy
+// (`packages/happy-cli/src/claude/utils/sessionProtocolMapper.ts`, MIT, see THIRD_PARTY_NOTICES.md):
+// first `parent_tool_use_id` when the line carries it, then the `parentUuid` chain (a line inherits its
+// parent's subagent), and for the root of a chain, the prompt passed to the `Task` / `Agent` call.
 
-/// Ce que dit le `.meta.json` d'un sous-agent (`agent-<id>.meta.json`, à côté de son transcript).
+/// What a subagent's `.meta.json` says (`agent-<id>.meta.json`, next to its transcript).
 struct SubagentMeta: Equatable {
     var type: String?
     var toolUseID: String?
     var description: String?
 }
 
-/// Lien d'un sous-agent vers l'appel qui l'a lancé, à écrire dans `subagent_links`.
+/// Link from a subagent to the call that launched it, to be written to `subagent_links`.
 struct SubagentLink: Equatable {
     var subagentID: String
     var toolUseID: String?
     var description: String?
-    /// Lien lu tel quel (`.meta.json`, `parent_tool_use_id`) : il remplace un lien déduit.
+    /// Link read as is (`.meta.json`, `parent_tool_use_id`): it replaces an inferred link.
     var explicit: Bool
 }
 
-/// Appel `Task` / `Agent` vu dans le fil principal, en attente du sous-agent qu'il lance.
+/// `Task` / `Agent` call seen in the main thread, waiting for the subagent it launches.
 struct AgentCall: Equatable {
     var toolUseID: String
     var prompt: String?
@@ -30,13 +30,13 @@ struct AgentCall: Equatable {
     var type: String?
 }
 
-/// État d'un passage sur un transcript principal : quel sous-agent porte chaque ligne `isSidechain`.
+/// State of a pass over a main transcript: which subagent carries each `isSidechain` line.
 struct SidechainLinker {
-    /// uuid d'une ligne de sous-agent → clé du sous-agent (`subagent_id`).
+    /// uuid of a subagent line → subagent key (`subagent_id`).
     private(set) var keyByUuid: [String: String] = [:]
-    /// Appels lancés et pas encore rattachés, dans l'ordre.
+    /// Calls launched and not yet linked, in order.
     private(set) var pending: [AgentCall] = []
-    /// Appels déjà vus, par identifiant (description et type du sous-agent).
+    /// Calls already seen, by identifier (subagent description and type).
     private(set) var calls: [String: AgentCall] = [:]
 
     static func normalize(_ prompt: String?) -> String {
@@ -48,10 +48,10 @@ struct SidechainLinker {
         pending.append(c)
     }
 
-    /// Clé du sous-agent d'une ligne `isSidechain`, et le lien à écrire quand la ligne ouvre un nouveau sous-agent.
-    /// `rootPrompt` : texte du prompt quand la ligne est un message utilisateur en chaîne simple.
+    /// Subagent key of an `isSidechain` line, and the link to write when the line opens a new subagent.
+    /// `rootPrompt`: prompt text when the line is a user message in a simple chain.
     mutating func resolve(uuid: String, parentUuid: String?, parentToolUseID: String?, rootPrompt: String?) -> (key: String, type: String?, link: SubagentLink?) {
-        // 1. Appel explicite porté par la ligne.
+        // 1. Explicit call carried by the line.
         if let explicit = parentToolUseID, !explicit.isEmpty {
             let isNew = !keyByUuid.values.contains(explicit)
             keyByUuid[uuid] = explicit
@@ -59,12 +59,12 @@ struct SidechainLinker {
             let c = calls[explicit]
             return (explicit, c?.type, isNew ? SubagentLink(subagentID: explicit, toolUseID: explicit, description: c?.description, explicit: true) : nil)
         }
-        // 2. Héritage du parent.
+        // 2. Inherited from the parent.
         if let p = parentUuid, let k = keyByUuid[p] {
             keyByUuid[uuid] = k
             return (k, calls[k]?.type, nil)
         }
-        // 3. Racine : l'appel dont le prompt est celui de la ligne, sinon le seul appel en attente.
+        // 3. Root: the call whose prompt is the line's, otherwise the only pending call.
         let prompt = Self.normalize(rootPrompt)
         var match: AgentCall?
         if !prompt.isEmpty, let i = pending.firstIndex(where: { Self.normalize($0.prompt) == prompt }) {
@@ -76,7 +76,7 @@ struct SidechainLinker {
             keyByUuid[uuid] = m.toolUseID
             return (m.toolUseID, m.type, SubagentLink(subagentID: m.toolUseID, toolUseID: m.toolUseID, description: m.description, explicit: false))
         }
-        // Rien à quoi le rattacher : un sous-agent à part entière, nommé d'après sa première ligne.
+        // Nothing to link it to: a subagent in its own right, named after its first line.
         let key = "sidechain-" + String(uuid.prefix(8))
         keyByUuid[uuid] = key
         return (key, nil, SubagentLink(subagentID: key, toolUseID: nil, description: nil, explicit: false))
@@ -87,8 +87,8 @@ struct SidechainLinker {
     }
 }
 
-/// Identifiant d'agent annoncé dans le résultat d'un appel `Agent` côté session mère
-/// (« agentId: a16a1be9c76c26ed0 (internal ID…) »).
+/// Agent identifier announced in the result of an `Agent` call on the parent session's side
+/// ("agentId: a16a1be9c76c26ed0 (internal ID…)").
 func launchedAgentID(_ resultText: String) -> String? {
     guard let r = resultText.range(of: "agentId: ") else { return nil }
     let id = resultText[r.upperBound...].prefix { $0.isLetter || $0.isNumber || $0 == "-" || $0 == "_" }

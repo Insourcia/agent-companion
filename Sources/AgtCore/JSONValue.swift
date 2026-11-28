@@ -1,6 +1,6 @@
 import Foundation
 
-/// Valeur JSON libre, pour les paramètres et résultats du protocole de socket.
+/// Free-form JSON value, for socket protocol parameters and results.
 public enum JSONValue: Codable, Sendable, Equatable {
     case null
     case bool(Bool)

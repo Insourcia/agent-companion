@@ -1,7 +1,7 @@
 import AgtCore
 import Foundation
 
-/// Lance le client `nats` et rend son code de sortie et sa sortie (standard et erreur mêlées).
+/// Runs the `nats` client and returns its exit code and its output (standard output and error merged).
 public enum NatsCLI {
     public static func run(_ nats: String, _ args: [String], env: [String: String] = [:], timeout: TimeInterval = 5) -> (Int32, String) {
         let p = Process()
@@ -11,7 +11,7 @@ public enum NatsCLI {
         let out = Pipe()
         p.standardOutput = out; p.standardError = out
         p.standardInput = FileHandle.nullDevice
-        guard (try? p.run()) != nil else { return (-1, "nats introuvable (\(nats))") }
+        guard (try? p.run()) != nil else { return (-1, L(format: "nats not found (%@)", nats)) }
         let killer = DispatchWorkItem { if p.isRunning { p.terminate() } }
         DispatchQueue.global().asyncAfter(deadline: .now() + timeout, execute: killer)
         let d = out.fileHandleForReading.readDataToEndOfFile()
@@ -21,8 +21,8 @@ public enum NatsCLI {
     }
 }
 
-/// Ce que le service d'équipe attend d'un seau de cartes : le seau en clair d'un bus d'équipe (`TeamKV`), ou celui,
-/// chiffré, d'une équipe de l'espace (`EspaceKV`). Les clés manipulées sont toujours les clés logiques
+/// What the team service expects from a card bucket: a team bus's plaintext bucket (`TeamKV`), or the
+/// encrypted one of a space team (`SpaceKV`). The keys handled are always the logical keys
 /// (`<personne>.<session>`, `_espace`, `_membre.<identité>`).
 public protocol TeamCardStore: TeamKVStore, Sendable {
     var bucket: String { get }
@@ -32,11 +32,11 @@ public protocol TeamCardStore: TeamKVStore, Sendable {
     func delete(_ key: String) throws
     func purge(_ key: String) throws
     func get(_ key: String) throws -> String?
-    /// Toutes les entrées lisibles, réservées comprises.
+    /// Every readable entry, reserved ones included.
     func all() throws -> [(key: String, value: String)]
     func info() throws -> (ttlHours: Double?, history: Int?)
-    /// La description `_espace` n'est-elle lue que signée par un admin de l'équipe ? Vrai pour une équipe de l'espace ;
-    /// faux pour un bus en clair, où ses règles ne sont suivies qu'une fois acceptées sur ce Mac (`TeamSpaceAccepted`).
+    /// Is the `_espace` description only read when signed by a team admin? True for a space team;
+    /// false for a plaintext bus, where its rules are only followed once accepted on this Mac (`TeamSpaceAccepted`).
     var spaceSignedByAdmin: Bool { get }
 }
 
@@ -45,8 +45,8 @@ extension TeamCardStore {
 
     public func createBucket() throws { try createBucket(ttl: "\(TeamCards.bucketTTLHours)h") }
 
-    /// « Vérifier l'accès » : écrit une clé d'essai `_verif.<identité>`, la relit, la purge, et lit la configuration du
-    /// seau. Ne touche à aucune autre clé.
+    /// "Check access": writes a probe key `_verif.<identité>`, reads it back, purges it, and reads the bucket
+    /// configuration. Touches no other key.
     public func checkAccess(identity: String) -> TeamAccessCheck {
         let key = TeamKeys.check(identity)
         let token = UUID().uuidString.lowercased()
@@ -58,7 +58,7 @@ extension TeamCardStore {
             let back = try get(key)
             r.latencyMs = Int(Date().timeIntervalSince(t0) * 1000)
             r.read = back?.trimmingCharacters(in: .whitespacesAndNewlines) == token
-            if !r.read { r.error = "la valeur relue n'est pas celle écrite" }
+            if !r.read { r.error = L("the value read back is not the one written") }
         } catch {
             r.error = (error as? AgtError)?.message ?? "\(error)"
         }
@@ -70,11 +70,11 @@ extension TeamCardStore {
     }
 }
 
-/// Seau clé-valeur JetStream des cartes d'équipe, par le client `nats` (`nats kv …`).
-/// Ne crée jamais le seau de lui-même : `createBucket` n'est appelé que sur demande explicite (création de l'espace).
+/// JetStream key-value bucket for team cards, through the `nats` client (`nats kv …`).
+/// Never creates the bucket on its own: `createBucket` is only called on explicit request (space creation).
 public struct TeamKV: TeamCardStore {
     public var nats: String
-    /// Connexion : `--server <url>`, plus l'identité d'un compte d'équipe pour l'espace (`Espace.natsConn`).
+    /// Connection: `--server <url>`, plus a team account's identity for the space (`Space.natsConn`).
     public var conn: NatsConn
     public var bucket: String
 
@@ -86,15 +86,15 @@ public struct TeamKV: TeamCardStore {
     }
 
     static func failure(_ out: String) -> String {
-        out.split(separator: "\n").last.map { String($0).trimmingCharacters(in: .whitespaces) } ?? "nats : échec"
+        out.split(separator: "\n").last.map { String($0).trimmingCharacters(in: .whitespaces) } ?? L("nats: failed")
     }
 
-    /// Écriture conditionnelle refusée par le serveur (`wrong last sequence`, code JetStream 10071).
+    /// Conditional write refused by the server (`wrong last sequence`, JetStream code 10071).
     static func isConflict(_ out: String) -> Bool {
         out.contains("wrong last sequence") || out.contains("10071") || out.contains("key exists")
     }
 
-    /// Le seau existe-t-il ? Distingue « absent » d'« injoignable », pour l'état montré dans l'app.
+    /// Does the bucket exist? Tells "missing" from "unreachable", for the state shown in the app.
     public func bucketState() -> (exists: Bool, error: String?) {
         let (st, out) = run(["kv", "info", bucket])
         if st == 0 { return (true, nil) }
@@ -102,74 +102,74 @@ public struct TeamKV: TeamCardStore {
         return (false, Self.failure(out))
     }
 
-    /// Crée le seau : une valeur par clé (pas d'historique), TTL de `TeamCards.bucketTTLHours`, cartes de 16 Kio au plus.
-    /// `ttl` n'est changé que par les essais (expiration en quelques secondes).
+    /// Creates the bucket: one value per key (no history), TTL of `TeamCards.bucketTTLHours`, cards of 16 KiB at most.
+    /// `ttl` is only changed by tests (expiry within a few seconds).
     public func createBucket(ttl: String) throws {
         let (st, out) = run(["kv", "add", bucket, "--history", "1", "--ttl", ttl, "--storage", "file",
                              "--max-value-size", "16384", "--description", "Agent Companion : espace d'équipe (cartes de session)"], timeout: 12)
-        guard st == 0 else { throw AgtError.refused("création du seau \(bucket) : \(Self.failure(out))") }
+        guard st == 0 else { throw AgtError.refused(L(format: "creating bucket %@: %@", bucket, Self.failure(out))) }
     }
 
     public func put(_ key: String, _ value: Data) throws {
         let (st, out) = run(["kv", "put", bucket, key, String(decoding: value, as: UTF8.self)])
-        guard st == 0 else { throw AgtError.refused("publication de \(key) : \(Self.failure(out))") }
+        guard st == 0 else { throw AgtError.refused(L(format: "publishing %@: %@", key, Self.failure(out))) }
     }
 
     public func create(_ key: String, _ value: Data) throws {
         let (st, out) = run(["kv", "create", bucket, key, String(decoding: value, as: UTF8.self)])
         if st == 0 { return }
         if Self.isConflict(out) { throw TeamKVError.conflict(key) }
-        throw AgtError.refused("création de \(key) : \(Self.failure(out))")
+        throw AgtError.refused(L(format: "creating %@: %@", key, Self.failure(out)))
     }
 
     public func update(_ key: String, _ value: Data, revision: UInt64) throws {
         let (st, out) = run(["kv", "update", bucket, key, String(decoding: value, as: UTF8.self), "\(revision)"])
         if st == 0 { return }
         if Self.isConflict(out) { throw TeamKVError.conflict(key) }
-        throw AgtError.refused("mise à jour de \(key) : \(Self.failure(out))")
+        throw AgtError.refused(L(format: "updating %@: %@", key, Self.failure(out)))
     }
 
     public func delete(_ key: String) throws {
         let (st, out) = run(["kv", "del", bucket, key, "-f"])
-        guard st == 0 || out.contains("key not found") else { throw AgtError.refused("retrait de \(key) : \(Self.failure(out))") }
+        guard st == 0 || out.contains("key not found") else { throw AgtError.refused(L(format: "removing %@: %@", key, Self.failure(out))) }
     }
 
-    /// Retire une clé et son historique (clé d'essai de la vérification d'accès).
+    /// Removes a key and its history (the access check's probe key).
     public func purge(_ key: String) throws {
         let (st, out) = run(["kv", "purge", bucket, key, "-f"])
-        guard st == 0 || out.contains("key not found") else { throw AgtError.refused("purge de \(key) : \(Self.failure(out))") }
+        guard st == 0 || out.contains("key not found") else { throw AgtError.refused(L(format: "purging %@: %@", key, Self.failure(out))) }
     }
 
     nonisolated(unsafe) static let keyRE = try! NSRegularExpression(pattern: #"^[A-Za-z0-9_=/.-]+$"#)
 
     public func keys() throws -> [String] {
         let (st, out) = run(["kv", "ls", bucket])
-        guard st == 0 else { throw AgtError.refused("liste du seau \(bucket) : \(Self.failure(out))") }
+        guard st == 0 else { throw AgtError.refused(L(format: "listing bucket %@: %@", bucket, Self.failure(out))) }
         return out.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }.filter { k in
             Self.keyRE.firstMatch(in: k, range: NSRange(location: 0, length: (k as NSString).length)) != nil
         }
     }
 
-    /// Valeur d'une clé, nil si elle a disparu entre la liste et la lecture (TTL, retrait).
+    /// Value of a key, nil if it disappeared between listing and reading (TTL, removal).
     public func get(_ key: String) throws -> String? {
         let (st, out) = run(["kv", "get", bucket, key, "--raw"])
         if st == 0 { return out }
         if out.contains("key not found") { return nil }
-        throw AgtError.refused("lecture de \(key) : \(Self.failure(out))")
+        throw AgtError.refused(L(format: "reading %@: %@", key, Self.failure(out)))
     }
 
     public func all() throws -> [(key: String, value: String)] {
         try keys().compactMap { k in try get(k).map { (k, $0) } }
     }
 
-    /// Dernière entrée d'une clé avec sa révision et sa date d'écriture. Lue dans le flux du seau (`KV_<seau>`) :
-    /// `nats kv get` ne donne la date qu'à la seconde, en heure locale et en texte ; le flux la donne en JSON, avec
-    /// la valeur exacte (base64). Un marqueur de suppression ou de purge compte comme absent.
+    /// Latest entry of a key with its revision and write date. Read from the bucket's stream (`KV_<seau>`):
+    /// `nats kv get` only gives the date to the second, in local time and as text; the stream gives it in JSON, with
+    /// the exact value (base64). A delete or purge marker counts as missing.
     public func entry(_ key: String) throws -> TeamKVEntry? {
         let (st, out) = run(["stream", "get", "KV_\(bucket)", "--last-for", "$KV.\(bucket).\(key)", "--json"])
         if st != 0 {
             if out.contains("no message found") || out.contains("10037") { return nil }
-            throw AgtError.refused("lecture de \(key) : \(Self.failure(out))")
+            throw AgtError.refused(L(format: "reading %@: %@", key, Self.failure(out)))
         }
         return Self.parseEntry(key: key, json: out)
     }
@@ -186,8 +186,8 @@ public struct TeamKV: TeamCardStore {
         return TeamKVEntry(key: key, value: value, revision: seq, writtenAt: at)
     }
 
-    /// Date RFC 3339 du serveur (`2026-11-23T18:39:57.199304Z`), en millisecondes. Les décimales sont lues à part :
-    /// le serveur en écrit jusqu'à neuf, plus que n'en accepte `ISO8601DateFormatter`.
+    /// Server RFC 3339 date (`2026-11-23T18:39:57.199304Z`), in milliseconds. The fractional digits are read separately:
+    /// the server writes up to nine, more than `ISO8601DateFormatter` accepts.
     static func parseTime(_ s: String) -> Int64? {
         var base = s, frac = 0.0
         if let dot = s.firstIndex(of: "."), let end = s[dot...].firstIndex(where: { !$0.isNumber && $0 != "." }) {
@@ -200,19 +200,19 @@ public struct TeamKV: TeamCardStore {
         return Int64((d.timeIntervalSince1970 + frac) * 1000)
     }
 
-    /// Configuration du seau : durée de vie des entrées (heures) et nombre de valeurs gardées par clé.
+    /// Bucket configuration: entry lifetime (hours) and number of values kept per key.
     public func info() throws -> (ttlHours: Double?, history: Int?) {
         let (st, out) = run(["stream", "info", "KV_\(bucket)", "--json"])
         guard st == 0, let o = (try? JSONSerialization.jsonObject(with: Data(out.utf8))) as? [String: Any],
               let config = o["config"] as? [String: Any] else {
-            throw AgtError.refused("configuration du seau \(bucket) : \(Self.failure(out))")
+            throw AgtError.refused(L(format: "configuration of bucket %@: %@", bucket, Self.failure(out)))
         }
         let age = (config["max_age"] as? NSNumber)?.doubleValue
         return (age.flatMap { $0 > 0 ? $0 / 3.6e12 : nil }, (config["max_msgs_per_subject"] as? NSNumber)?.intValue)
     }
 }
 
-/// Dépôt d'un dossier : racine, remote normalisé, branche, worktrees liés. Lu sans prendre de verrou
+/// Repository of a folder: root, normalized remote, branch, linked worktrees. Read without taking a lock
 /// (`GIT_OPTIONAL_LOCKS=0`).
 public enum TeamGit {
     static func git(_ cwd: String, _ args: [String]) -> String? {
@@ -236,9 +236,9 @@ public enum TeamGit {
         return s.isEmpty ? nil : s
     }
 
-    /// Le dossier, ou s'il a disparu (worktree supprimé depuis), le plus proche parent qui existe encore, sans
-    /// remonter jusqu'au dossier personnel ni à la racine : un dépôt de fichiers de configuration posé dans `~`
-    /// ne doit pas ramasser une session dont le dossier a disparu.
+    /// The folder, or if it has disappeared (worktree deleted since), the closest parent that still exists, without
+    /// going up to the home folder or the root: a dotfiles repository sitting in `~`
+    /// must not pick up a session whose folder has disappeared.
     static func existingDir(_ cwd: String, home: String = NSHomeDirectory()) -> String? {
         let fm = FileManager.default
         var dir = (cwd as NSString).standardizingPath
@@ -251,13 +251,13 @@ public enum TeamGit {
         }
     }
 
-    /// nil hors d'un dépôt, ou pour un dépôt sans remote (un dépôt purement local ne se partage pas).
+    /// nil outside a repository, or for a repository without a remote (a purely local repository is not shared).
     ///
-    /// Trois dispositions : un dossier d'un dépôt ordinaire (racine par `--show-toplevel`, qui remonte des
-    /// sous-dossiers) ; un worktree lié ; et le dossier qui contient un dépôt nu et ses worktrees (`.git` qui pointe
-    /// vers `.bare`, `core.bare = true`). Dans ce dernier cas le dossier n'est pas un arbre de travail et
-    /// `--show-toplevel` échoue (« this operation must be run in a work tree ») : la racine est ce dossier, et les
-    /// fichiers se rapportent au worktree qui les contient.
+    /// Three layouts: a folder of an ordinary repository (root via `--show-toplevel`, which climbs up from
+    /// subfolders); a linked worktree; and the folder containing a bare repository and its worktrees (`.git` pointing
+    /// to `.bare`, `core.bare = true`). In the last case the folder is not a working tree and
+    /// `--show-toplevel` fails ("this operation must be run in a work tree"): the root is that folder, and
+    /// files belong to the worktree that contains them.
     public static func info(cwd: String) -> TeamRepoInfo? {
         guard let dir = existingDir(cwd) else { return nil }
         var remote = git(dir, ["remote", "get-url", "origin"])
@@ -271,14 +271,14 @@ public enum TeamGit {
             return TeamRepoInfo(root: root, remote: r, branch: branch, worktrees: worktrees)
         }
         guard git(dir, ["rev-parse", "--is-bare-repository"]) == "true" else { return nil }
-        // La branche du dépôt nu (son HEAD) ne dit pas sur quoi la session travaille : celle du worktree des fichiers
-        // modifiés la remplace (`TeamCards.build`).
+        // The bare repository's branch (its HEAD) does not say what the session is working on: the branch of the
+        // worktree holding the modified files replaces it (`TeamCards.build`).
         return TeamRepoInfo(root: bareRoot(gitDir: git(dir, ["rev-parse", "--absolute-git-dir"])) ?? dir, remote: r, branch: nil,
                             worktrees: worktrees)
     }
 
-    /// Racine d'un dépôt nu : le dossier qui le contient s'il porte le `.git` qui y renvoie (`app/.git` → `app/.bare`),
-    /// sinon le dépôt nu lui-même.
+    /// Root of a bare repository: the folder containing it if that folder has the `.git` pointing to it (`app/.git` → `app/.bare`),
+    /// otherwise the bare repository itself.
     static func bareRoot(gitDir: String?) -> String? {
         guard let g = gitDir else { return nil }
         let parent = (g as NSString).deletingLastPathComponent

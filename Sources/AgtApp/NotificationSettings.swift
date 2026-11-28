@@ -1,9 +1,9 @@
 import AgtCore
 import SwiftUI
 
-/// Réglages › Notifications : les notifications triées venues des hooks de Claude Code (`agco hook`), par
-/// catégorie, et l'installation des hooks dans chaque profil. L'installation montre d'abord ce qui sera écrit
-/// dans `settings.json`, et n'écrit qu'après « Installer ».
+/// Settings › Notifications: sorted notifications coming from Claude Code hooks (`agco hook`), by
+/// category, and installing the hooks in each profile. The install first shows what will be written
+/// to `settings.json`, and only writes after "Installer".
 struct NotificationSettings: View {
     @EnvironmentObject var model: AppModel
     @State private var enabled: [HookNotice.Category: Bool] = [:]
@@ -29,9 +29,9 @@ struct NotificationSettings: View {
 
     static func title(_ c: HookNotice.Category) -> String {
         switch c {
-        case .permission: L("Permission ou question en attente")
-        case .turn: L("Tour fini (sans tâche de fond)")
-        case .idle: L("Rappel d'inactivité")
+        case .permission: L("Permission or question waiting")
+        case .turn: L("Turn finished (no background task)")
+        case .idle: L("Idle reminder")
         }
     }
 
@@ -45,41 +45,41 @@ struct NotificationSettings: View {
                     }))
                 }
             } header: {
-                Text("Notifications des sessions")
+                Text("Session notifications")
             } footer: {
                 SettingsNote {
-                    Text("Aucune bannière quand l'onglet de la session est déjà au premier plan. Un clic sur la notification amène l'onglet. Un tour qui laisse des tâches de fond ne notifie pas : la session repartira d'elle-même.")
+                    Text("No banner when the session's tab is already in front. Clicking the notification brings the tab forward. A turn that leaves background tasks running does not notify: the session will resume on its own.")
                 }
             }
             Section {
-                if profiles.isEmpty { Text("Aucun profil suivi.").foregroundStyle(.secondary) }
+                if profiles.isEmpty { Text("No tracked profile.").foregroundStyle(.secondary) }
                 ForEach(profiles) { p in
                     HStack(alignment: .firstTextBaseline) {
                         VStack(alignment: .leading, spacing: 2) {
                             Text(p.label)
-                            Text(p.missing.isEmpty ? L("Hooks installés") : L(format: "Manquent : %@", p.missing.joined(separator: ", ")))
+                            Text(p.missing.isEmpty ? L("Hooks installed") : L(format: "Missing: %@", p.missing.joined(separator: ", ")))
                                 .font(Typo.secondary).foregroundStyle(.secondary)
                         }
                         Spacer()
-                        if !p.missing.isEmpty { Button("Installer…") { loadPreview(p) } }
+                        if !p.missing.isEmpty { Button("Install…") { loadPreview(p) } }
                     }
                 }
             } header: {
-                Text("Hooks de Claude Code")
+                Text("Claude Code hooks")
             } footer: {
                 SettingsNote {
-                    Text("Les hooks disent tout de suite qu'une session attend ou qu'un tour est fini, et remettent les messages de salle au tour suivant. Ils s'ajoutent à ceux du profil sans les modifier ; une copie settings.json.agt-bak est faite avant la première écriture. Ils servent aux sessions ouvertes après l'installation.")
+                    Text("Hooks tell right away that a session is waiting or that a turn is finished, and hand room messages over at the next turn. They are added next to the profile's hooks without changing them; a settings.json.agt-bak copy is made before the first write. They apply to sessions opened after the installation.")
                 }
             }
             Section {
                 VStack(alignment: .leading, spacing: 6) {
-                    Text("Claude Code et iTerm2 envoient aussi leurs propres notifications. Pour n'en garder qu'une :")
-                    Text("• Claude Code : /config › Notifications › Disabled (réglage preferredNotifChannel).")
-                    Text("• iTerm2 : Réglages › Profiles › Terminal › décocher « Send escape sequence-generated alerts ».")
+                    Text("Claude Code and iTerm2 also send their own notifications. To keep only one:")
+                    Text("• Claude Code: /config › Notifications › Disabled (preferredNotifChannel setting).")
+                    Text("• iTerm2: Settings › Profiles › Terminal › uncheck “Send escape sequence-generated alerts”.")
                 }
                 .font(Typo.secondary).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             } header: {
-                Text("Éviter les doublons")
+                Text("Avoid duplicates")
             }
         }
         .formStyle(.grouped)
@@ -90,7 +90,7 @@ struct NotificationSettings: View {
 
     func previewSheet(_ p: HookPreview) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(L(format: "Installer les hooks dans %@", p.label)).font(.headline)
+            Text(L(format: "Install the hooks in %@", p.label)).font(.headline)
             Text(verbatim: "\(p.configDir)/settings.json").font(Typo.secondary).foregroundStyle(.secondary).textSelection(.enabled)
             VStack(alignment: .leading, spacing: 3) {
                 ForEach(p.lines, id: \.self) { Text($0).font(Typo.secondary) }
@@ -101,12 +101,12 @@ struct NotificationSettings: View {
             }
             .frame(minHeight: 180, maxHeight: 280)
             .background(Color.secondary.opacity(0.08), in: RoundedRectangle(cornerRadius: 6))
-            Text("Rien d'autre ne change dans le fichier : les hooks existants restent tels quels.")
+            Text("Nothing else changes in the file: existing hooks stay as they are.")
                 .font(Typo.secondary).foregroundStyle(.secondary)
             HStack {
                 Spacer()
-                Button("Annuler") { preview = nil }.keyboardShortcut(.cancelAction)
-                Button("Installer") { apply(p) }.keyboardShortcut(.defaultAction)
+                Button("Cancel") { preview = nil }.keyboardShortcut(.cancelAction)
+                Button("Install") { apply(p) }.keyboardShortcut(.defaultAction)
             }
         }
         .padding(20)
@@ -117,9 +117,9 @@ struct NotificationSettings: View {
         let ev = c["event"]?.stringValue ?? "?"
         let m = c["matcher"]?.stringValue.map { " [\($0)]" } ?? ""
         switch c["status"]?.stringValue {
-        case "ajoute": return L(format: "%@ : ajouté", ev + m)
-        case "mis_a_jour": return L(format: "%@ : mis à jour (autre chemin d'agco)", ev + m)
-        default: return L(format: "%@ : déjà là", ev + m)
+        case "ajoute": return L(format: "%@: added", ev + m)
+        case "mis_a_jour": return L(format: "%@: updated (agco moved)", ev + m)
+        default: return L(format: "%@: already there", ev + m)
         }
     }
 
@@ -131,7 +131,7 @@ struct NotificationSettings: View {
                                       lines: (r["changes"]?.arrayValue ?? []).map(Self.changeLine),
                                       block: r["block"]?.stringValue ?? "", fingerprint: r["fingerprint"]?.stringValue)
             } catch {
-                message = .failure(L(format: "Aperçu impossible : %@", "\(error)"))
+                message = .failure(L(format: "Preview failed: %@", "\(error)"))
             }
         }
     }
@@ -142,7 +142,7 @@ struct NotificationSettings: View {
             var params: [String: JSONValue] = ["config_dir": .string(p.configDir)]
             if let f = p.fingerprint { params["fingerprint"] = .string(f) }
             if await model.act("hooks.install.apply", params, onRefused: { message = .failure($0) }) != nil {
-                message = .ok(L(format: "Hooks installés dans %@ : ils servent aux sessions ouvertes à partir de maintenant.", p.label))
+                message = .ok(L(format: "Hooks installed in %@: they apply to sessions opened from now on.", p.label))
             }
             refresh()
         }

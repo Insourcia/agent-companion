@@ -5,7 +5,7 @@ import Foundation
 import GRDB
 import Testing
 
-/// Profils synthétiques seulement : aucun `settings.json` réel n'est lu ni écrit.
+/// Synthetic profiles only: no real `settings.json` is read or written.
 @Suite struct ToolsTests {
     func profile() throws -> URL {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("agco-tools-\(UUID().uuidString)/.claude-essai")
@@ -45,7 +45,7 @@ import Testing
         var hooks = ToolsReader.hooks(profiles: [(dir.path, "essai")])
         #expect(hooks.map { "\($0.event) \($0.matcher ?? "-") \($0.command ?? "")" } == [
             "PreToolUse Bash /bin/echo avant", "PreToolUse Bash /bin/echo encore", "Stop - /bin/echo fin"])
-        // La commande attendue protège d'un décalage.
+        // The expected command guards against drift.
         #expect(throws: ToolsFailure.self) { try HookEditor.remove(configDir: dir.path, event: "PreToolUse", group: 0, index: 0, command: "autre", expected: nil) }
         try HookEditor.remove(configDir: dir.path, event: "PreToolUse", group: 0, index: 0, command: "/bin/echo avant", expected: nil)
         try HookEditor.remove(configDir: dir.path, event: "PreToolUse", group: 0, index: 0, command: "/bin/echo encore", expected: nil)
@@ -62,7 +62,7 @@ import Testing
         let a = QuotaAlerts.crossed(profile: 1, windows: w, thresholds: [80, 95], sent: [])
         #expect(a.count == 1 && a[0].threshold == 95)
         #expect(QuotaAlerts.crossed(profile: 1, windows: w, thresholds: [80, 95], sent: [a[0].key]).isEmpty)
-        // Nouvelle fenêtre (autre réinitialisation) : l'alerte revient.
+        // New window (another reset): the alert comes back.
         let next = [QuotaWindow(window: "five_hour", utilization: 85, resetsAt: 1_795_282_799_603)]
         #expect(QuotaAlerts.crossed(profile: 1, windows: next, thresholds: [80, 95], sent: [a[0].key]).first?.threshold == 80)
     }
@@ -103,12 +103,12 @@ import Testing
         #expect(c[1].costUSD == nil && c[1].tokens == 50)
     }
 
-    /// Commandes relevées le 23/11 sur les sessions ouvertes : `npx` devient `npm exec`, `uvx` devient `uv tool uvx`.
+    /// Commands captured on 23/11 from the open sessions: `npx` becomes `npm exec`, `uvx` becomes `uv tool uvx`.
     @Test func aServerCopyIsRecognisedWhateverItsLauncherAndVersion() {
         let bw = ToolsReader.signature("npx -y @bitwarden/mcp-server@2026.7.0")
         #expect(bw == "@bitwarden/mcp-server")
         #expect(ToolsReader.matches(signature: bw!, argv: ["npm", "exec", "@bitwarden/mcp-server@2026.7.0"]))
-        // Titre réécrit par npm : une seule chaîne.
+        // Title rewritten by npm: a single string.
         #expect(ToolsReader.matches(signature: bw!, argv: ["npm exec @bitwarden/mcp-server@2026.7.0", ""]))
         let ddg = ToolsReader.signature("uvx duckduckgo-mcp-server")
         #expect(ddg == "duckduckgo-mcp-server")
@@ -132,7 +132,7 @@ import Testing
         #expect(!ToolsReader.looksLikeMCP(["/bin/zsh", "-c", "tmcpx"]))
     }
 
-    /// Serveur relayé : il se compte sous sa commande d'origine, pour les anciennes copies comme pour les relais.
+    /// Relayed server: it counts under its original command, for old copies as well as relays.
     @Test func relayedDeclarationsAreCountedUnderTheOriginalServer() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("agco-tools-\(UUID().uuidString)/.claude-relais")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)

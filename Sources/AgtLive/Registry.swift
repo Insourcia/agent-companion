@@ -1,8 +1,8 @@
 import AgtCore
 import Foundation
 
-/// Registre des sessions vivantes de Claude Code : `<profil>/sessions/<pid>.json` (spec §5.1).
-/// Les fichiers `*.key` ne sont jamais ouverts ; une entrée morte est ignorée, jamais supprimée.
+/// Registry of live Claude Code sessions: `<profile>/sessions/<pid>.json` (spec §5.1).
+/// `*.key` files are never opened; a dead entry is ignored, never deleted.
 public struct RegistryEntry: Codable, Sendable, Hashable {
     public var pid: Int32
     public var sessionId: String
@@ -14,10 +14,10 @@ public struct RegistryEntry: Codable, Sendable, Hashable {
     public var kind: String?
     public var updatedAt: Int64?
     public var statusUpdatedAt: Int64?
-    /// Ce que la session attend quand `status` vaut `waiting` : `permission prompt`, `input needed`, `dialog open`,
-    /// `sandbox request`, `worker request` (champ écrit par Claude Code seulement pendant l'attente).
+    /// What the session is waiting for when `status` is `waiting`: `permission prompt`, `input needed`, `dialog open`,
+    /// `sandbox request`, `worker request` (field written by Claude Code only during the wait).
     public var waitingFor: String?
-    /// Socket de la messagerie entre sessions : l'adresse `uds:<chemin>` ne change pas quand la session est renommée.
+    /// Socket for inter-session messaging: the `uds:<path>` address does not change when the session is renamed.
     public var messagingSocketPath: String?
 
     enum K: String, CodingKey { case pid, sessionId, cwd, procStart, status, name, version, kind, updatedAt, statusUpdatedAt, waitingFor, messagingSocketPath }
@@ -37,7 +37,7 @@ public struct RegistryEntry: Codable, Sendable, Hashable {
         messagingSocketPath = try? c.decodeIfPresent(String.self, forKey: .messagingSocketPath)
     }
 
-    /// Relit l'entrée du registre pour ce PID.
+    /// Rereads the registry entry for this PID.
     public static func reload(configDir: String, pid: Int32) -> RegistryEntry? {
         let f = (configDir as NSString).appendingPathComponent("sessions/\(pid).json")
         guard let d = FileManager.default.contents(atPath: f) else { return nil }
@@ -51,16 +51,16 @@ public struct LiveSession: Sendable, Hashable {
     public var configDir: String
     public var startSec: Int
     public var tty: String?
-    /// Empreinte mémoire (`phys_footprint`, la colonne Mémoire du Moniteur d'activité), pages compressées et
-    /// swappées comprises. Le résident sous-estime une session inactive, que macOS a compressée ou envoyée au swap.
+    /// Memory footprint (`phys_footprint`, the Memory column of Activity Monitor), compressed and swapped pages
+    /// included. Resident size underestimates an idle session that macOS has compressed or swapped out.
     public var memory: Int64
     public var childrenMemory: Int64
     public var cpuMs: Int64
-    /// Temps CPU cumulé des sous-processus vivants (serveurs MCP, serveurs de langage, shells) : il baisse quand
-    /// l'un d'eux se termine.
+    /// Cumulative CPU time of live subprocesses (MCP servers, language servers, shells): it drops when
+    /// one of them exits.
     public var childrenCpuMs: Int64 = 0
     public var children: [pid_t]
-    /// Ce que les hooks de Claude Code ont appris de la session (`agco hook`), s'ils sont installés.
+    /// What Claude Code's hooks have learned about the session (`agco hook`), if they are installed.
     public var hook: HookState? = nil
 }
 
@@ -78,8 +78,8 @@ public enum Registry {
         return out
     }
 
-    /// Sessions vivantes de tous les profils donnés : le processus existe et son heure de démarrage
-    /// correspond à `procStart`.
+    /// Live sessions of all the given profiles: the process exists and its start time
+    /// matches `procStart`.
     public static func live(profiles: [ProfileRow]) -> [LiveSession] {
         let table = Processes.all()
         let byPID = Dictionary(table.map { ($0.pid, $0) }, uniquingKeysWith: { a, _ in a })
@@ -100,7 +100,7 @@ public enum Registry {
         return out
     }
 
-    /// Valeurs de `CLAUDE_CONFIG_DIR` vues dans l'environnement des processus `claude` vivants (§4.1).
+    /// `CLAUDE_CONFIG_DIR` values seen in the environment of live `claude` processes (§4.1).
     public static func configDirsInUse() -> Set<String> {
         var dirs = Set<String>()
         for p in Processes.all() where p.comm == "claude" || p.comm.hasPrefix("claude") {

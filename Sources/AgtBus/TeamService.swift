@@ -2,17 +2,17 @@ import AgtCore
 import Foundation
 import GRDB
 
-/// Module équipe du démon, étape « observer » : chaque minute, publie dans
-/// le seau la carte de chaque session éligible (au changement, au plus une fois par minute, et toutes les 6 h
-/// pour rester loin du TTL), retire celles qui ne doivent plus y être, lit les cartes des collègues toutes les
-/// deux minutes, et note les rapprochements dans `team_matches`. Rien n'est affiché ni notifié.
+/// The daemon's team module, "observe" stage: every minute, publishes to
+/// the bucket the card of each eligible session (on change, at most once a minute, and every 6 h
+/// to stay well clear of the TTL), removes those that should no longer be there, reads colleagues' cards every
+/// two minutes, and records matches in `team_matches`. Nothing is displayed or notified.
 ///
-/// Espace d'équipe (`TeamSpace`) : la description rangée sous `_espace` dit quels dépôts l'équipe suit ; le démon
-/// l'entretient (`TeamSpaceKeeper`) et publie sa présence (`_membre.<identité>`) tant que l'équipe est activée.
+/// Team space (`TeamSpace`): the description stored under `_espace` says which repositories the team follows; the daemon
+/// maintains it (`TeamSpaceKeeper`) and publishes its presence (`_membre.<identité>`) while the team is enabled.
 ///
-/// Garde-fous : désactivé par défaut (`team.enabled`) ; seuls les dépôts suivis publient ; une session discrète ne
-/// publie pas ; le seau n'est jamais créé d'office (création de l'espace, sur demande) ; un membre ne retire que
-/// ses propres clés.
+/// Safeguards: disabled by default (`team.enabled`); only followed repositories publish; a private session does not
+/// publish; the bucket is never created automatically (space creation, on request); a member only removes
+/// their own keys.
 public final class TeamService: @unchecked Sendable {
     public static let defaultBucket = "agco-equipe"
 
@@ -26,22 +26,22 @@ public final class TeamService: @unchecked Sendable {
         public var published: Int
         public var colleagues: Int
         public var lastSync: Int64?
-        /// Nom de l'espace, s'il est décrit dans le seau.
+        /// Name of the space, if it is described in the bucket.
         public var space: String? = nil
-        /// Règles suivies : celles de l'espace que ce Mac suit, plus ses ajouts.
+        /// Rules followed: those of the space this Mac follows, plus its additions.
         public var rules: [String] = []
-        /// Règles de l'espace qui attendent un accord sur ce Mac (`TeamSpaceAccepted`).
+        /// Space rules waiting for approval on this Mac (`TeamSpaceAccepted`).
         public var pending: [String]? = nil
     }
 
     let db: DatabasePool
     let natsPath: String
     public let bucket: String
-    /// Bus qui porte le seau, d'après le réglage `team.bus` (nil : aucun bus utilisable).
+    /// Bus carrying the bucket, per the `team.bus` setting (nil: no usable bus).
     public var resolveBus: (TeamSettings) -> BusConfig? = { _ in nil }
-    /// Canal chiffré d'un bus d'équipe de l'espace (`BusConfig.espace`).
-    public var espaceChannel: (BusConfig) -> EspaceChannel? = { _ in nil }
-    /// Dépôt d'un dossier ; remplaçable dans les tests.
+    /// Encrypted channel of a space team bus (`BusConfig.space`).
+    public var spaceChannel: (BusConfig) -> SpaceChannel? = { _ in nil }
+    /// Repository of a folder; replaceable in tests.
     public var repoInfo: (String) -> TeamRepoInfo? = { TeamGit.info(cwd: $0) }
     public var onChange: ([String]) -> Void = { _ in }
 
@@ -51,8 +51,8 @@ public final class TeamService: @unchecked Sendable {
     private var others: [TeamCard] = []
     private var lastFetch: Int64 = 0
     private var status: Status
-    /// Lu hors de la file du service (méthode `team.space`) : protégé par un verrou plutôt que par la file, pour ne
-    /// pas attendre la fin d'un passage.
+    /// Read outside the service queue (`team.space` method): protected by a lock rather than by the queue, so as
+    /// not to wait for a pass to finish.
     private let lock = NSLock()
     private var knownSpace: (bus: String, space: TeamSpace)?
     private var othersSnapshot: [TeamCard] = []
@@ -75,7 +75,7 @@ public final class TeamService: @unchecked Sendable {
         timer = t
     }
 
-    /// Réglages changés : un passage tout de suite (activation, retrait d'un dépôt, session rendue discrète).
+    /// Settings changed: run a pass right away (enabling, removing a repository, session made private).
     public func refresh() { q.async { self.lastFetch = 0; self.tickLogged() } }
 
     public func currentStatus() -> Status { q.sync { status } }
@@ -86,22 +86,22 @@ public final class TeamService: @unchecked Sendable {
         }
     }
 
-    /// Bus des cartes : le bus choisi s'il est actif, sinon la première équipe de l'espace, sinon le premier bus
-    /// d'équipe actif. Jamais le bus local sans le choisir.
+    /// Card bus: the chosen bus if it is active, otherwise the first space team, otherwise the first active
+    /// team bus. Never the local bus unless chosen.
     public static func pickBus(_ active: [BusConfig], chosen: String?) -> BusConfig? {
         if let name = chosen, let c = active.first(where: { $0.name == name }) { return c }
-        return active.first { $0.espace != nil } ?? active.first { !$0.local }
+        return active.first { $0.space != nil } ?? active.first { !$0.local }
     }
 
-    /// Seau des cartes d'un bus : en clair pour un bus d'équipe, chiffré pour une équipe de l'espace. Jamais de
-    /// repli en clair sur le seau d'une équipe de l'espace.
+    /// Card bucket of a bus: plaintext for a team bus, encrypted for a space team. Never a
+    /// plaintext fallback on a space team's bucket.
     func kv(_ c: BusConfig) throws -> any TeamCardStore {
-        guard c.espace != nil else { return TeamKV(nats: natsPath, conn: c.conn, bucket: bucket) }
-        guard let ch = espaceChannel(c) else { throw AgtError.refused("équipe de l'espace \(c.label) : canal chiffré indisponible") }
-        return EspaceKV(nats: natsPath, conn: c.conn, channel: ch)
+        guard c.space != nil else { return TeamKV(nats: natsPath, conn: c.conn, bucket: bucket) }
+        guard let ch = spaceChannel(c) else { throw AgtError.refused(L(format: "space team %@: encrypted channel unavailable", c.label)) }
+        return SpaceKV(nats: natsPath, conn: c.conn, channel: ch)
     }
 
-    func bucketName(_ c: BusConfig) -> String { c.espace != nil ? EspaceChannel.cardsBucket : bucket }
+    func bucketName(_ c: BusConfig) -> String { c.space != nil ? SpaceChannel.cardsBucket : bucket }
 
     private func setStatus(_ s: Status) {
         if s.state != status.state { AgtLog.shared.info("équipe : \(s.state)\(s.detail.map { " (\($0))" } ?? "")") }
@@ -110,7 +110,7 @@ public final class TeamService: @unchecked Sendable {
 
     // MARK: Passage
 
-    /// Un passage complet. Appelé sur la file du service (ou directement par les tests).
+    /// One full pass. Called on the service queue (or directly by tests).
     public func tick(now: Int64) throws {
         let settings = try db.read { try TeamSettings.load($0) }
         var st = Status(state: "actif", bucket: bucket, published: 0, colleagues: 0, lastSync: status.lastSync)
@@ -122,7 +122,7 @@ public final class TeamService: @unchecked Sendable {
         }
         guard let c = resolveBus(settings) else {
             st.state = "sans_bus"
-            st.detail = settings.bus.map { "bus \($0) introuvable ou inactif" } ?? "aucun bus d'équipe activé"
+            st.detail = settings.bus.map { L(format: "bus %@ not found or inactive", $0) } ?? L("no team bus enabled")
             setStatus(st)
             return
         }
@@ -131,12 +131,12 @@ public final class TeamService: @unchecked Sendable {
         let (exists, err) = store.bucketState()
         guard exists else {
             st.state = err == nil ? "seau_absent" : "injoignable"
-            st.detail = err ?? "seau \(store.bucket) absent du bus \(c.name) : choisir les dépôts suivis (Réglages › Équipe, onglet Fonctions)"
+            st.detail = err ?? L(format: "bucket %@ missing from bus %@: choose the tracked repositories (Settings › Team, Features tab)", store.bucket, c.name)
             setStatus(st)
             return
         }
 
-        // L'espace d'abord : un membre qui vient de rejoindre publie dès ce passage les dépôts de l'espace.
+        // The space first: a member who just joined publishes the space's repositories in this very pass.
         let fetchDue = now - lastFetch >= Self.fetchEveryMs
         if fetchDue { maintainSpace(store, bus: c, now: now, status: &st) }
         let space = try spaceRules(bus: c)
@@ -167,34 +167,34 @@ public final class TeamService: @unchecked Sendable {
         if !matches.isEmpty { onChange(["team_matches"]) }
     }
 
-    /// Entretien de `_espace` (`TeamSpaceKeeper`) et copie locale à jour.
+    /// Maintenance of `_espace` (`TeamSpaceKeeper`) and an up-to-date local copy.
     private func maintainSpace(_ store: any TeamCardStore, bus c: BusConfig, now: Int64, status st: inout Status) {
         do {
             let cached = try db.read { try TeamSpaceCache.load($0, bus: c.name, bucket: bucketName(c)) }
             let o = try TeamSpaceKeeper.maintain(store, cached: cached.map { Data($0.value.utf8) }, now: now)
             if o.action != .none { AgtLog.shared.info("équipe : description de l'espace \(o.action.rawValue) (bus \(c.name))") }
-            // Une description d'un format inconnu (version future) n'écrase pas la copie locale.
+            // A description in an unknown format (future version) does not overwrite the local copy.
             if let e = o.entry, o.space != nil { try remember(e, bus: c) }
         } catch {
             st.state = "injoignable"; st.detail = (error as? AgtError)?.message ?? "\(error)"
         }
     }
 
-    /// Garde la dernière description lue : en mémoire pour les règles, et en copie locale pour la recréer.
+    /// Keeps the last description read: in memory for the rules, and as a local copy to recreate it.
     private func remember(_ e: TeamKVEntry, bus c: BusConfig) throws {
         guard let space = TeamSpace.decode(e.value) else { return }
         let cache = TeamSpaceCache(bus: c.name, bucket: bucketName(c), value: String(decoding: e.value, as: UTF8.self), revision: e.revision)
-        // Écrite seulement quand elle change : la lecture revient toutes les deux minutes.
+        // Written only when it changes: the read comes back every two minutes.
         if try db.read({ try TeamSpaceCache.load($0, bus: c.name, bucket: bucketName(c)) }) != cache {
             try db.write { try cache.save($0) }
         }
         lock.withLock { knownSpace = (c.name, space) }
     }
 
-    /// Règles de l'espace que ce Mac suit, et celles qui attendent son accord. Une description signée par un admin
-    /// (équipe de l'espace) est suivie telle quelle. Sur un bus en clair, où quiconque écrit dans le seau peut la
-    /// changer, ce Mac suit les règles qu'il a acceptées (`TeamSpaceAccepted`). `adopt` : à la première rencontre
-    /// d'un espace (ce Mac vient de le rejoindre), ses règles du moment sont acceptées.
+    /// Space rules this Mac follows, and those waiting for its approval. A description signed by an admin
+    /// (space team) is followed as is. On a plaintext bus, where anyone writing to the bucket can
+    /// change it, this Mac follows the rules it accepted (`TeamSpaceAccepted`). `adopt`: on first encountering
+    /// a space (this Mac just joined it), its current rules are accepted.
     func followedRules(_ space: TeamSpace?, bus c: BusConfig, signed: Bool, adopt: Bool) throws -> (followed: [String], pending: [String]) {
         guard let space else { return ([], []) }
         if signed { return (space.repos, []) }
@@ -210,12 +210,12 @@ public final class TeamService: @unchecked Sendable {
         try db.write { try a.save($0) }
     }
 
-    /// Accepte de suivre les règles actuelles de l'espace (bouton des réglages, après qu'un autre en a ajouté).
+    /// Agrees to follow the space's current rules (settings button, after someone else added some).
     @discardableResult
     public func acceptSpaceRules() throws -> [String] {
         let (c, store) = try target()
         guard let e = try store.entry(TeamKeys.space), let s = TeamSpace.decode(e.value) else {
-            throw AgtError.notFound("aucun espace lisible dans le seau \(store.bucket) du bus \(c.name)")
+            throw AgtError.notFound(L(format: "no readable space in bucket %@ of bus %@", store.bucket, c.name))
         }
         try accept(s.repos, bus: c)
         try remember(e, bus: c)
@@ -223,7 +223,7 @@ public final class TeamService: @unchecked Sendable {
         return s.repos
     }
 
-    /// Description connue pour ce bus : la dernière lue, sinon la copie locale (bus injoignable, démon relancé).
+    /// Known description for this bus: the last one read, otherwise the local copy (bus unreachable, daemon restarted).
     func spaceRules(bus c: BusConfig) throws -> TeamSpace? {
         if let k = lock.withLock({ knownSpace }), k.bus == c.name { return k.space }
         return try db.read { try TeamSpaceCache.load($0, bus: c.name, bucket: bucketName(c)) }?.space
@@ -231,7 +231,7 @@ public final class TeamService: @unchecked Sendable {
 
     // MARK: Cartes
 
-    /// Cartes de ses sessions éligibles, dans les dépôts suivis (`rules`), hors sessions discrètes.
+    /// Cards of its eligible sessions, in followed repositories (`rules`), excluding private sessions.
     public func cards(settings: TeamSettings, rules: [String], identity: String, now: Int64, inputs: [TeamCardInput]) -> [String: TeamCard] {
         var out: [String: TeamCard] = [:]
         let discreet = Set(settings.discreet)
@@ -242,7 +242,7 @@ public final class TeamService: @unchecked Sendable {
         return out
     }
 
-    /// Dépôt d'une session : le premier de ses dossiers (processus vivant, session, projet) qui est dans un dépôt.
+    /// Repository of a session: the first of its folders (live process, session, project) that is in a repository.
     func repo(for i: TeamCardInput, now: Int64) -> TeamRepoInfo? {
         for cwd in i.cwds { if let r = repo(cwd, now: now) { return r } }
         return nil
@@ -267,7 +267,7 @@ public final class TeamService: @unchecked Sendable {
         let inputs = try db.read { try TeamCards.inputs($0, now: now, alsoSessions: published.map(\.session)) }
         let cards = cards(settings: settings, rules: rules, identity: c.identity, now: now, inputs: inputs)
         for i in inputs {
-            // Une carte publiée sur un autre bus (réglage changé) n'est plus suivie ici : le TTL l'efface là-bas.
+            // A card published on another bus (setting changed) is no longer tracked here: the TTL erases it there.
             let prev = bySession[i.session].flatMap { $0.bus == c.name ? $0 : nil }
             let card = cards[i.session]
             switch TeamPublish.decide(card: card, publishedHash: prev?.hash, publishedAt: prev?.at, now: now) {
@@ -276,7 +276,7 @@ public final class TeamService: @unchecked Sendable {
                 guard let card else { break }
                 do {
                     try store.put(card.key, try card.encoded())
-                    // Identité changée sur le bus : l'ancienne clé de cette carte ne sert plus.
+                    // Identity changed on the bus: this card's old key is no longer used.
                     if let old = prev?.key, old != card.key, !TeamKeys.isReserved(old) { try? store.delete(old) }
                     try db.write { db in
                         try db.execute(sql: """
@@ -297,14 +297,14 @@ public final class TeamService: @unchecked Sendable {
                 }
             }
         }
-        // Lignes d'un autre bus : oubliées, leur carte expire seule.
+        // Rows from another bus: forgotten, their card expires on its own.
         try db.write { try $0.execute(sql: "DELETE FROM team_published WHERE bus != ?", arguments: [c.name]) }
         st.published = try db.read { try Int.fetchOne($0, sql: "SELECT count(*) FROM team_published") ?? 0 }
         return Array(cards.values)
     }
 
-    /// Cartes des collègues : toutes les clés du seau qui ne sont ni les siennes ni réservées (`_espace`,
-    /// `_membre.…`, `_verif.…`), encore rafraîchies.
+    /// Colleagues' cards: every key in the bucket that is neither one's own nor reserved (`_espace`,
+    /// `_membre.…`, `_verif.…`), still being refreshed.
     func fetchOthers(_ store: any TeamCardStore, me: String, now: Int64) throws -> [TeamCard] {
         let prefix = TeamCard.keyPart(me) + "."
         var out: [TeamCard] = []
@@ -316,7 +316,7 @@ public final class TeamService: @unchecked Sendable {
         return out
     }
 
-    // MARK: Présence
+    // MARK: Presence
 
     struct PresenceRecord: Codable {
         var bus: String
@@ -345,8 +345,8 @@ public final class TeamService: @unchecked Sendable {
         }
     }
 
-    /// Présence `_membre.<identité>` : à l'activation, toutes les 6 h, au changement de nom ou de version, et quand
-    /// le nombre de cartes change (au plus une fois par demi-heure).
+    /// `_membre.<identité>` presence: on enabling, every 6 h, on a name or version change, and when
+    /// the number of cards changes (at most once every half hour).
     private func publishPresence(settings: TeamSettings, bus c: BusConfig, store: any TeamCardStore, cards: Int, now: Int64, status st: inout Status) {
         let p = TeamPresence(person: c.identity, name: settings.name.isEmpty ? c.identity : settings.name,
                              version: AgtIdentity.version, cards: cards, updatedAt: now)
@@ -361,8 +361,8 @@ public final class TeamService: @unchecked Sendable {
         }
     }
 
-    /// Équipe désactivée : ses cartes et sa présence quittent le seau (au mieux ; le TTL fait le reste si le bus ne
-    /// répond pas). Seulement ses propres clés : jamais `_espace`, jamais la clé d'un autre membre.
+    /// Team disabled: its cards and presence leave the bucket (best effort; the TTL does the rest if the bus does not
+    /// respond). Only its own keys: never `_espace`, never another member's key.
     private func withdrawAll(settings: TeamSettings) throws {
         let rows = try db.read { try Row.fetchAll($0, sql: "SELECT session_id, bus, key FROM team_published") }
         let presence = try presenceRecord()
@@ -382,31 +382,31 @@ public final class TeamService: @unchecked Sendable {
         AgtLog.shared.info("équipe désactivée : \(rows.count) carte(s) et la présence retirées du seau")
     }
 
-    // MARK: Méthodes du démon
+    // MARK: Daemon methods
 
-    /// Ce que serait la carte d'une session, et pourquoi elle ne partirait pas : à relire avant le premier envoi.
+    /// What a session's card would be, and why it would not be sent: to review before the first send.
     public func preview(session id: String, now: Int64 = nowMs()) throws -> (card: TeamCard?, reasons: [String]) {
         let settings = try db.read { try TeamSettings.load($0) }
         guard let i = try db.read({ try TeamCards.inputs($0, now: now, alsoSessions: [id]) }).first(where: { $0.session == id }) else {
-            throw AgtError.notFound("session \(id) inconnue")
+            throw AgtError.notFound(L(format: "unknown session %@", id))
         }
         let c = resolveBus(settings)
         let identity = c?.identity ?? BusService.defaultIdentity
         var reasons: [String] = []
-        if !settings.enabled { reasons.append("l'équipe est désactivée") }
-        if settings.discreet.contains(id) { reasons.append("session discrète") }
-        if !TeamCards.eligible(i, now: now) { reasons.append("session ni vivante ni active depuis 12 h") }
+        if !settings.enabled { reasons.append(L("the team is turned off")) }
+        if settings.discreet.contains(id) { reasons.append(L("discreet session")) }
+        if !TeamCards.eligible(i, now: now) { reasons.append(L("session neither live nor active in the last 12 h")) }
         guard let repo = q.sync(execute: { self.repo(for: i, now: now) }) else {
-            let dirs = i.cwds.isEmpty ? "aucun dossier connu" : i.cwds.joined(separator: ", ")
-            return (nil, reasons + ["dossier hors d'un dépôt git avec remote (\(dirs))"])
+            let dirs = i.cwds.isEmpty ? L("no known folder") : i.cwds.joined(separator: ", ")
+            return (nil, reasons + [L(format: "folder outside a git repository with a remote (%@)", dirs)])
         }
-        let fromSpace = try c.map { try followedRules(try spaceRules(bus: $0), bus: $0, signed: $0.espace != nil, adopt: false).followed } ?? []
+        let fromSpace = try c.map { try followedRules(try spaceRules(bus: $0), bus: $0, signed: $0.space != nil, adopt: false).followed } ?? []
         let rules = TeamRules.effective(space: fromSpace, local: settings.repos)
-        if !TeamRules.follows(repo.remote, rules: rules) { reasons.append("dépôt \(repo.remote) non suivi") }
+        if !TeamRules.follows(repo.remote, rules: rules) { reasons.append(L(format: "repository %@ not tracked", repo.remote)) }
         return (TeamCards.build(i, repo: repo, person: identity, name: settings.name, now: now), reasons)
     }
 
-    /// Dépôts des projets récents (30 jours), pour proposer les règles de l'espace ou ceux à suivre en plus.
+    /// Repositories of recent projects (30 days), to suggest the space's rules or additional ones to follow.
     public func knownRepos(now: Int64 = nowMs()) throws -> [String] {
         let cwds = try db.read { db in
             try String.fetchAll(db, sql: """
@@ -421,27 +421,27 @@ public final class TeamService: @unchecked Sendable {
         return out.sorted()
     }
 
-    /// Bus et seau utilisables pour une action sur l'espace.
+    /// Bus and bucket usable for an action on the space.
     private func target() throws -> (BusConfig, any TeamCardStore) {
         let settings = try db.read { try TeamSettings.load($0) }
         guard let c = resolveBus(settings) else {
-            throw AgtError.refused("aucun bus d'équipe actif : activer le bus dans la vue Fils, puis revenir ici")
+            throw AgtError.refused(L("no active team bus: turn on the bus in the Threads view, then come back here"))
         }
         return (c, try kv(c))
     }
 
-    /// Crée le seau sur le bus choisi (demande explicite de l'utilisateur).
+    /// Creates the bucket on the chosen bus (explicit user request).
     public func createBucket() throws -> BusConfig {
         let (c, store) = try target()
         let (exists, err) = store.bucketState()
         if exists { return c }
-        if let err { throw AgtError.refused("bus \(c.name) injoignable : \(err)") }
+        if let err { throw AgtError.refused(L(format: "bus %@ unreachable: %@", c.name, err)) }
         try store.createBucket()
         AgtLog.shared.info("équipe : seau \(store.bucket) créé sur le bus \(c.name)")
         return c
     }
 
-    /// État de l'espace, lu en direct dans le seau : description, membres, et où en est ce Mac.
+    /// State of the space, read live from the bucket: description, members, and where this Mac stands.
     public func spaceView(now: Int64 = nowMs()) throws -> TeamSpaceView {
         let settings = try db.read { try TeamSettings.load($0) }
         let st = currentStatus()
@@ -449,7 +449,7 @@ public final class TeamService: @unchecked Sendable {
                               me: .init(enabled: settings.enabled, name: settings.name, status: st.state, published: st.published,
                                         localRules: settings.repos, rules: settings.repos))
         guard let c = resolveBus(settings) else {
-            v.detail = settings.bus.map { "bus \($0) introuvable ou inactif" } ?? "aucun bus d'équipe activé"
+            v.detail = settings.bus.map { L(format: "bus %@ not found or inactive", $0) } ?? L("no team bus enabled")
             return v
         }
         v.bus = c.name; v.identity = c.identity; v.bucket = bucketName(c)
@@ -467,13 +467,13 @@ public final class TeamService: @unchecked Sendable {
                     v.state = "pret"; v.space = s
                 } else {
                     v.state = "illisible"
-                    v.detail = "description de l'espace dans un format inconnu (version plus récente de l'app ?)"
+                    v.detail = L("space description in an unknown format (newer version of the app?)")
                 }
             } else {
                 v.state = "sans_espace"
                 if settings.enabled, try db.read({ try TeamSpaceCache.load($0, bus: c.name, bucket: bucketName(c)) }) != nil {
-                    // Elle a expiré : le prochain passage la recrée depuis la copie de ce Mac (`team.space` le lance).
-                    v.detail = "description expirée, recréée au prochain passage depuis la copie de ce Mac"
+                    // It expired: the next pass recreates it from this Mac's copy (`team.space` triggers it).
+                    v.detail = L("description expired, recreated on the next pass from this Mac's copy")
                 }
             }
             let entries = try store.all()
@@ -494,14 +494,14 @@ public final class TeamService: @unchecked Sendable {
         return v
     }
 
-    /// Crée l'espace : le seau s'il manque, puis sa description, par une création conditionnelle (refusée si une
-    /// description existe déjà : on la modifie plutôt).
+    /// Creates the space: the bucket if missing, then its description, through a conditional create (refused if a
+    /// description already exists: edit it instead).
     public func createSpace(name: String, repos: [String], now: Int64 = nowMs()) throws -> (bus: BusConfig, entry: TeamKVEntry) {
         let (n, r) = try TeamSpace.validate(name: name, repos: repos)
         let (c, store) = try target()
         let (exists, err) = store.bucketState()
         if !exists {
-            if let err { throw AgtError.refused("bus \(c.name) injoignable : \(err)") }
+            if let err { throw AgtError.refused(L(format: "bus %@ unreachable: %@", c.name, err)) }
             try store.createBucket()
             AgtLog.shared.info("équipe : seau \(store.bucket) créé sur le bus \(c.name)")
         }
@@ -509,24 +509,24 @@ public final class TeamService: @unchecked Sendable {
         do {
             try store.create(TeamKeys.space, try space.encoded())
         } catch TeamKVError.conflict {
-            throw AgtError.refused("un espace est déjà décrit dans le seau \(store.bucket) du bus \(c.name) : le modifier plutôt")
+            throw AgtError.refused(L(format: "a space is already described in bucket %@ of bus %@: edit it instead", store.bucket, c.name))
         }
-        guard let e = try store.entry(TeamKeys.space) else { throw AgtError.internalError("description de l'espace introuvable juste après sa création") }
+        guard let e = try store.entry(TeamKeys.space) else { throw AgtError.internalError(L("space description not found right after it was created")) }
         try remember(e, bus: c)
         try accept(r, bus: c)
         AgtLog.shared.info("équipe : espace « \(n) » créé sur le bus \(c.name), \(r.count) règle(s)")
         return (c, e)
     }
 
-    /// Modifie le nom ou les règles, par une écriture conditionnelle sur la révision lue. `edition` : celle que
-    /// l'utilisateur avait sous les yeux ; si l'espace a été modifié depuis, la modification est refusée.
+    /// Edits the name or the rules, through a conditional write on the revision read. `edition`: the one
+    /// the user had in front of them; if the space was modified since, the edit is refused.
     public func updateSpace(name: String?, repos: [String]?, edition: Int?, now: Int64 = nowMs()) throws -> (bus: BusConfig, entry: TeamKVEntry) {
         let (c, store) = try target()
         guard let e = try store.entry(TeamKeys.space) else {
-            throw AgtError.notFound("aucun espace décrit dans le seau \(store.bucket) du bus \(c.name) : le créer d'abord")
+            throw AgtError.notFound(L(format: "no space described in bucket %@ of bus %@: create it first", store.bucket, c.name))
         }
         guard var s = TeamSpace.decode(e.value) else {
-            throw AgtError.refused("description de l'espace dans un format inconnu (version plus récente de l'app ?) : rien n'est modifié")
+            throw AgtError.refused(L("space description in an unknown format (newer version of the app?): nothing is changed"))
         }
         if let edition, edition != s.edition { throw Self.conflict(s) }
         let (n, r) = try TeamSpace.validate(name: name ?? s.name, repos: repos ?? s.repos)
@@ -537,7 +537,7 @@ public final class TeamService: @unchecked Sendable {
         } catch TeamKVError.conflict {
             throw Self.conflict(try store.entry(TeamKeys.space).flatMap { TeamSpace.decode($0.value) })
         }
-        guard let ne = try store.entry(TeamKeys.space) else { throw AgtError.internalError("description de l'espace introuvable juste après sa modification") }
+        guard let ne = try store.entry(TeamKeys.space) else { throw AgtError.internalError(L("space description not found right after it was changed")) }
         try remember(ne, bus: c)
         try accept(r, bus: c)
         AgtLog.shared.info("équipe : espace « \(n) » modifié (édition \(s.edition)), \(r.count) règle(s)")
@@ -545,15 +545,15 @@ public final class TeamService: @unchecked Sendable {
     }
 
     static func conflict(_ latest: TeamSpace?) -> AgtError {
-        guard let s = latest else { return AgtError("conflit", "l'espace a changé entre-temps : le relire et recommencer") }
-        return AgtError("conflit", "l'espace a été modifié entre-temps par \(s.updatedBy) (édition \(s.edition)) : le relire et recommencer")
+        guard let s = latest else { return AgtError("conflict", L("the space changed in the meantime: reread it and try again")) }
+        return AgtError("conflict", L(format: "the space was changed in the meantime by %@ (edition %lld): reread it and try again", s.updatedBy, s.edition))
     }
 
-    /// « Vérifier l'accès » : écriture, relecture et purge de `_verif.<identité>`, et configuration du seau.
+    /// "Check access": write, read back and purge `_verif.<identité>`, and bucket configuration.
     public func checkAccess() throws -> (bus: BusConfig, check: TeamAccessCheck) {
         let (c, store) = try target()
         let (exists, err) = store.bucketState()
-        guard exists else { throw AgtError.refused(err.map { "bus \(c.name) injoignable : \($0)" } ?? "seau \(store.bucket) absent du bus \(c.name)") }
+        guard exists else { throw AgtError.refused(err.map { L(format: "bus %@ unreachable: %@", c.name, $0) } ?? L(format: "bucket %@ missing from bus %@", store.bucket, c.name)) }
         return (c, store.checkAccess(identity: c.identity))
     }
 }

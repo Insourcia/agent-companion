@@ -5,103 +5,103 @@ import ServiceManagement
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Volets des Réglages, rangés par thème dans une barre latérale, comme Réglages Système. Neuf onglets dans une
-/// fenêtre de 640 points débordaient et ne disaient pas ce qui va ensemble. La clé enregistrée (`settingsTab`)
-/// reste celle des anciens onglets, et les noms ceux que citent le README et la doc (« Réglages › Profils »).
+/// Settings panes, grouped by topic in a sidebar, like System Settings. Nine tabs in a
+/// 640-point window overflowed and did not say what goes together. The stored key (`settingsTab`)
+/// stays that of the former tabs, and the names those cited by the README and the docs ("Réglages › Profils").
 enum SettingsPane: String, CaseIterable, Identifiable {
-    case apparence, profils, hibernation, terminal, notifications, llm, projets, integrations, equipe, demon, misesajour
+    case appearance = "apparence", profiles = "profils", hibernation, terminal, notifications, llm, projects = "projets", integrations, team = "equipe", daemon = "demon", updates = "misesajour"
     var id: String { rawValue }
 
     enum Group: CaseIterable {
-        case general, sessions, analyses, collaboration, systeme
+        case general, sessions, analyses, collaboration, system
         var title: LocalizedStringKey? {
             switch self {
             case .general: nil
             case .sessions: "Sessions"
             case .analyses: "Analyses"
             case .collaboration: "Collaboration"
-            case .systeme: "Système"
+            case .system: "System"
             }
         }
     }
 
     var group: Group {
         switch self {
-        case .apparence, .profils: .general
+        case .appearance, .profiles: .general
         case .hibernation, .terminal, .notifications: .sessions
-        case .llm, .projets: .analyses
-        case .integrations, .equipe: .collaboration
-        case .demon, .misesajour: .systeme
+        case .llm, .projects: .analyses
+        case .integrations, .team: .collaboration
+        case .daemon, .updates: .system
         }
     }
 
     var label: String {
         switch self {
-        case .apparence: L("Apparence")
-        case .profils: L("Profils")
+        case .appearance: L("Appearance")
+        case .profiles: L("Profiles")
         case .hibernation: L("Hibernation")
         case .terminal: L("Terminal")
         case .notifications: L("Notifications")
-        case .llm: L("Moteur LLM")
-        case .projets: L("Projets")
-        case .integrations: L("Intégrations")
-        case .equipe: L("Équipe")
-        case .demon: L("Démon")
-        case .misesajour: L("Mises à jour")
+        case .llm: L("LLM engine")
+        case .projects: L("Projects")
+        case .integrations: L("Integrations")
+        case .team: L("Team")
+        case .daemon: L("Daemon")
+        case .updates: L("Updates")
         }
     }
 
     var symbol: String {
         switch self {
-        case .apparence: "paintpalette.fill"
-        case .profils: "person.2.fill"
+        case .appearance: "paintpalette.fill"
+        case .profiles: "person.2.fill"
         case .hibernation: "moon.zzz.fill"
         case .terminal: "terminal.fill"
         case .notifications: "bell.badge.fill"
         case .llm: "sparkles"
-        case .projets: "folder.fill"
+        case .projects: "folder.fill"
         case .integrations: "puzzlepiece.extension.fill"
-        case .equipe: "person.3.fill"
-        case .demon: "gearshape.2.fill"
-        case .misesajour: "arrow.down.circle.fill"
+        case .team: "person.3.fill"
+        case .daemon: "gearshape.2.fill"
+        case .updates: "arrow.down.circle.fill"
         }
     }
 
-    /// Couleur de la tuile : fixe, comme dans Réglages Système, quel que soit le thème.
+    /// Tile color: fixed, as in System Settings, whatever the theme.
     var tint: Color {
         switch self {
-        case .apparence: .indigo
-        case .profils: .blue
+        case .appearance: .indigo
+        case .profiles: .blue
         case .hibernation: .purple
         case .terminal: Color(white: 0.28)
         case .notifications: .red
         case .llm: .orange
-        case .projets: .teal
+        case .projects: .teal
         case .integrations: .cyan
-        case .equipe: .green
-        case .demon: .gray
-        case .misesajour: .mint
+        case .team: .green
+        case .daemon: .gray
+        case .updates: .mint
         }
     }
 
-    /// Ce que la recherche de la barre latérale trouve dans ce volet, en français et en anglais.
+    /// What the sidebar search finds in this pane, in French and in English.
     var keywords: String {
         switch self {
-        case .apparence: "thème graphite braise clair sombre système densité liste barre des menus icône raccourci global theme dark light density menu bar hotkey shortcut"
-        case .profils: "compte claude profil dossier libellé statusline jeton relevé quotas fonction shell zshrc partager configuration ajouter nouvelles sessions account profile token share"
+        case .appearance: "thème graphite braise clair sombre système densité liste barre des menus icône raccourci global theme dark light density menu bar hotkey shortcut"
+        case .profiles: "compte claude profil dossier libellé statusline jeton relevé quotas fonction shell zshrc partager configuration ajouter nouvelles sessions account profile token share"
         case .hibernation: "veille endormir mémoire budget pression ram inactivité récentes réactivité observer sleep memory pressure idle"
         case .terminal: "iterm iterm2 terminal onglet fenêtre autorisation automatisation applescript tab window permission"
         case .notifications: "notification bannière hook hooks permission tour fini inactivité doublon settings.json claude code alert banner turn idle duplicate"
         case .llm: "fournisseur clé api openrouter anthropic openai claude -p routage chaîne modèle journal titre plafond tâche de fond provider key routing model"
-        case .projets: "projet fournisseurs autorisés restriction client project providers"
+        case .projects: "projet fournisseurs autorisés restriction client project providers"
         case .integrations: "notion intégration miroir base jeton journal résumé points ouverts disposition iterm rétrospective envoi destination integration mirror database token export webhook home assistant n8n node-red zapier événements events signature"
-        case .equipe: "équipe espace serveur e-mail code invitation lien rejoindre inviter membres empreinte clé de secours kit appareil mac même sujet cartes messages bus dépôts collègue team space server invite link join members fingerprint cards"
-        case .demon: "démon daemon index réindexer diagnostic signature base version schéma erreurs transcript reindex"
-        case .misesajour: "mise à jour version build sparkle télécharger installer automatique nouvelle version flux update download install automatic feed"
+        case .team: "équipe espace serveur e-mail code invitation lien rejoindre inviter membres empreinte clé de secours kit appareil mac même sujet cartes messages bus dépôts collègue team space server invite link join members fingerprint cards"
+        case .daemon: "démon daemon index réindexer diagnostic signature base version schéma erreurs transcript reindex"
+        case .updates: "mise à jour version build sparkle télécharger installer automatique nouvelle version flux update download install automatic feed"
         }
     }
 
-    /// Tous les mots tapés se trouvent dans le nom ou les mots du volet, sans tenir compte des accents ni de la casse.
+    /// Every typed word is found in the pane's name or words, ignoring accents and case.
     func matches(_ query: String) -> Bool {
         let fold = { (s: String) in s.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil) }
         let hay = fold(label + " " + keywords)
@@ -109,12 +109,12 @@ enum SettingsPane: String, CaseIterable, Identifiable {
     }
 }
 
-/// Réglages (document UX §4.8) : barre latérale de volets groupés, avec recherche, et le volet choisi à droite.
+/// Settings (UX document §4.8): sidebar of grouped panes, with search, and the selected pane on the right.
 struct SettingsView: View {
-    @AppStorage("settingsTab") private var tab = SettingsPane.apparence.rawValue
+    @AppStorage("settingsTab") private var tab = SettingsPane.appearance.rawValue
     @State private var query = ""
 
-    var pane: SettingsPane { SettingsPane(rawValue: tab == "espace" ? "equipe" : tab == "destinations" ? "integrations" : tab) ?? .apparence }
+    var pane: SettingsPane { SettingsPane(rawValue: tab == "espace" ? "equipe" : tab == "destinations" ? "integrations" : tab) ?? .appearance }
     var found: [SettingsPane] { query.isEmpty ? SettingsPane.allCases : SettingsPane.allCases.filter { $0.matches(query) } }
 
     var body: some View {
@@ -131,11 +131,11 @@ struct SettingsView: View {
                     }
                 }
                 if found.isEmpty {
-                    Text("Aucun réglage ne correspond.").font(Typo.secondary).foregroundStyle(.secondary)
+                    Text("No setting matches.").font(Typo.secondary).foregroundStyle(.secondary)
                 }
             }
-            .searchable(text: $query, placement: .sidebar, prompt: Text("Rechercher"))
-            // La recherche montre tout de suite le premier volet trouvé, comme Réglages Système.
+            .searchable(text: $query, placement: .sidebar, prompt: Text("Search"))
+            // The search immediately shows the first matching pane, like System Settings.
             .onChange(of: query) { _, _ in
                 if !query.isEmpty, !found.contains(pane), let first = found.first { tab = first.rawValue }
             }
@@ -151,24 +151,24 @@ struct SettingsView: View {
 
     @ViewBuilder func detail(_ p: SettingsPane) -> some View {
         switch p {
-        case .apparence: AppearanceSettings()
-        case .profils: ProfilesSettings()
+        case .appearance: AppearanceSettings()
+        case .profiles: ProfilesSettings()
         case .hibernation: HibernationSettings()
         case .terminal: TerminalSettings()
         case .notifications: NotificationSettings()
         case .llm: LLMSettings()
-        case .projets: ProjectsSettings()
+        case .projects: ProjectsSettings()
         case .integrations: DestinationsSettings()
-        case .equipe: EquipeView()
-        case .demon: DaemonSettings()
-        case .misesajour: UpdateSettings()
+        case .team: TeamView()
+        case .daemon: DaemonSettings()
+        case .updates: UpdateSettings()
         }
     }
 }
 
-/// Garde la barre latérale des Réglages ouverte. La scène Settings n'a pas de barre d'outils, donc pas de bouton
-/// pour la rouvrir si on la repliait en tirant le séparateur : `toolbar(removing: .sidebarToggle)` laisse le repli
-/// permis (mesuré sur macOS 15). On le coupe sur le contrôleur AppKit qui porte le `NavigationSplitView`.
+/// Keeps the Settings sidebar open. The Settings scene has no toolbar, hence no button
+/// to reopen it if it were collapsed by dragging the divider: `toolbar(removing: .sidebarToggle)` still allows
+/// collapsing (measured on macOS 15). We disable it on the AppKit controller that hosts the `NavigationSplitView`.
 private struct SidebarLock: NSViewRepresentable {
     func makeNSView(context: Context) -> NSView { Probe() }
     func updateNSView(_ nsView: NSView, context: Context) {}
@@ -196,7 +196,7 @@ private struct SidebarLock: NSViewRepresentable {
     }
 }
 
-/// Entrée de la barre latérale : le symbole blanc sur une tuile de couleur, puis le nom.
+/// Sidebar entry: the white symbol on a colored tile, then the name.
 struct SettingsSidebarRow: View {
     let pane: SettingsPane
     var body: some View {
@@ -213,7 +213,7 @@ struct SettingsSidebarRow: View {
     }
 }
 
-/// Retour d'une action des Réglages : réussite ou échec.
+/// Feedback of a Settings action: success or failure.
 struct SettingsMessage: Equatable {
     var text: String
     var failed = false
@@ -221,8 +221,8 @@ struct SettingsMessage: Equatable {
     static func failure(_ t: String) -> SettingsMessage { SettingsMessage(text: t, failed: true) }
 }
 
-/// Le retour d'une action s'affiche en bas du volet, là où l'œil le voit : écrit à la fin d'un formulaire long,
-/// il tombait hors de vue de l'action qui l'avait produit.
+/// An action's feedback shows at the bottom of the pane, where the eye sees it: written at the end of a long form,
+/// it fell out of view of the action that produced it.
 struct SettingsToast: ViewModifier {
     @Environment(\.theme) private var theme
     @Binding var message: SettingsMessage?
@@ -237,7 +237,7 @@ struct SettingsToast: ViewModifier {
                         Text(m.text).font(Typo.secondary).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                         Spacer(minLength: 4)
                         Button { message = nil } label: { Image(systemName: "xmark").font(.system(size: 10, weight: .semibold)) }
-                            .buttonStyle(.borderless).help("Fermer").accessibilityLabel("Fermer")
+                            .buttonStyle(.borderless).help("Close").accessibilityLabel("Close")
                     }
                     .padding(.horizontal, 12).padding(.vertical, 9)
                     .frame(maxWidth: 560)
@@ -247,7 +247,7 @@ struct SettingsToast: ViewModifier {
                     .padding(14)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
                     .accessibilityElement(children: .combine)
-                    // Une réussite s'efface seule ; un échec reste jusqu'à ce qu'on le ferme.
+                    // A success clears itself; a failure stays until dismissed.
                     .task(id: m) {
                         guard !m.failed else { return }
                         try? await Task.sleep(for: .seconds(6))
@@ -263,8 +263,8 @@ extension View {
     func settingsToast(_ message: Binding<SettingsMessage?>) -> some View { modifier(SettingsToast(message: message)) }
 }
 
-/// Aide sous une section des Réglages. Sur macOS, le pied d'une section groupée est aligné à droite (la place des
-/// boutons) et en texte courant : l'aide passe à gauche, en petit et en gris, comme dans Réglages Système.
+/// Help under a Settings section. On macOS, the footer of a grouped section is right-aligned (where buttons
+/// go) and in body text: the help moves to the left, small and gray, as in System Settings.
 struct SettingsNote<Content: View>: View {
     @ViewBuilder let content: () -> Content
     var body: some View {
@@ -275,7 +275,7 @@ struct SettingsNote<Content: View>: View {
     }
 }
 
-/// Titre d'une section des Réglages suivi d'une phrase qui dit à quoi sert la section.
+/// Title of a Settings section followed by a sentence saying what the section is for.
 struct SectionHeading: View {
     let title: LocalizedStringKey
     let subtitle: LocalizedStringKey
@@ -301,36 +301,36 @@ struct AppearanceSettings: View {
         Form {
             Section {
                 ThemePicker(selection: $themeChoice, darkTheme: darkTheme)
-                if themeChoice == ThemeChoice.systeme.rawValue {
-                    Picker("Thème sombre", selection: $darkTheme) {
-                        ForEach(ThemeChoice.allCases.filter { $0 != .systeme && $0 != .clair }) { Text($0.label).tag($0.rawValue) }
+                if themeChoice == ThemeChoice.system.rawValue {
+                    Picker("Dark theme", selection: $darkTheme) {
+                        ForEach(ThemeChoice.allCases.filter { $0 != .system && $0 != .light }) { Text($0.label).tag($0.rawValue) }
                     }
                     .pickerStyle(.segmented)
                 }
             } header: {
-                Text("Thème")
+                Text("Theme")
             } footer: {
                 SettingsNote {
-                    if themeChoice == ThemeChoice.systeme.rawValue {
-                        Text("Système suit l'apparence de macOS : Clair quand elle est claire, le thème sombre choisi quand elle est sombre.")
+                    if themeChoice == ThemeChoice.system.rawValue {
+                        Text("System follows the macOS appearance: Light when it is light, the chosen dark theme when it is dark.")
                     }
                 }
             }
-            Section("Liste des sessions") {
-                Picker("Densité", selection: $density) {
-                    Text("Compacte").tag("compacte"); Text("Confortable").tag("confortable")
+            Section("Session list") {
+                Picker("Density", selection: $density) {
+                    Text("Compact").tag("compacte"); Text("Comfortable").tag("confortable")
                 }
                 .pickerStyle(.segmented)
             }
             Section {
-                Toggle("Icône dans la barre des menus", isOn: $menuBar)
-                Toggle("Raccourci global ⌃⌥Espace", isOn: $hotKey)
+                Toggle("Icon in the menu bar", isOn: $menuBar)
+                Toggle("Global shortcut ⌃⌥Space", isOn: $hotKey)
                     .onChange(of: hotKey) { _, on in HotKey.shared.setEnabled(on) }
             } header: {
-                Text("Accès rapide")
+                Text("Quick access")
             } footer: {
                 SettingsNote {
-                    Text("Le raccourci global met Agent Companion au premier plan, le champ de filtre prêt.")
+                    Text("The global shortcut brings Agent Companion to the front, with the filter field ready.")
                 }
             }
         }
@@ -338,8 +338,8 @@ struct AppearanceSettings: View {
     }
 }
 
-/// Choix du thème par aperçus : une fenêtre miniature dessinée avec les jetons de chaque thème. « Système » montre
-/// le thème clair et le thème sombre choisi, coupés en biais.
+/// Theme picker with previews: a miniature window drawn with each theme's tokens. "Système" shows
+/// the light theme and the chosen dark theme, split diagonally.
 struct ThemePicker: View {
     @Binding var selection: String
     let darkTheme: String
@@ -362,7 +362,7 @@ struct ThemePicker: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(L(format: "Thème %@", c.label))
+                .accessibilityLabel(L(format: "%@ theme", c.label))
                 .accessibilityAddTraits(on ? .isSelected : [])
             }
         }
@@ -372,20 +372,20 @@ struct ThemePicker: View {
 
     @ViewBuilder func preview(_ c: ThemeChoice) -> some View {
         switch c {
-        case .systeme:
+        case .system:
             ZStack {
-                MiniWindow(theme: .clair)
-                MiniWindow(theme: darkTheme == ThemeChoice.braise.rawValue ? .braise : .graphite)
+                MiniWindow(theme: .light)
+                MiniWindow(theme: darkTheme == ThemeChoice.ember.rawValue ? .ember : .graphite)
                     .mask(DiagonalHalf())
             }
         case .graphite: MiniWindow(theme: .graphite)
-        case .braise: MiniWindow(theme: .braise)
-        case .clair: MiniWindow(theme: .clair)
+        case .ember: MiniWindow(theme: .ember)
+        case .light: MiniWindow(theme: .light)
         }
     }
 }
 
-/// Fenêtre miniature : barre latérale, lignes de liste, une carte avec son bouton d'action.
+/// Miniature window: sidebar, list rows, a card with its action button.
 private struct MiniWindow: View {
     let theme: Theme
     var body: some View {
@@ -420,7 +420,7 @@ private struct MiniWindow: View {
     }
 }
 
-/// Moitié inférieure droite d'un rectangle, coupée en diagonale.
+/// Lower-right half of a rectangle, cut diagonally.
 private struct DiagonalHalf: Shape {
     func path(in r: CGRect) -> Path {
         Path { p in
@@ -432,8 +432,8 @@ private struct DiagonalHalf: Shape {
     }
 }
 
-/// Réglages › Profils : les comptes suivis d'abord, chacun sous son nom (le chemin du dossier en second), puis
-/// l'ajout d'un compte (une feuille), les dossiers non suivis regroupés, et le relevé des quotas.
+/// Settings › Profiles: tracked accounts first, each under its name (folder path second), then
+/// adding an account (a sheet), untracked folders grouped together, and quota sampling.
 struct ProfilesSettings: View {
     @EnvironmentObject var model: AppModel
     @State private var labels: [Int64: String] = [:]
@@ -441,7 +441,7 @@ struct ProfilesSettings: View {
     @State private var shellInstalled = false
     @State private var message: SettingsMessage?
     @State private var direct = false
-    /// Notification « compte de nouveau disponible » (`quota.recovery.enabled`, activée par défaut).
+    /// "compte de nouveau disponible" notification (`quota.recovery.enabled`, on by default).
     @State private var recovery = true
     @State private var shellConflict: String?
     @State private var addingAccount = false
@@ -467,35 +467,35 @@ struct ProfilesSettings: View {
         })
     }
 
-    /// Spec multi-comptes : profil des nouvelles sessions et fonction claude du shell.
+    /// Multi-account spec: profile for new sessions and the shell's claude function.
     private var newSessions: some View {
-        Section("Nouvelles sessions") {
-            Picker("Profil utilisé", selection: Binding(get: { pinned ?? -1 }, set: { v in
+        Section("New sessions") {
+            Picker("Profile used", selection: Binding(get: { pinned ?? -1 }, set: { v in
                 pinned = v < 0 ? nil : v
                 Task { await model.act("profiles.pin", v < 0 ? [:] : ["id": .int(v)], onRefused: { message = .failure($0) }) }
             })) {
-                Text("Automatique : le plus de marge").tag(Int64(-1))
+                Text("Automatic: the most headroom").tag(Int64(-1))
                 ForEach(claudeProfiles.filter(\.enabled), id: \.id) { p in Text(p.displayLabel).tag(p.id) }
             }
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Fonction claude du shell")
-                    Text(shellInstalled ? "Installée dans \(Format.path(rc)) : claude part sur ce profil, sauf si CLAUDE_CONFIG_DIR est déjà posé."
-                                        : "Fait partir claude sur ce profil. Ajoute un bloc à \(Format.path(rc)), retiré d'un clic.")
+                    Text("Shell claude function")
+                    Text(shellInstalled ? "Installed in \(Format.path(rc)): claude starts on this profile, unless CLAUDE_CONFIG_DIR is already set."
+                                        : "Makes claude start on this profile. Adds a block to \(Format.path(rc)), removed in one click.")
                         .font(Typo.secondary).foregroundStyle(.secondary)
                     if !shellInstalled, let line = shellConflict {
-                        Label("\((rc as NSString).lastPathComponent) définit déjà sa propre commande claude (« \(line) ») : l'installer la remplacerait.",
+                        Label("\((rc as NSString).lastPathComponent) already defines its own claude command (“\(line)”): installing would replace it.",
                               systemImage: "exclamationmark.triangle.fill")
                             .font(Typo.secondary).foregroundStyle(.orange)
                     }
                 }
                 Spacer()
-                Button(shellInstalled ? "Retirer" : "Installer") {
+                Button(shellInstalled ? "Remove" : "Install") {
                     do {
                         if shellInstalled { try ShellHook.uninstall(rc: rc) } else { try ShellHook.install(rc: rc, agco: agco) }
-                        message = .ok(shellInstalled ? L("Fonction retirée. Les terminaux déjà ouverts la gardent jusqu'à leur fermeture.")
-                                                     : L("Fonction installée : elle vaut pour les nouveaux terminaux."))
-                    } catch { message = .failure(L(format: "Échec : %@", "\(error)")) }
+                        message = .ok(shellInstalled ? L("Function removed. Terminals already open keep it until they close.")
+                                                     : L("Function installed: it applies to new terminals."))
+                    } catch { message = .failure(L(format: "Failed: %@", "\(error)")) }
                     load()
                 }
                 .disabled(!shellInstalled && shellConflict != nil)
@@ -503,25 +503,25 @@ struct ProfilesSettings: View {
         }
     }
 
-    /// Un compte suivi : son nom en titre, son offre et son dossier à côté, puis ses réglages.
+    /// A tracked account: its name as title, its plan and folder next to it, then its settings.
     private func trackedSection(_ p: ProfileRow) -> some View {
         let card = model.quotaCards.first(where: { $0.profileID == p.id })
         return Section {
-            Toggle("Suivre ce profil", isOn: follow(p))
-            TextField("Libellé", text: Binding(get: { labels[p.id] ?? p.label ?? "" }, set: { labels[p.id] = $0 }),
+            Toggle("Follow this profile", isOn: follow(p))
+            TextField("Label", text: Binding(get: { labels[p.id] ?? p.label ?? "" }, set: { labels[p.id] = $0 }),
                       prompt: Text((p.configDir as NSString).lastPathComponent))
                 .onSubmit {
                     let l = labels[p.id] ?? ""
                     Task {
                         if await model.act("profiles.set", ["id": .int(p.id), "label": .string(l)], onRefused: { message = .failure($0) }) != nil {
-                            message = .ok(L("Libellé enregistré."))
+                            message = .ok(L("Label saved."))
                         }
                     }
                 }
             if let line = card?.accountLine {
-                LabeledContent("Compte", value: line)
+                LabeledContent("Account", value: line)
             } else if p.agent == "claude-code" && p.accountUUID == nil {
-                LabeledContent("Compte") { Text("Aucun compte connecté dans ce dossier").foregroundStyle(.secondary) }
+                LabeledContent("Account") { Text("No account signed in in this folder").foregroundStyle(.secondary) }
             }
             if let card { StatuslineRow(card: card) }
             LabeledContent("Configuration") { shareMenu(p) }
@@ -542,22 +542,22 @@ struct ProfilesSettings: View {
         Form {
             if model.profiles.isEmpty {
                 Section {
-                    Text("Aucun profil Claude Code détecté. Le démon cherche ~/.claude, ~/.claude-* et les CLAUDE_CONFIG_DIR des sessions vues.")
+                    Text("No Claude Code profile detected. The daemon looks in ~/.claude, ~/.claude-* and the CLAUDE_CONFIG_DIR of the sessions seen.")
                 }
             }
             if !UserDefaults.standard.bool(forKey: "profilesChosen") && model.profiles.count > 1 {
                 Section {
-                    Label("Premier lancement : choisis plus bas les profils à suivre. Les autres restent ignorés, sans rien lire.", systemImage: "hand.point.down")
+                    Label("First launch: choose below the profiles to follow. The others are ignored, with nothing read.", systemImage: "hand.point.down")
                 }
             }
             newSessions
             ForEach(tracked, id: \.id) { trackedSection($0) }
             Section {
-                Button { addingAccount = true } label: { Label("Ajouter un compte Claude…", systemImage: "plus.circle") }
+                Button { addingAccount = true } label: { Label("Add a Claude account…", systemImage: "plus.circle") }
                     .buttonStyle(.borderless)
             } footer: {
                 SettingsNote {
-                    Text("Crée un dossier ~/.claude-<nom>, y partage la configuration d'un profil existant, puis ouvre un onglet du terminal pour s'y connecter avec l'autre compte.")
+                    Text("Creates a ~/.claude-<name> folder, shares an existing profile's configuration into it, then opens a terminal tab to sign in there with the other account.")
                 }
             }
             if !others.isEmpty {
@@ -566,34 +566,34 @@ struct ProfilesSettings: View {
                         Toggle(isOn: follow(p)) {
                             VStack(alignment: .leading, spacing: 2) {
                                 Text(p.displayLabel)
-                                Text("\(Format.path(p.configDir)) · \(p.accountEmail ?? L("aucun compte connecté"))")
+                                Text("\(Format.path(p.configDir)) · \(p.accountEmail ?? L("no account signed in"))")
                                     .font(Typo.secondary).foregroundStyle(.secondary)
                             }
                         }
                     }
                 } header: {
-                    Text("Autres dossiers, non suivis")
+                    Text("Other folders, not followed")
                 } footer: {
                     SettingsNote {
-                        Text("Un dossier non suivi n'est jamais lu : ni ses sessions, ni ses quotas.")
+                        Text("A folder that is not followed is never read: neither its sessions nor its quotas.")
                     }
                 }
             }
             Section {
-                Toggle("Relevé direct par le jeton de Claude Code", isOn: Binding(get: { direct }, set: { on in
+                Toggle("Direct reading with Claude Code's token", isOn: Binding(get: { direct }, set: { on in
                     direct = on
                     Task { await model.act("quota.direct", ["enabled": .bool(on)], onRefused: { message = .failure($0) }); model.refreshQuotas() }
                 }))
-                Toggle("Prévenir quand un compte épuisé redevient disponible", isOn: Binding(get: { recovery }, set: { on in
+                Toggle("Notify me when a used-up account is available again", isOn: Binding(get: { recovery }, set: { on in
                     recovery = on
                     Task { await model.act("settings.set", ["key": "quota.recovery.enabled", "value": .bool(on)], onRefused: { message = .failure($0) }) }
                 }))
-                .help("Une notification à la réinitialisation d'une limite atteinte. Aucune session n'est basculée seule vers un autre compte.")
+                .help("A notification when a reached limit resets. No session is ever switched to another account on its own.")
             } header: {
-                Text("Relevé des quotas")
+                Text("Quota reading")
             } footer: {
                 SettingsNote {
-                    Text("Toutes les 5 minutes, avec le jeton de Claude Code. Coupé, les quotas arrivent par la statusline, à chaque réponse.")
+                    Text("Every 5 minutes, with Claude Code's token. When off, quotas arrive through the statusline, with each reply.")
                 }
             }
         }
@@ -605,17 +605,17 @@ struct ProfilesSettings: View {
         .settingsToast($message)
     }
 
-    /// Partage vers `p` de la configuration d'un autre profil (spec multi-comptes, étape 3).
+    /// Sharing another profile's configuration into `p` (multi-account spec, step 3).
     private func shareMenu(_ p: ProfileRow) -> some View {
-        Menu("Partager depuis…") {
+        Menu("Share from…") {
             ForEach(claudeProfiles.filter { $0.id != p.id }, id: \.id) { src in
                 Button(src.displayLabel) {
                     Task {
                         if let r = await model.act("profiles.share", ["from": .int(src.id), "to": .int(p.id)], onRefused: { message = .failure($0) }) {
                             let linked = r["report"]?["linked"]?.stringArray ?? []
                             let mcp = r["report"]?["mcp_added"]?.stringArray ?? []
-                            message = .ok("\(src.displayLabel) → \(p.displayLabel) : \(linked.isEmpty ? L("rien de nouveau à lier") : L(format: "liés : %@", linked.joined(separator: ", ")))"
-                                + (mcp.isEmpty ? "" : " · " + L(format: "MCP ajoutés : %@", mcp.joined(separator: ", ")))
+                            message = .ok(L(format: "%@ → %@: %@", src.displayLabel, p.displayLabel, linked.isEmpty ? L("nothing new to link") : L(format: "linked: %@", linked.joined(separator: ", ")))
+                                + (mcp.isEmpty ? "" : " · " + L(format: "MCP added: %@", mcp.joined(separator: ", ")))
                                 + (r["mcp_skipped"]?.stringValue.map { " · \($0)" } ?? ""))
                         }
                     }
@@ -626,9 +626,9 @@ struct ProfilesSettings: View {
     }
 }
 
-/// Ajout d'un compte Claude (spec multi-comptes, étape 2) : un dossier `~/.claude-<nom>`, la configuration partagée
-/// depuis un profil, puis un onglet du terminal pour s'y connecter. Rare : une feuille plutôt qu'un formulaire
-/// toujours ouvert en tête des Réglages.
+/// Adding a Claude account (multi-account spec, step 2): a `~/.claude-<nom>` folder, configuration shared
+/// from a profile, then a terminal tab to log in. Rare: a sheet rather than a form always
+/// open at the top of Settings.
 struct AddAccountSheet: View {
     @EnvironmentObject var model: AppModel
     @Environment(\.dismiss) private var dismiss
@@ -642,21 +642,21 @@ struct AddAccountSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             VStack(alignment: .leading, spacing: 4) {
-                Text("Ajouter un compte Claude").font(Typo.viewTitle)
-                Text("Un dossier par compte : chacun garde sa connexion, la configuration est partagée.")
+                Text("Add a Claude account").font(Typo.viewTitle)
+                Text("One folder per account: each keeps its sign-in, the configuration is shared.")
                     .font(Typo.secondary).foregroundStyle(.secondary)
             }
             .padding([.horizontal, .top], 20)
             Form {
                 Section {
-                    TextField("Nom (dossier ~/.claude-<nom>)", text: $newName, prompt: Text("travail"))
-                    Picker("Partager la configuration de", selection: Binding(get: { shareFrom ?? -1 }, set: { shareFrom = $0 < 0 ? nil : $0 })) {
-                        Text("Aucun profil").tag(Int64(-1))
+                    TextField("Name (folder ~/.claude-<name>)", text: $newName, prompt: Text("work"))
+                    Picker("Share the configuration of", selection: Binding(get: { shareFrom ?? -1 }, set: { shareFrom = $0 < 0 ? nil : $0 })) {
+                        Text("No profile").tag(Int64(-1))
                         ForEach(profiles, id: \.id) { p in Text(p.displayLabel).tag(p.id) }
                     }
                 } footer: {
                     SettingsNote {
-                        Text("Skills, agents, commandes, CLAUDE.md et mémoire des projets sont partagés par lien ; settings.json est copié ; les serveurs MCP manquants sont ajoutés. Rien n'est écrasé.")
+                        Text("Skills, agents, commands, CLAUDE.md and project memory are shared by link; settings.json is copied; missing MCP servers are added. Nothing is overwritten.")
                     }
                 }
             }
@@ -671,8 +671,8 @@ struct AddAccountSheet: View {
                     Text("~/.claude-\(preview)").font(Typo.mono).foregroundStyle(.secondary)
                 }
                 Spacer()
-                Button("Annuler", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
-                Button(working ? "Création…" : "Créer et se connecter") { create() }
+                Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
+                Button(working ? "Creating…" : "Create and sign in") { create() }
                     .keyboardShortcut(.defaultAction)
                     .disabled(ProfileSetup.sanitize(newName) == nil || working)
             }
@@ -689,7 +689,7 @@ struct AddAccountSheet: View {
         refused = nil
         Task {
             if let r = await model.act("profiles.add", params, onRefused: { refused = $0 }) {
-                done(.ok(L(format: "Profil %@ créé. Un onglet du terminal est ouvert : connecte-toi avec l'autre compte quand Claude Code le propose.", r["label"]?.stringValue ?? newName)))
+                done(.ok(L(format: "Profile %@ created. A terminal tab is open: sign in with the other account when Claude Code asks.", r["label"]?.stringValue ?? newName)))
                 dismiss()
             }
             working = false
@@ -697,7 +697,7 @@ struct AddAccountSheet: View {
     }
 }
 
-/// Second canal de quotas, installé seulement sur action explicite. Le relevé par jeton est la source de départ.
+/// Second quota channel, installed only on explicit action. Token sampling is the default source.
 struct StatuslineRow: View {
     @EnvironmentObject var model: AppModel
     let card: QuotaCardData
@@ -707,34 +707,34 @@ struct StatuslineRow: View {
     var body: some View {
         HStack {
             VStack(alignment: .leading, spacing: 2) {
-                Text("Relevé de quotas par la statusline")
+                Text("Quota reading through the statusline")
                 Text(card.statusline
-                     ? "Installé : la statusline d'origine s'affiche toujours, derrière le relevé."
-                     : "Second canal, si le relevé par jeton s'arrête. Ajoute un relais dans settings.json de ce profil, qui garde ta statusline (copie de sauvegarde gardée). Les quotas arrivent alors à chaque réponse de Claude Code.")
+                     ? "Installed: the original statusline still shows, behind the reading."
+                     : "Second channel, in case reading by token stops. Adds a relay to this profile's settings.json that keeps your statusline (a backup copy is kept). Quotas then arrive with each Claude Code reply.")
                     .font(Typo.secondary).foregroundStyle(.secondary)
                 if let result { Text(result).font(Typo.secondary).foregroundStyle(.secondary) }
             }
             Spacer()
-            Button(card.statusline ? "Retirer" : "Installer…") { confirm = true }
+            Button(card.statusline ? "Remove" : "Install…") { confirm = true }
         }
-        .confirmationDialog(card.statusline ? "Retirer le relevé et remettre la statusline d'origine ?" : "Installer le relevé par la statusline sur \(card.label) ?",
+        .confirmationDialog(card.statusline ? "Remove the reading and restore the original statusline?" : "Install the statusline reading on \(card.label)?",
                             isPresented: $confirm) {
-            Button(card.statusline ? "Retirer" : "Installer") {
+            Button(card.statusline ? "Remove" : "Install") {
                 let on = !card.statusline
                 Task {
                     if let r = await model.act("quota.statusline.install", ["profile": .int(card.profileID), "enabled": .bool(on)],
-                                               onRefused: { result = L(format: "Échec : %@", $0) }) {
+                                               onRefused: { result = L(format: "Failed: %@", $0) }) {
                         if on {
-                            result = r["chained"]?.stringValue.map { L(format: "Enchaîné à : %@", $0) } ?? L("Aucune statusline d'origine.")
+                            result = r["chained"]?.stringValue.map { L(format: "Chained to: %@", $0) } ?? L("No original statusline.")
                         } else {
-                            result = L("Statusline d'origine remise en place.")
+                            result = L("Original statusline restored.")
                         }
                     }
                     model.refreshQuotas()
                 }
             }
         } message: {
-            Text("Fichier : \(card.configDir)/settings.json")
+            Text("File: \(card.configDir)/settings.json")
         }
     }
 }
@@ -745,20 +745,20 @@ final class HibernationSettingsModel: ObservableObject {
     @Published var observe = false
     @Published var idleHours = 24.0
     @Published var keepRecent = 5
-    @Published var policy = "equilibre"
+    @Published var policy = HibernationLevel.balanced.rawValue
     @Published var adaptive = true
-    @Published var sensitivity = "normale"
+    @Published var sensitivity = "normal"
     @Published var floorMinutes = 30.0
     @Published var keepFloor = 3
     @Published var now: Snapshot?
     @Published var lastRun: String?
     @Published var message: SettingsMessage?
     @Published var loaded = false
-    /// Valeurs lues sur le démon : un `onChange` déclenché par le chargement ne réécrit rien.
+    /// Values read from the daemon: an `onChange` triggered by loading writes nothing back.
     private var server: [String: JSONValue] = [:]
 
-    /// Un seul relevé du démon (`hibernation.preview`) pour toute la section « En ce moment » : pression, règles
-    /// appliquées, budget et sessions à endormir viennent du même instant et ne peuvent pas se contredire.
+    /// A single daemon reading (`hibernation.preview`) for the whole "En ce moment" section: pressure, applied
+    /// rules, budget and sessions to put to sleep come from the same instant and cannot contradict each other.
     struct Snapshot: Equatable {
         struct Effect: Equatable {
             var hours: Double
@@ -778,9 +778,9 @@ final class HibernationSettingsModel: ObservableObject {
         var toSleep: [String]
     }
 
-    var memoryRule: Bool { policy != "heures" }
+    var memoryRule: Bool { policy != HibernationLevel.hoursPolicy }
     var level: HibernationLevel { HibernationSettings.level(policy) }
-    /// Délai d'inactivité au calme : celui du budget choisi, ou le délai fixe.
+    /// Idle delay when calm: that of the chosen budget, or the fixed delay.
     var calmHours: Double { memoryRule ? level.minIdleHours : idleHours }
     var nominalBudget: Int64 { Int64(Double(ProcessInfo.processInfo.physicalMemory) * level.fraction) }
 
@@ -791,9 +791,9 @@ final class HibernationSettingsModel: ObservableObject {
             observe = v["hibernation.mode"]?.stringValue == "observe"
             idleHours = v["hibernation.idle_hours"]?.doubleValue ?? 24
             keepRecent = Int(v["hibernation.keep_recent"]?.intValue ?? 5)
-            policy = v["hibernation.policy"]?.stringValue ?? "equilibre"
+            policy = v["hibernation.policy"]?.stringValue ?? HibernationLevel.balanced.rawValue
             adaptive = v["hibernation.adaptive"]?.boolValue ?? true
-            sensitivity = v["hibernation.sensitivity"]?.stringValue ?? "normale"
+            sensitivity = v["hibernation.sensitivity"]?.stringValue ?? "normal"
             floorMinutes = v["hibernation.floor_minutes"]?.doubleValue ?? 30
             keepFloor = Int(v["hibernation.keep_floor"]?.intValue ?? 3)
             server = ["enabled": .bool(enabled), "mode": .string(observe ? "observe" : "act"), "idle_hours": .double(idleHours),
@@ -802,9 +802,9 @@ final class HibernationSettingsModel: ObservableObject {
             if let lr = v["hibernation.last_run"], lr != .null {
                 let date = Format.date(lr["at"]?.intValue)
                 lastRun = lr["mode"]?.stringValue == "observe"
-                    ? L(format: "Dernière passe : %@, %lld auraient été endormies (bilan : agco hibernate --report)", date,
+                    ? L(format: "Last pass: %@, %lld would have been put to sleep (report: agco hibernate --report)", date,
                         Int64((lr["candidates"]?.arrayValue ?? []).filter { $0["reason"] == nil || $0["reason"] == .null }.count))
-                    : L(format: "Dernière passe : %@, %lld endormies", date, Int64((lr["slept"]?.stringArray ?? []).count))
+                    : L(format: "Last pass: %@, %lld put to sleep", date, Int64((lr["slept"]?.stringArray ?? []).count))
             }
             loaded = true
             await refresh(model)
@@ -822,7 +822,7 @@ final class HibernationSettingsModel: ObservableObject {
 
     func refresh(_ model: AppModel) async {
         var params: [String: JSONValue] = ["keep_recent": .int(Int64(keepRecent)), "policy": .string(policy)]
-        if policy == "heures" { params["idle_hours"] = .double(idleHours) }
+        if policy == HibernationLevel.hoursPolicy { params["idle_hours"] = .double(idleHours) }
         guard let r = try? await model.client.call("hibernation.preview", .object(params)) else { return }
         func effect(_ v: JSONValue?) -> Snapshot.Effect? {
             guard let v, v != .null else { return nil }
@@ -842,15 +842,15 @@ final class HibernationSettingsModel: ObservableObject {
     }
 }
 
-/// Réglages › Hibernation, en quatre blocs : l'interrupteur, les règles, leur resserrement sous pression mémoire
-/// (chaque règle au calme et sous pression maximale, côte à côte), et l'état en ce moment, tiré d'un seul relevé.
+/// Settings › Hibernation, in four blocks: the switch, the rules, their tightening under memory pressure
+/// (each rule when calm and under maximum pressure, side by side), and the current state, from a single reading.
 struct HibernationSettings: View {
     @EnvironmentObject var model: AppModel
     @StateObject private var h = HibernationSettingsModel()
 
     enum Auto: Hashable { case off, observe, on }
 
-    static func level(_ policy: String) -> HibernationLevel { HibernationLevel(rawValue: policy) ?? .equilibre }
+    static func level(_ policy: String) -> HibernationLevel { HibernationLevel(rawValue: policy) ?? .balanced }
 
     var auto: Binding<Auto> {
         Binding(get: { !h.enabled ? .off : h.observe ? .observe : .on },
@@ -865,9 +865,9 @@ struct HibernationSettings: View {
 
     static func autoCaption(_ a: Auto) -> String {
         switch a {
-        case .off: L("Aucune session n'est endormie automatiquement.")
-        case .observe: L("Les passes notent ce qu'elles endormiraient, sans rien endormir. Bilan : agco hibernate --report.")
-        case .on: L("Les sessions inactives sont endormies pour libérer leur mémoire, selon les règles ci-dessous.")
+        case .off: L("No session is put to sleep automatically.")
+        case .observe: L("Passes note what they would put to sleep, without putting anything to sleep. Report: agco hibernate --report.")
+        case .on: L("Idle sessions are put to sleep to free their memory, following the rules below.")
         }
     }
 
@@ -875,88 +875,88 @@ struct HibernationSettings: View {
         let l = level(policy)
         let min = PressureTable.delay(l.minIdleHours)
         guard let max = l.maxIdleHours else {
-            return L(format: "Au-delà de ce budget, les sessions inactives depuis au moins %@ sont endormies, les plus inactives d'abord, jusqu'à revenir à 80 %% du budget. En dessous, rien n'est endormi.", min)
+            return L(format: "Over this budget, sessions idle for at least %@ are put to sleep, most idle first, until usage is back to 80%% of the budget. Under it, nothing is put to sleep.", min)
         }
-        let maxText = max >= 24 ? (max == 24 ? L("1 jour") : L(format: "%lld jours", Int64(max / 24))) : PressureTable.delay(max)
-        return L(format: "Au-delà de ce budget, les sessions inactives depuis au moins %@ sont endormies, les plus inactives d'abord, jusqu'à revenir à 80 %% du budget. En dessous, seules celles inactives depuis plus de %@ le sont.", min, maxText)
+        let maxText = max >= 24 ? (max == 24 ? L("1 day") : L(format: "%lld days", Int64(max / 24))) : PressureTable.delay(max)
+        return L(format: "Over this budget, sessions idle for at least %@ are put to sleep, most idle first, until usage is back to 80%% of the budget. Under it, only those idle for more than %@ are.", min, maxText)
     }
 
-    /// « 30 % de la RAM · 7,2 Go » ; les trois anciens réglages gardent leur nom devant.
+    /// "30 % de la RAM · 7,2 Go"; the three former settings keep their name in front.
     static func levelLabel(_ policy: String) -> String {
         let l = level(policy)
         let bytes = Format.bytes(Int64(Double(ProcessInfo.processInfo.physicalMemory) * l.fraction))
-        let base = L(format: "%lld %% de la RAM · %@", Int64(l.percent), bytes)
+        let base = L(format: "%lld%% of RAM · %@", Int64(l.percent), bytes)
         switch l.percent {
-        case 15: return L("Économe") + " · " + base
-        case 25: return L("Équilibré") + " · " + base
-        case 40: return L("Large") + " · " + base
+        case 15: return L("Thrifty") + " · " + base
+        case 25: return L("Balanced") + " · " + base
+        case 40: return L("Generous") + " · " + base
         default: return base
         }
     }
 
     static func explainSensitivity(_ s: String) -> String {
-        let (calm, full): (Int64, Int64) = switch s { case "douce": (35, 10); case "forte": (65, 25); default: (50, 15) }
-        return L(format: "La pression monte quand la mémoire libre selon macOS passe sous %lld %%, et atteint son maximum sous %lld %% (ou dès une alerte de macOS). Entre les deux, chaque règle glisse de sa valeur au calme vers sa valeur sous pression maximale.", calm, full)
+        let (calm, full): (Int64, Int64) = switch s { case "gentle": (35, 10); case "strong": (65, 25); default: (50, 15) }
+        return L(format: "Pressure rises when free memory per macOS drops below %lld%%, and peaks below %lld%% (or as soon as macOS raises an alert). In between, each rule slides from its calm value to its full-pressure value.", calm, full)
     }
 
     static func keepLabel(_ n: Int) -> String {
         switch n {
-        case 0: L("Ne protéger aucune session récente")
-        case 1: L("Garder la session la plus récente")
-        default: L(format: "Garder les %lld sessions les plus récentes", Int64(n))
+        case 0: L("Protect no recent session")
+        case 1: L("Keep the most recent session")
+        default: L(format: "Keep the %lld most recent sessions", Int64(n))
         }
     }
 
     var body: some View {
         Form {
             Section {
-                Picker("Mise en veille automatique", selection: auto) {
-                    Text("Désactivée").tag(Auto.off)
-                    Text("Observer").tag(Auto.observe)
-                    Text("Activée").tag(Auto.on)
+                Picker("Automatic sleep", selection: auto) {
+                    Text("Off").tag(Auto.off)
+                    Text("Observe").tag(Auto.observe)
+                    Text("On").tag(Auto.on)
                 }
                 .pickerStyle(.segmented)
                 Text(Self.autoCaption(auto.wrappedValue)).font(Typo.secondary).foregroundStyle(.secondary)
             }
 
             Section {
-                Picker("Quand endormir", selection: Binding(
-                    get: { h.memoryRule ? "memoire" : "heures" },
-                    set: { h.policy = $0 == "heures" ? "heures" : HibernationLevel.equilibre.rawValue })) {
-                    Text("Selon la mémoire").tag("memoire")
-                    Text("Après un délai fixe").tag("heures")
+                Picker("When to put to sleep", selection: Binding(
+                    get: { h.memoryRule ? "memory" : HibernationLevel.hoursPolicy },
+                    set: { h.policy = $0 == HibernationLevel.hoursPolicy ? HibernationLevel.hoursPolicy : HibernationLevel.balanced.rawValue })) {
+                    Text("Based on memory").tag("memory")
+                    Text("After a fixed delay").tag(HibernationLevel.hoursPolicy)
                 }
                 .pickerStyle(.segmented)
                 if h.memoryRule {
                     BudgetGauge(policy: $h.policy)
                     Text(Self.explain(h.policy)).font(Typo.secondary).foregroundStyle(.secondary)
                 } else {
-                    Stepper(L(format: "Après %@ d'inactivité", PressureTable.delay(h.idleHours)), value: $h.idleHours, in: 1...168)
+                    Stepper(L(format: "After %@ idle", PressureTable.delay(h.idleHours)), value: $h.idleHours, in: 1...168)
                 }
                 Stepper(Self.keepLabel(h.keepRecent), value: $h.keepRecent, in: 0...30)
-                Text("Jamais endormies non plus : les sessions épinglées, occupées, ou avec une commande en cours ou un réveil programmé.")
+                Text("Also never put to sleep: pinned or busy sessions, and those with a running command or a scheduled wakeup.")
                     .font(Typo.secondary).foregroundStyle(.secondary)
             } header: {
-                SectionHeading("Règles", "Ce qui décide, en temps normal, quelles sessions inactives sont endormies.")
+                SectionHeading("Rules", "What decides, in normal conditions, which idle sessions are put to sleep.")
             }
             .disabled(!h.enabled)
 
             Section {
-                Toggle("Resserrer les règles quand la mémoire manque", isOn: $h.adaptive)
+                Toggle("Tighten the rules when memory runs low", isOn: $h.adaptive)
                 if h.adaptive {
-                    Picker("Réactivité", selection: $h.sensitivity) {
-                        Text("Douce").tag("douce")
-                        Text("Normale").tag("normale")
-                        Text("Forte").tag("forte")
+                    Picker("Responsiveness", selection: $h.sensitivity) {
+                        Text("Gentle").tag("gentle")
+                        Text("Normal").tag("normal")
+                        Text("Strong").tag("strong")
                     }
                     .pickerStyle(.segmented)
                     Text(Self.explainSensitivity(h.sensitivity)).font(Typo.secondary).foregroundStyle(.secondary)
                     PressureTable(h: h)
                 } else {
-                    Text("Les mêmes règles, quelle que soit la mémoire libre.").font(Typo.secondary).foregroundStyle(.secondary)
+                    Text("The same rules, whatever the free memory.").font(Typo.secondary).foregroundStyle(.secondary)
                 }
             } header: {
-                SectionHeading("Sous pression mémoire", "Quand le Mac manque de mémoire, les règles ci-dessus se durcissent : les sessions sont endormies plus tôt et en plus grand nombre.")
+                SectionHeading("Under memory pressure", "When the Mac runs low on memory, the rules above get stricter: sessions are put to sleep sooner, and more of them.")
             }
             .disabled(!h.enabled)
 
@@ -964,16 +964,16 @@ struct HibernationSettings: View {
                 if let n = h.now {
                     HibernationNow(n: n, h: h, auto: auto.wrappedValue)
                 } else {
-                    Text("Relevé en cours…").font(Typo.secondary).foregroundStyle(.secondary)
+                    Text("Reading…").font(Typo.secondary).foregroundStyle(.secondary)
                 }
                 HStack {
                     if let lr = h.lastRun { Text(lr).font(Typo.secondary).foregroundStyle(.secondary) }
                     Spacer()
-                    Button("Historique dans Performance") { model.pane = .performance }
+                    Button("History in Performance") { model.pane = .performance }
                         .buttonStyle(.link)
                 }
             } header: {
-                SectionHeading("En ce moment", "Ce que ces réglages donnent à l'instant, avec la mémoire actuelle du Mac.")
+                SectionHeading("Right now", "What these settings produce right now, given the Mac's current memory.")
             }
         }
         .formStyle(.grouped)
@@ -990,7 +990,7 @@ struct HibernationSettings: View {
         .onChange(of: h.floorMinutes) { _, v in h.set(model, "floor_minutes", .double(v)) }
         .onChange(of: h.keepFloor) { _, v in h.set(model, "keep_floor", .int(Int64(v))) }
         .onAppear { h.load(model) }
-        // Le relevé suit la mesure du démon (un relevé de pression par minute, lissé sur 5 min) tant que la page est ouverte.
+        // The reading follows the daemon's measurement (one pressure sample per minute, smoothed over 5 min) while the page is open.
         .task {
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(20))
@@ -1001,8 +1001,8 @@ struct HibernationSettings: View {
     }
 }
 
-/// Jauge du budget mémoire de l'hibernation : de 10 à 50 % de la RAM par crans de 5. Plus le budget est haut,
-/// plus les sessions sont gardées longtemps ; les délais suivent `HibernationLevel`.
+/// Hibernation memory budget gauge: from 10 to 50 % of RAM in steps of 5. The higher the budget,
+/// the longer sessions are kept; the delays follow `HibernationLevel`.
 struct BudgetGauge: View {
     @Binding var policy: String
     @Environment(\.theme) private var theme
@@ -1012,7 +1012,7 @@ struct BudgetGauge: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack {
-                Text("Budget mémoire des sessions")
+                Text("Session memory budget")
                 Spacer()
                 Text(HibernationSettings.levelLabel(policy)).foregroundStyle(theme.muted).monospacedDigit()
             }
@@ -1020,9 +1020,9 @@ struct BudgetGauge: View {
                    in: 10...50, step: 5) {
                 EmptyView()
             } minimumValueLabel: {
-                Text("Économe").font(Typo.secondary)
+                Text("Thrifty").font(Typo.secondary)
             } maximumValueLabel: {
-                Text("Large").font(Typo.secondary)
+                Text("Generous").font(Typo.secondary)
             }
             .labelsHidden()
         }
@@ -1031,8 +1031,8 @@ struct BudgetGauge: View {
     }
 }
 
-/// Chaque règle au calme et sous pression maximale, côte à côte. Les valeurs sous pression maximale du délai et
-/// des sessions gardées se règlent ici ; le budget et la fréquence des passes suivent seuls.
+/// Each rule when calm and under maximum pressure, side by side. The maximum-pressure values of the delay and
+/// of kept sessions are set here; the budget and the pass frequency follow on their own.
 struct PressureTable: View {
     @ObservedObject var h: HibernationSettingsModel
 
@@ -1042,37 +1042,37 @@ struct PressureTable: View {
         return m % 60 == 0 ? L(format: "%lld h", m / 60) : L(format: "%lld h %02lld", m / 60, m % 60)
     }
 
-    static func every(_ minutes: Double) -> String { L(format: "toutes les %lld min", Int64(minutes.rounded())) }
+    static func every(_ minutes: Double) -> String { L(format: "every %lld min", Int64(minutes.rounded())) }
 
     var body: some View {
         Grid(alignment: .leading, horizontalSpacing: 20, verticalSpacing: 10) {
             GridRow {
                 Color.clear.frame(width: 1, height: 1)
-                Text("Au calme").font(Typo.secondary).foregroundStyle(.secondary)
-                Text("Pression maximale").font(Typo.secondary).foregroundStyle(.secondary)
+                Text("Calm").font(Typo.secondary).foregroundStyle(.secondary)
+                Text("Full pressure").font(Typo.secondary).foregroundStyle(.secondary)
             }
             Divider().gridCellUnsizedAxes(.horizontal)
             GridRow {
-                Text("Endormir après")
+                Text("Sleep after")
                 Text(Self.delay(h.calmHours)).monospacedDigit()
                 HStack(spacing: 6) {
                     Text(Self.delay(min(h.floorMinutes / 60, h.calmHours))).monospacedDigit()
                     Stepper("", value: $h.floorMinutes, in: 15...120, step: 15).labelsHidden()
-                        .accessibilityLabel(Text("Délai sous pression maximale"))
+                        .accessibilityLabel(Text("Delay at full pressure"))
                 }
             }
             GridRow {
-                Text("Sessions récentes gardées")
+                Text("Recent sessions kept")
                 Text("\(h.keepRecent)").monospacedDigit()
                 HStack(spacing: 6) {
                     Text("\(min(h.keepFloor, h.keepRecent))").monospacedDigit()
                     Stepper("", value: $h.keepFloor, in: 0...max(0, h.keepRecent)).labelsHidden()
-                        .accessibilityLabel(Text("Sessions gardées sous pression maximale"))
+                        .accessibilityLabel(Text("Sessions kept at full pressure"))
                 }
             }
             if h.memoryRule {
                 GridRow {
-                    Text("Budget mémoire")
+                    Text("Memory budget")
                     Text(Format.bytes(h.nominalBudget)).monospacedDigit()
                     Text(Format.bytes(Int64(Double(h.nominalBudget) * (h.now?.full?.budgetFactor ?? 0.4)))).monospacedDigit()
                 }
@@ -1089,8 +1089,8 @@ struct PressureTable: View {
     }
 }
 
-/// État en ce moment, tiré d'un seul relevé : pression, mémoire des sessions face au budget, règles appliquées,
-/// sessions que la prochaine passe endormirait.
+/// Current state, from a single reading: pressure, session memory against the budget, applied rules,
+/// sessions the next pass would put to sleep.
 struct HibernationNow: View {
     @Environment(\.theme) private var theme
     let n: HibernationSettingsModel.Snapshot
@@ -1100,50 +1100,50 @@ struct HibernationNow: View {
     var pressureTint: Color { n.pressure >= 0.75 ? theme.bad : n.pressure >= 0.4 ? theme.warn : theme.ok }
 
     var source: String {
-        guard let f = n.freePct.map(Int64.init) else { return L("Mémoire libre inconnue : macOS ne la donne pas.") }
+        guard let f = n.freePct.map(Int64.init) else { return L("Free memory unknown: macOS does not report it.") }
         return switch n.macosLevel {
-        case 4...: L(format: "%lld %% de mémoire libre selon macOS, qui signale une alerte critique", f)
-        case 2...: L(format: "%lld %% de mémoire libre selon macOS, qui signale une alerte", f)
-        default: L(format: "%lld %% de mémoire libre selon macOS", f)
+        case 4...: L(format: "%lld%% free memory per macOS, which reports a critical alert", f)
+        case 2...: L(format: "%lld%% free memory per macOS, which reports an alert", f)
+        default: L(format: "%lld%% free memory per macOS", f)
         }
     }
 
     var budgetNote: String {
         guard let budget = n.budget else { return "" }
-        let live = n.live == 1 ? L("1 session vivante") : L(format: "%lld sessions vivantes", Int64(n.live))
+        let live = n.live == 1 ? L("1 live session") : L(format: "%lld live sessions", Int64(n.live))
         if budget < h.nominalBudget * 99 / 100 {
-            return L(format: "%@. Budget ramené de %@ à %@ par la pression.", live, Format.bytes(h.nominalBudget), Format.bytes(budget))
+            return L(format: "%@. Budget brought down from %@ to %@ by pressure.", live, Format.bytes(h.nominalBudget), Format.bytes(budget))
         }
         return live + "."
     }
 
     var rules: String {
-        L(format: "À cette pression : endormir après %@ d'inactivité, garder les %lld plus récentes, une passe %@.",
+        L(format: "At this pressure: sleep after %@ idle, keep the %lld most recent, one pass %@.",
           PressureTable.delay(n.applied.hours), Int64(n.applied.keep), PressureTable.every(n.applied.intervalMinutes))
     }
 
     var verdict: String {
         let c = n.toSleep.count
         switch auto {
-        case .off: return L("Mise en veille désactivée : rien ne sera endormi")
+        case .off: return L("Automatic sleep is off: nothing will be put to sleep")
         case .observe:
-            return c == 0 ? L("Aucune session ne serait endormie") : c == 1 ? L("1 session serait endormie")
-                : L(format: "%lld sessions seraient endormies", Int64(c))
+            return c == 0 ? L("No session would be put to sleep") : c == 1 ? L("1 session would be put to sleep")
+                : L(format: "%lld sessions would be put to sleep", Int64(c))
         case .on:
-            return c == 0 ? L("Aucune session à endormir") : c == 1 ? L("1 session à endormir à la prochaine passe")
-                : L(format: "%lld sessions à endormir à la prochaine passe", Int64(c))
+            return c == 0 ? L("No session to put to sleep") : c == 1 ? L("1 session to put to sleep at the next pass")
+                : L(format: "%lld sessions to put to sleep at the next pass", Int64(c))
         }
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack {
-                Text("Pression mémoire")
+                Text("Memory pressure")
                 Spacer()
                 Text(QuotaText.percent((n.pressure * 100).rounded())).monospacedDigit().fontWeight(.semibold).foregroundStyle(pressureTint)
             }
             ProgressView(value: min(1, max(0, n.pressure))).tint(pressureTint)
-                .accessibilityLabel(Text("Pression mémoire"))
+                .accessibilityLabel(Text("Memory pressure"))
                 .accessibilityValue(Text(QuotaText.percent((n.pressure * 100).rounded())))
             Text(source).font(Typo.secondary).foregroundStyle(.secondary)
         }
@@ -1151,13 +1151,13 @@ struct HibernationNow: View {
         if let total = n.total, let budget = n.budget, budget > 0 {
             VStack(alignment: .leading, spacing: 4) {
                 HStack {
-                    Text("Mémoire des sessions")
+                    Text("Session memory")
                     Spacer()
-                    Text(L(format: "%@ sur %@", Format.bytes(total), Format.bytes(budget))).monospacedDigit()
+                    Text(L(format: "%@ of %@", Format.bytes(total), Format.bytes(budget))).monospacedDigit()
                         .foregroundStyle(total > budget ? theme.warn : theme.muted)
                 }
                 ProgressView(value: min(1, Double(total) / Double(budget))).tint(total > budget ? theme.warn : theme.ok)
-                    .accessibilityLabel(Text("Mémoire des sessions face au budget"))
+                    .accessibilityLabel(Text("Session memory against the budget"))
                 Text(budgetNote).font(Typo.secondary).foregroundStyle(.secondary)
             }
             .padding(.vertical, 2)
@@ -1174,9 +1174,9 @@ struct HibernationNow: View {
     }
 }
 
-/// Réglages › Terminal : l'application des nouveaux onglets et ses autorisations d'automatisation. Sorti de
-/// Réglages › Démon, où on ne le cherchait pas : c'est lui qui sert à aller à l'onglet d'une session, réveiller une
-/// session endormie et ajouter un compte.
+/// Settings › Terminal: the app for new tabs and its automation permissions. Moved out of
+/// Settings › Daemon, where nobody looked for it: it is what is used to go to a session's tab, wake a
+/// sleeping session and add an account.
 struct TerminalSettings: View {
     @EnvironmentObject var model: AppModel
     @State private var permission = "?"
@@ -1189,28 +1189,28 @@ struct TerminalSettings: View {
     var body: some View {
         Form {
             Section {
-                // Écrit au choix seulement : la relecture de l'état par `refresh` ne renvoie pas le réglage au démon.
-                Picker("Terminal des nouveaux onglets", selection: Binding(get: { terminalSetting }, set: { new in
+                // Written on selection only: rereading the state through `refresh` does not send the setting back to the daemon.
+                Picker("Terminal for new tabs", selection: Binding(get: { terminalSetting }, set: { new in
                     terminalSetting = new
                     Task { await model.act("settings.set", ["key": "terminal.app", "value": .string(new)], onRefused: { message = .failure($0) }); refresh() }
                 })) {
-                    Text(itermInstalled ? "Automatique (iTerm2)" : "Automatique (Terminal)").tag("auto")
+                    Text(itermInstalled ? "Automatic (iTerm2)" : "Automatic (Terminal)").tag("auto")
                     Text("iTerm2").tag("iterm")
                     Text("Terminal").tag("terminal")
                 }
             } footer: {
                 SettingsNote {
-                    Text("Sert à aller à l'onglet d'une session, réveiller une session endormie et ajouter un compte. Avec Terminal, une session reprise s'ouvre dans une nouvelle fenêtre, et la commande de reprise d'une session endormie est affichée au lieu d'être tapée.")
+                    Text("Used to go to a session's tab, wake a sleeping session and add an account. With Terminal, a resumed session opens in a new window, and the resume command of a sleeping session is shown instead of being typed.")
                 }
             }
             Section {
                 PermissionRow(app: "iTerm2", permission: permission) { refresh(ask: "iterm") }
                 PermissionRow(app: "Terminal", permission: terminalPermission) { refresh(ask: "terminal") }
             } header: {
-                Text("Autorisations d'automatisation")
+                Text("Automation permissions")
             } footer: {
                 SettingsNote {
-                    Text("macOS demande l'accord une fois par application, et seulement quand elle est lancée. Sans autorisation pour le démon, l'app exécute elle-même les scripts, avec la sienne.")
+                    Text("macOS asks for consent once per application, and only while it is running. Without permission for the daemon, the app runs the scripts itself, with its own.")
                 }
             }
         }
@@ -1221,10 +1221,10 @@ struct TerminalSettings: View {
 
     static func label(_ permission: String, app: String) -> String {
         switch permission {
-        case "granted": return L("accordée")
-        case "denied": return L("refusée (Réglages Système › Confidentialité › Automatisation)")
-        case "a_demander": return L("pas encore demandée")
-        case "iterm_ferme": return L(format: "%@ n'est pas lancé", app)
+        case "granted": return L("granted")
+        case "denied": return L("denied (System Settings › Privacy › Automation)")
+        case "a_demander": return L("not requested yet")
+        case "iterm_ferme": return L(format: "%@ is not running", app)
         default: return permission
         }
     }
@@ -1233,7 +1233,7 @@ struct TerminalSettings: View {
         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Automation") { NSWorkspace.shared.open(url) }
     }
 
-    /// `ask` : application à qui demander l'autorisation (`iterm` ou `terminal`), sinon simple relecture.
+    /// `ask`: app to request permission for (`iterm` or `terminal`), otherwise a plain reread.
     func refresh(ask: String? = nil) {
         Task {
             let st = try? await model.client.call("iterm.status", ["app": "iterm"])
@@ -1250,9 +1250,9 @@ struct TerminalSettings: View {
     }
 }
 
-/// Une autorisation d'automatisation : l'état par une icône et un mot (pas la couleur seule), et le geste qui
-/// le fait avancer. Une autorisation refusée ne se redemande pas : macOS ne repose pas la question, il faut passer
-/// par Réglages Système.
+/// An automation permission: its state as an icon and a word (not color alone), and the action that
+/// moves it forward. A denied permission is not asked again: macOS does not ask twice, you have to go
+/// through System Settings.
 private struct PermissionRow: View {
     @Environment(\.theme) private var theme
     let app: String
@@ -1261,11 +1261,11 @@ private struct PermissionRow: View {
 
     private var look: (symbol: String, tint: Color, text: String) {
         switch permission {
-        case "granted": return ("checkmark.circle.fill", theme.ok, L("accordée"))
-        case "denied": return ("xmark.octagon.fill", theme.bad, L("refusée"))
-        case "a_demander": return ("exclamationmark.circle.fill", theme.warn, L("pas encore demandée"))
-        case "iterm_ferme": return ("moon.zzz", theme.muted, L("pas lancé, impossible à vérifier"))
-        default: return ("questionmark.circle", theme.muted, L("inconnue"))
+        case "granted": return ("checkmark.circle.fill", theme.ok, L("granted"))
+        case "denied": return ("xmark.octagon.fill", theme.bad, L("denied"))
+        case "a_demander": return ("exclamationmark.circle.fill", theme.warn, L("not requested yet"))
+        case "iterm_ferme": return ("moon.zzz", theme.muted, L("not running, cannot check"))
+        default: return ("questionmark.circle", theme.muted, L("status unknown"))
         }
     }
 
@@ -1273,8 +1273,8 @@ private struct PermissionRow: View {
         LabeledContent {
             HStack(spacing: 10) {
                 Label { Text(look.text) } icon: { Image(systemName: look.symbol).foregroundStyle(look.tint) }
-                if permission == "a_demander" { Button("Demander", action: ask) }
-                if permission == "denied" { Button("Ouvrir les Réglages Système") { TerminalSettings.openAutomationSettings() } }
+                if permission == "a_demander" { Button("Ask", action: ask) }
+                if permission == "denied" { Button("Open System Settings") { TerminalSettings.openAutomationSettings() } }
             }
         } label: {
             Text(app)
@@ -1283,8 +1283,8 @@ private struct PermissionRow: View {
     }
 }
 
-/// Réglages › Démon : son état en une phrase, le détail, puis la maintenance, les fonctions avancées et les lignes
-/// de transcript que l'indexeur n'a pas su lire.
+/// Settings › Daemon: its state in one sentence, the details, then maintenance, advanced features and the
+/// transcript lines the indexer could not read.
 struct DaemonSettings: View {
     @EnvironmentObject var model: AppModel
     @Environment(\.theme) private var theme
@@ -1293,9 +1293,9 @@ struct DaemonSettings: View {
     @State private var message: SettingsMessage?
 
     private var summary: String {
-        guard model.daemonConnected else { return L("Les vues ne se mettent plus à jour. Relance-le ; s'il ne repart pas, regarde l'enregistrement plus bas.") }
-        guard let st = model.status else { return L("Connexion établie, état en cours de lecture.") }
-        return L(format: "Version %@ · %@ sessions et %@ messages indexés", "\(st.daemon_version)", st.sessions.formatted(), st.messages.formatted())
+        guard model.daemonConnected else { return L("Views are no longer updating. Restart it; if it does not come back, check the registration below.") }
+        guard let st = model.status else { return L("Connected, reading the status.") }
+        return L(format: "Version %@ · %@ sessions and %@ messages indexed", "\(st.daemon_version)", st.sessions.formatted(), st.messages.formatted())
     }
 
     var body: some View {
@@ -1306,31 +1306,31 @@ struct DaemonSettings: View {
                         .font(.system(size: 22)).foregroundStyle(model.daemonConnected ? theme.ok : theme.bad)
                         .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(model.daemonConnected ? "Le démon tourne" : "Le démon est injoignable").font(.headline)
+                        Text(model.daemonConnected ? "The daemon is running" : "The daemon is unreachable").font(.headline)
                         Text(summary).font(Typo.secondary).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     }
                     Spacer()
-                    Button("Relancer le démon") { model.restartDaemon() }
+                    Button("Restart the daemon") { model.restartDaemon() }
                 }
                 .padding(.vertical, 2)
                 if DaemonManager.needsApproval {
                     LabeledContent {
-                        Button("Ouvrir les Réglages Système") { SMAppService.openSystemSettingsLoginItems() }
+                        Button("Open System Settings") { SMAppService.openSystemSettingsLoginItems() }
                     } label: {
-                        Label("macOS attend ton accord pour lancer le démon à l'ouverture de session (Général › Ouverture).", systemImage: "exclamationmark.triangle.fill")
+                        Label("macOS is waiting for your approval to launch the daemon at login (General › Login Items).", systemImage: "exclamationmark.triangle.fill")
                             .foregroundStyle(theme.warn)
                     }
                 }
             }
-            Section("Détails") {
-                LabeledContent("Enregistrement", value: model.registration)
+            Section("Details") {
+                LabeledContent("Registration", value: model.registration)
                 if let st = model.status {
                     LabeledContent("Version", value: st.daemon_build.map {
-                        L(format: "%@ (build %@) · protocole %@", st.daemon_version, $0, "\(st.protocol_version)")
-                    } ?? L(format: "%@ · protocole %@", "\(st.daemon_version)", "\(st.protocol_version)"))
-                    LabeledContent("Schéma", value: "\(st.schema_version)")
-                    LabeledContent("Signature", value: st.signed_identity ?? L("non signé"))
-                    LabeledContent("Base") {
+                        L(format: "%@ (build %@) · protocol %@", st.daemon_version, $0, "\(st.protocol_version)")
+                    } ?? L(format: "%@ · protocol %@", "\(st.daemon_version)", "\(st.protocol_version)"))
+                    LabeledContent("Schema", value: "\(st.schema_version)")
+                    LabeledContent("Signature", value: st.signed_identity ?? L("unsigned"))
+                    LabeledContent("Database") {
                         Text(Format.path(st.database)).font(Typo.monoSmall).textSelection(.enabled).lineLimit(1).truncationMode(.middle)
                             .help(st.database)
                     }
@@ -1338,27 +1338,27 @@ struct DaemonSettings: View {
             }
             Section("Maintenance") {
                 LabeledContent {
-                    Button(reindexing ? "Réindexation…" : "Tout réindexer") { reindex() }
+                    Button(reindexing ? "Reindexing…" : "Reindex everything") { reindex() }
                         .disabled(reindexing || !model.daemonConnected)
                 } label: {
-                    Text("Index des sessions")
-                    Text("Relit depuis le début les transcripts encore présents sur le disque. Les sessions dont le fichier a disparu gardent leur archive.")
+                    Text("Session index")
+                    Text("Rereads from the start the transcripts still on disk. Sessions whose file has disappeared keep their archive.")
                 }
                 LabeledContent {
-                    Button("Exporter un diagnostic…") { exportDiagnostic() }.disabled(!model.daemonConnected)
+                    Button("Export a diagnostic…") { exportDiagnostic() }.disabled(!model.daemonConnected)
                 } label: {
                     Text("Diagnostic")
-                    Text("Pour signaler un problème : versions, profils, réglages et fin des journaux, sans transcript, jeton ni e-mail.")
+                    Text("To report a problem: versions, profiles, settings and the end of the logs, with no transcript, token or email.")
                 }
             }
             Section {
-                if errors.isEmpty { Text("Aucune.").foregroundStyle(.secondary) }
+                if errors.isEmpty { Text("None.").foregroundStyle(.secondary) }
                 ForEach(errors, id: \.0) { e in LabeledContent(e.0, value: "\(e.1)") }
             } header: {
-                Text("Lignes de transcript non lues")
+                Text("Unread transcript lines")
             } footer: {
                 SettingsNote {
-                    Text("Lignes des transcripts que l'indexeur n'a pas su lire, regroupées par raison.")
+                    Text("Transcript lines the indexer could not read, grouped by reason.")
                 }
             }
         }
@@ -1374,7 +1374,7 @@ struct DaemonSettings: View {
             reindexing = false
             guard let r else { return }
             let seconds = Double(r["elapsed_ms"]?.intValue ?? 0) / 1000
-            message = .ok(L(format: "Réindexation terminée : %lld fichiers relus, %lld erreurs, en %@ s.",
+            message = .ok(L(format: "Reindex finished: %lld files reread, %lld errors, in %@ s.",
                             r["files"]?.intValue ?? 0, r["errors"]?.intValue ?? 0, seconds.formatted(.number.precision(.fractionLength(1)))))
             loadErrors()
         }
@@ -1383,7 +1383,7 @@ struct DaemonSettings: View {
     func exportDiagnostic() {
         Task {
             guard let text = try? await model.client.call("daemon.diagnostic")["text"]?.stringValue else {
-                message = .failure(L("Le démon n'a pas rendu de diagnostic."))
+                message = .failure(L("The daemon returned no diagnostic."))
                 return
             }
             let panel = NSSavePanel()
@@ -1392,9 +1392,9 @@ struct DaemonSettings: View {
             guard panel.runModal() == .OK, let url = panel.url else { return }
             do {
                 try text.write(to: url, atomically: true, encoding: .utf8)
-                message = .ok(L(format: "Diagnostic écrit : %@. Relis-le avant de l'envoyer.", url.lastPathComponent))
+                message = .ok(L(format: "Diagnostic written: %@. Read it before sending it.", url.lastPathComponent))
                 NSWorkspace.shared.activateFileViewerSelecting([url])
-            } catch { message = .failure(L(format: "Échec : %@", error.localizedDescription)) }
+            } catch { message = .failure(L(format: "Failed: %@", error.localizedDescription)) }
         }
     }
 

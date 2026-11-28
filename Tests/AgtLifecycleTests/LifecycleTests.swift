@@ -6,8 +6,8 @@ import Foundation
 import GRDB
 import Testing
 
-/// Profils synthétiques dans un dossier temporaire : move, delete et move-project ne touchent jamais
-/// les vrais profils dans les tests.
+/// Synthetic profiles in a temporary folder: move, delete and move-project never touch
+/// the real profiles in tests.
 final class LSandbox {
     let root: URL
     let paths: AgtPaths
@@ -18,7 +18,7 @@ final class LSandbox {
     let project: String
 
     init(profiles: [String] = ["p1", "p2"]) throws {
-        // Chemin réel (/private/var…) : Claude Code nomme ses dossiers d'après le cwd réel.
+        // Real path (/private/var…): Claude Code names its folders after the real cwd.
         let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("agco-life-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
         let root = URL(fileURLWithPath: normalizeCwd(tmp.path), isDirectory: true)
@@ -73,7 +73,7 @@ let T1 = "aaaaaaaa-1111-4111-8111-111111111111"
     @Test func moveCopiesThenCatchesUpThenRefusesOrphans() throws {
         let sb = try LSandbox()
         try sb.write("p1", T1, [sb.line("u1", nil, T1, "premier"), sb.line("u2", "u1", T1, "deuxième")])
-        // Annexes : dossier frère (sous-agents) et todos.
+        // Side files: sibling folder (subagents) and todos.
         try FileManager.default.createDirectory(at: sb.dir("p1").appendingPathComponent("\(T1)/subagents"), withIntermediateDirectories: true)
         try "x".write(to: sb.dir("p1").appendingPathComponent("\(T1)/subagents/agent-1.jsonl"), atomically: true, encoding: .utf8)
         try FileManager.default.createDirectory(at: sb.root.appendingPathComponent("p1/todos"), withIntermediateDirectories: true)
@@ -89,7 +89,7 @@ let T1 = "aaaaaaaa-1111-4111-8111-111111111111"
         #expect(r.resume_command.contains("CLAUDE_CONFIG_DIR=\(sb.root.appendingPathComponent("p2").path)"))
         #expect(try sb.count("SELECT count(*) FROM session_copies WHERE session_id=? AND is_subagent=0", [T1]) == 2)
 
-        // La source continue : rattrapage de la copie.
+        // The source keeps going: the copy catches up.
         let h = try FileHandle(forWritingTo: sb.file("p1", T1))
         h.seekToEndOfFile(); h.write(sb.line("u3", "u2", T1, "troisième").data(using: .utf8)!); try h.close()
         let r2 = try sb.transfer.move(T1, to: "p2")
@@ -97,11 +97,11 @@ let T1 = "aaaaaaaa-1111-4111-8111-111111111111"
         #expect(try String(contentsOf: sb.file("p2", T1), encoding: .utf8).contains("troisième"))
         #expect(try sb.transfer.move(T1, to: "p2").action == "identique")
 
-        // Divergence dont la fusion créerait un parent orphelin : refusée, fichiers intacts.
+        // Divergence whose merge would create an orphan parent: rejected, files untouched.
         try sb.write("p2", T1, [sb.line("u1", nil, T1, "premier"), sb.line("v9", "zz-inconnu-p2", T1, "autre branche")])
         let before = try String(contentsOf: sb.file("p2", T1), encoding: .utf8)
         try sb.write("p1", T1, [sb.line("u1", nil, T1, "premier"), sb.line("u2", "u1", T1, "deuxième"), sb.line("w1", "v9-absent", T1, "x")])
-        // w1 → v9-absent est déjà orphelin dans p1, v9 → zz-inconnu-p2 dans p2 : la fusion n'en crée pas de nouveau.
+        // w1 → v9-absent is already orphaned in p1, v9 → zz-inconnu-p2 in p2: the merge creates no new one.
         #expect(try sb.transfer.move(T1, to: "p2").action == "fusion")
         #expect(try String(contentsOf: sb.file("p2", T1), encoding: .utf8) != before)
     }
@@ -122,7 +122,7 @@ let T1 = "aaaaaaaa-1111-4111-8111-111111111111"
         let t = try sb.lifecycle.wakeHere(T1)
         #expect(t.configDir == sb.root.appendingPathComponent("p1").path && t.cwd == sb.project)
         #expect(try sb.count("SELECT count(*) FROM sleep_states") == 0, "l'état endormi est oublié : la session est reprise dans cet onglet")
-        // Commande tapée à l'invite : courte, avec l'identifiant abrégé.
+        // Command typed at the prompt: short, with the abbreviated identifier.
         let typed = Lifecycle.wakeHereCommand(T1, fallback: "complète")
         #expect(typed == "complète" || typed.hasSuffix("wake aaaaaaaa --here"))
     }
@@ -153,7 +153,7 @@ let T1 = "aaaaaaaa-1111-4111-8111-111111111111"
         try sb.write("p2", T2, [sb.line("u1", nil, T2, "sous-projet", cwd: sub)], cwd: sub)
         try sb.ingester.fullScan()
         try sb.lifecycle.db.write { db in
-            try db.execute(sql: "INSERT INTO sleep_states(session_id, slept_at, resume_command, cwd, reason) VALUES(?,?,?,?, 'manuel')",
+            try db.execute(sql: "INSERT INTO sleep_states(session_id, slept_at, resume_command, cwd, reason) VALUES(?,?,?,?, 'manual')",
                            arguments: [T1, 1, "cd \(shellQuoted(sb.project)) && claude --resume \(T1)", sb.project])
         }
         let dest = sb.root.appendingPathComponent("code/renomme").path
@@ -172,10 +172,10 @@ let T1 = "aaaaaaaa-1111-4111-8111-111111111111"
         #expect(try sb.count("SELECT count(*) FROM sessions WHERE cwd=?", [dest + "/app"]) == 1)
         let resume = try sb.pool.read { try String.fetchOne($0, sql: "SELECT resume_command FROM sleep_states WHERE session_id=?", arguments: [T1]) }
         #expect(resume?.contains(dest) == true)
-        // Le scan qui suit retrouve les copies sous leur nouveau chemin, sans doublon.
+        // The following scan finds the copies under their new path, without duplicates.
         #expect(try sb.count("SELECT count(*) FROM session_copies WHERE transcript_path LIKE ?", ["%\(Transfer.slug(dest))%"]) >= 2)
-        #expect(try sb.count("SELECT count(*) FROM session_copies WHERE state IS NOT 'disparu'") == 2)
-        // Destination déjà prise : refus.
+        #expect(try sb.count("SELECT count(*) FROM session_copies WHERE state IS NOT 'gone'") == 2)
+        // Destination already taken: refused.
         try FileManager.default.createDirectory(atPath: sb.project, withIntermediateDirectories: true)
         #expect(throws: AgtError.self) { try sb.transfer.moveProject(from: sb.project, to: dest, dryRun: false) }
     }
@@ -195,7 +195,7 @@ let T1 = "aaaaaaaa-1111-4111-8111-111111111111"
         #expect(s.contains("{2, true, \"z \\\"q\\\"\"}"))
         #expect(s.contains("split vertically"))
         #expect(s.contains("set bounds of w to {0, 25, 960, 1080}"))
-        // Le script compile (sans s'exécuter) : NSAppleScript le refuse s'il est mal formé.
+        // The script compiles (without running): NSAppleScript rejects it if it is malformed.
         var err: NSDictionary?
         #expect(NSAppleScript(source: s)?.compileAndReturnError(&err) == true)
         #expect(NSAppleScript(source: Snapshots.layoutScript)?.compileAndReturnError(&err) == true)
@@ -204,7 +204,7 @@ let T1 = "aaaaaaaa-1111-4111-8111-111111111111"
     }
 
     @Test func lstartIsUTC() {
-        // 2026-11-20 11:08:04 UTC, forme de `TZ=UTC ps -o lstart`.
+        // 2026-11-20 11:08:04 UTC, in the form of `TZ=UTC ps -o lstart`.
         #expect(Processes.lstart(1795172884) == "Fri Nov 20 11:08:04 2026")
         #expect(Processes.matches(procStart: "Fri Nov 20 11:08:04 2026", startSec: 1795172884))
         #expect(!Processes.matches(procStart: "Fri Nov 20 12:08:04 2026", startSec: 1795172884))

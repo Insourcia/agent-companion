@@ -4,8 +4,8 @@ import AgtQuota
 import Foundation
 import GRDB
 
-/// Session bloquée par une limite : état pour la fiche, déplacement vers un compte qui a de
-/// la marge, réveil programmé à la réinitialisation. Tout part d'un clic ; un nouveau tour annule le réveil.
+/// Session blocked by a limit: state for the detail card, move to an account with headroom,
+/// wake-up scheduled at the reset. Everything starts from a click; a new turn cancels the wake-up.
 extension Services {
     nonisolated(unsafe) static var limitTimer: DispatchSourceTimer?
     static let limitQueue = DispatchQueue(label: "agcod.limits")
@@ -21,8 +21,8 @@ extension Services {
 
     // MARK: Lecture
 
-    /// Dernier message de limite du fil principal, relu dans le transcript (l'index ne garde pas `resetsAt`).
-    /// Les trois derniers messages `<synthetic>` suffisent : une erreur d'API peut suivre la limite.
+    /// Last limit message of the main thread, reread from the transcript (the index does not keep `resetsAt`).
+    /// The last three `<synthetic>` messages are enough: an API error may follow the limit.
     static func lastLimitHit(_ d: Daemon, session id: String) -> SessionLimit.Hit? {
         let rows = (try? d.db.read { db in
             try Row.fetchAll(db, sql: """
@@ -39,7 +39,7 @@ extension Services {
         return nil
     }
 
-    /// Une ligne du fichier à partir de `offset`, 256 Ko au plus.
+    /// One line of the file starting at `offset`, 256 KB at most.
     static func readLine(_ path: String, at offset: Int64) -> String? {
         guard let h = FileHandle(forReadingAtPath: path) else { return nil }
         defer { try? h.close() }
@@ -48,7 +48,7 @@ extension Services {
         return String(decoding: line, as: UTF8.self)
     }
 
-    /// Dernier prompt de l'utilisateur dans le fil principal (ms) : ni contexte injecté, ni résultat d'outil.
+    /// Last user prompt in the main thread (ms): neither injected context nor tool result.
     static func lastPromptAt(_ d: Daemon, session id: String) -> Int64? {
         (try? d.db.read { db in
             try Int64.fetchOne(db, sql: """
@@ -68,7 +68,7 @@ extension Services {
         d.server.notifyChanged(["settings"])
     }
 
-    /// État de la fiche : blocage, profil cible du déplacement, réveil programmé.
+    /// Detail card state: block, target profile for the move, scheduled wake-up.
     static func limitState(_ d: Daemon, session id: String) throws -> JSONValue {
         let t = try lifecycle.target(id)
         let now = nowMs()
@@ -76,8 +76,8 @@ extension Services {
         let mine = current.first { $0.profileID == t.profileID }
         var o: [String: JSONValue] = ["session": .string(id), "profile": .string(t.profileLabel)]
         if let w = wakePlans(d).first(where: { $0.session == id }) { o["wake_at"] = .int(w.at) }
-        // Le compte épuisé ne bloque que les sessions qui tournent ou dorment : une session arrêtée depuis des jours
-        // n'attend rien, et lui proposer un réveil la rouvrirait sans raison.
+        // The exhausted account only blocks sessions that are running or asleep: a session stopped for days is
+        // waiting for nothing, and offering it a wake-up would reopen it for no reason.
         let asleep = (try? d.db.read { try Bool.fetchOne($0, sql: "SELECT 1 FROM sleep_states WHERE session_id=?", arguments: [id]) }) ?? nil
         let active = live.live(sessionID: id) != nil || asleep == true
         guard let b = SessionLimit.block(hit: lastLimitHit(d, session: id), lastPromptAt: lastPromptAt(d, session: id),
@@ -98,13 +98,13 @@ extension Services {
 
     // MARK: Gestes
 
-    /// Déplacement d'une session bloquée : endormie si elle tourne (une session bloquée est au repos), copiée vers
-    /// le profil cible, puis reprise dans un nouvel onglet sur ce profil. Le réveil programmé est annulé.
+    /// Moves a blocked session: put to sleep if it is running (a blocked session is idle), copied to the target
+    /// profile, then resumed in a new tab on that profile. The scheduled wake-up is cancelled.
     static func relocate(_ d: Daemon, session id: String, to ref: String, localOK: Bool) throws -> JSONValue {
         _ = live.refreshNow()
         if live.live(sessionID: id) != nil {
-            let r = lifecycle.sleep([id], note: L("déplacée vers un compte qui a de la marge"))
-            if let why = r.skipped.first(where: { $0.0 == id })?.1 { throw AgtError.refused(L(format: "session non endormie : %@", why)) }
+            let r = lifecycle.sleep([id], note: L("moved to an account with room left"))
+            if let why = r.skipped.first(where: { $0.0 == id })?.1 { throw AgtError.refused(L(format: "session not put to sleep: %@", why)) }
         }
         let m = try transfer.move(id, to: ref)
         cancelWake(d, session: id)
@@ -116,23 +116,23 @@ extension Services {
         return .object(out)
     }
 
-    /// Réveil à la réinitialisation. Une session qui tourne est endormie d'abord (elle n'a rien à faire d'ici là
-    /// et libère sa mémoire) ; si elle ne peut pas l'être (occupée), le réveil prévient seulement à l'heure.
+    /// Wake-up at the reset. A running session is put to sleep first (it has nothing to do until then and frees
+    /// its memory); if it cannot be (busy), the wake-up only notifies at the scheduled time.
     static func scheduleWake(_ d: Daemon, session id: String, resetsAt: Int64) -> JSONValue {
         let now = nowMs()
         let plan = LimitWake.Plan(session: id, at: max(resetsAt, now) + LimitWake.delayMs, createdAt: now)
-        // Lu puis réécrit sur la file des réveils, comme la passe des 30 s : aucun des deux n'écrase l'autre.
+        // Read then rewritten on the wake-up queue, like the 30 s pass: neither overwrites the other.
         limitQueue.sync { saveWakePlans(d, wakePlans(d).filter { $0.session != id } + [plan]) }
         _ = live.refreshNow()
         var slept = false
         if live.live(sessionID: id) != nil {
-            slept = lifecycle.sleep([id], note: L(format: "réveil prévu à %@ (limite atteinte)", hhmm(plan.at))).slept.contains(id)
+            slept = lifecycle.sleep([id], note: L(format: "wake-up set for %@ (limit reached)", hhmm(plan.at))).slept.contains(id)
         }
         AgtLog.shared.info("réveil de \(id.prefix(8)) prévu à \(hhmm(plan.at))\(slept ? ", endormie d'ici là" : "")")
         return ["session": .string(id), "wake_at": .int(plan.at), "slept": .bool(slept)]
     }
 
-    /// Hors de la file des réveils seulement (elle la prend).
+    /// Only from outside the wake-up queue (it takes it).
     static func cancelWake(_ d: Daemon, session id: String) {
         limitQueue.sync {
             let plans = wakePlans(d)
@@ -142,7 +142,7 @@ extension Services {
 
     static func hhmm(_ ms: Int64) -> String { QuotaText.format(Date(timeIntervalSince1970: Double(ms) / 1000), "HH:mm") }
 
-    /// Toutes les 30 s, sur la file des réveils : réveils dus, annulés par un tour de l'utilisateur, ou oubliés car trop vieux.
+    /// Every 30 s, on the wake-up queue: wake-ups that are due, cancelled by a user turn, or dropped as too old.
     static func runLimitWakeups(_ d: Daemon) {
         let plans = wakePlans(d)
         guard !plans.isEmpty else { return }
@@ -162,18 +162,18 @@ extension Services {
         let title = (try? lifecycle.target(p.session))?.title ?? String(p.session.prefix(8))
         _ = live.refreshNow()
         if live.live(sessionID: p.session) != nil {
-            // Déjà rouverte, ou jamais endormie : rien à rouvrir, on prévient seulement.
-            lifecycle.onNotify(L(format: "%@ peut reprendre", title), L("La limite est réinitialisée."), nil)
+            // Already reopened, or never put to sleep: nothing to reopen, just notify.
+            lifecycle.onNotify(L(format: "%@ can resume", title), L("The limit has reset."), nil)
             return
         }
         do {
             _ = try lifecycle.wake(p.session, ask: false, localOK: false)
             AgtLog.shared.info("réveil programmé de \(p.session.prefix(8)) : rouverte")
-            lifecycle.onNotify(L(format: "%@ réveillée", title), L("La limite est réinitialisée : la session a repris dans un nouvel onglet."), nil)
+            lifecycle.onNotify(L(format: "%@ woken up", title), L("The limit has reset: the session resumed in a new tab."), nil)
         } catch {
             AgtLog.shared.info("réveil programmé de \(p.session.prefix(8)) impossible : \(error)")
-            lifecycle.onNotify(L(format: "%@ peut reprendre", title),
-                               L(format: "La limite est réinitialisée, mais la session n'a pas pu être rouverte : %@", "\(error)"), p.session)
+            lifecycle.onNotify(L(format: "%@ can resume", title),
+                               L(format: "The limit has reset, but the session could not be reopened: %@", "\(error)"), p.session)
         }
     }
 
@@ -189,13 +189,13 @@ extension Services {
                 return ["session": .string(id), "cancelled": true]
             }
             guard let blocked = try limitState(d, session: id)["blocked"], let r = blocked["resets_at"]?.intValue else {
-                throw AgtError.refused(L("la session n'est pas bloquée par une limite"))
+                throw AgtError.refused(L("the session is not blocked by a limit"))
             }
             return scheduleWake(d, session: id, resetsAt: r)
         }
         s.register("sessions.relocate") { p in
             let id = try d.resolveSession(try ids(p)[0])
-            guard let to = p?["to"]?.stringValue else { throw AgtError.invalid("profil cible attendu (to)") }
+            guard let to = p?["to"]?.stringValue else { throw AgtError.invalid(L("target profile expected (to)")) }
             return try relocate(d, session: id, to: to, localOK: p?["local_ok"]?.boolValue ?? false)
         }
     }

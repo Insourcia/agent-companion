@@ -1,13 +1,14 @@
+import AgtCore
 import Foundation
 
-/// Bascule d'un Mac de l'ancien bus (scripts `agent-bus-*` du dépôt partagé de l'équipe) vers l'espace d'équipe (écart 109).
+/// Switches a Mac from the old bus (`agent-bus-*` scripts from the team's shared repository) to the team space (gap 109).
 ///
-/// Une seule logique de remise doit tourner par Mac, sinon on ne sait plus d'où vient un message. La bascule retire
-/// les hooks des scripts dans chaque profil suivi, arrête et met de côté leurs services launchd, pose le marqueur
-/// `~/.agent-bus/disabled` et coupe la lecture de l'ancien bus par l'app. Tout est noté dans un fichier d'état, d'où
-/// `--retour` remet chaque chose à sa place. Rien n'est supprimé : les plists sont renommés, les hooks gardés.
+/// Only one delivery logic must run per Mac, otherwise there is no telling where a message came from. The switch removes
+/// the scripts' hooks from each tracked profile, stops and sets aside their launchd services, sets the
+/// `~/.agent-bus/disabled` marker and turns off the app's reading of the old bus. Everything is recorded in a state file,
+/// from which `--revert` puts each thing back in place. Nothing is deleted: plists are renamed, hooks kept.
 public enum LegacyBusSwitch {
-    /// Hook de l'ancien bus : une commande dont le premier mot est un script `agent-bus-*` (drain, inbox, rewake…).
+    /// Old bus hook: a command whose first word is an `agent-bus-*` script (drain, inbox, rewake…).
     public static func isLegacy(_ command: String?) -> Bool {
         guard let c = command?.trimmingCharacters(in: .whitespaces), !c.isEmpty else { return false }
         let first = c.hasPrefix("'") || c.hasPrefix("\"")
@@ -16,11 +17,11 @@ public enum LegacyBusSwitch {
         return (first as NSString).lastPathComponent.hasPrefix("agent-bus-")
     }
 
-    /// Un hook retiré, gardé tel quel pour le retour.
+    /// A removed hook, kept as is for the way back.
     public struct RemovedHook: Codable, Sendable, Equatable {
         public var event: String
         public var matcher: String?
-        /// L'entrée du hook en JSON (type, commande, délai, options), remise à l'identique.
+        /// The hook entry as JSON (type, command, timeout, options), restored identically.
         public var entry: String
         public init(event: String, matcher: String?, entry: String) { self.event = event; self.matcher = matcher; self.entry = entry }
         public var command: String { (Self.object(entry)?["command"] as? String) ?? "" }
@@ -36,7 +37,7 @@ public enum LegacyBusSwitch {
     public struct LaunchAgent: Codable, Sendable, Equatable {
         public var label: String
         public var plist: String
-        /// Nom du fichier mis de côté (`<plist>.agco-off`) : launchd ne le charge plus à l'ouverture de session.
+        /// Name of the set-aside file (`<plist>.agco-off`): launchd no longer loads it at login.
         public var parked: String
         public init(label: String, plist: String, parked: String) { self.label = label; self.plist = plist; self.parked = parked }
     }
@@ -45,15 +46,15 @@ public enum LegacyBusSwitch {
         public var at: Int64
         public var profiles: [ProfileState] = []
         public var launchAgents: [LaunchAgent] = []
-        /// Bus de l'ancien format que l'app lisait, coupés par la bascule.
+        /// Old-format buses the app was reading, turned off by the switch.
         public var buses: [String] = []
-        /// Marqueur `~/.agent-bus/disabled` posé par la bascule (absent avant elle).
+        /// `~/.agent-bus/disabled` marker set by the switch (absent before it).
         public var marker: String?
         public init(at: Int64) { self.at = at }
     }
 
-    /// Retire les hooks de l'ancien bus de `settings` (fonction pure). Les autres hooks et clés restent tels quels ;
-    /// un groupe vidé disparaît, comme un événement vidé.
+    /// Removes the old bus hooks from `settings` (pure function). Other hooks and keys stay as they are;
+    /// an emptied group disappears, as does an emptied event.
     public static func strip(_ settings: [String: Any]) -> (settings: [String: Any], removed: [RemovedHook]) {
         var o = settings
         guard var hooks = o["hooks"] as? [String: Any] else { return (o, []) }
@@ -80,8 +81,8 @@ public enum LegacyBusSwitch {
         return (o, removed)
     }
 
-    /// Remet les hooks retirés (fonction pure), chacun dans un groupe à lui à la fin de son événement. Un hook déjà
-    /// présent (même commande, même événement) n'est pas ajouté une seconde fois.
+    /// Restores the removed hooks (pure function), each in its own group at the end of its event. A hook already
+    /// present (same command, same event) is not added a second time.
     public static func restore(_ settings: [String: Any], _ removed: [RemovedHook]) -> [String: Any] {
         var o = settings
         var hooks = (o["hooks"] as? [String: Any]) ?? [:]
@@ -99,13 +100,13 @@ public enum LegacyBusSwitch {
         return o
     }
 
-    /// Hooks de l'ancien bus présents dans un profil (aperçu).
+    /// Old bus hooks present in a profile (preview).
     public static func legacyHooks(configDir: String) -> [RemovedHook] {
         let url = URL(fileURLWithPath: configDir).appendingPathComponent("settings.json")
         return strip(ToolsReader.json(url) ?? [:]).removed
     }
 
-    /// Retire les hooks de l'ancien bus du profil. `expected` : empreinte lue à l'aperçu (refus si le fichier a changé).
+    /// Removes the old bus hooks from the profile. `expected`: fingerprint read at preview (refused if the file changed).
     public static func stripProfile(configDir: String, expected: String?) throws -> [RemovedHook] {
         let (url, current) = try HookEditor.load(configDir, expected: expected)
         let (next, removed) = strip(current)
@@ -119,16 +120,16 @@ public enum LegacyBusSwitch {
         if !NSDictionary(dictionary: next).isEqual(to: current) { try HookEditor.save(url, next) }
     }
 
-    /// Services launchd de l'ancien bus : `com.agent-bus.*.plist` (démon NATS, notifications).
+    /// Old bus launchd services: `com.agent-bus.*.plist` (NATS daemon, notifications).
     public static func launchAgentPlists(in dir: URL) -> [URL] {
         let names = (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
         return names.filter { $0.hasPrefix("com.agent-bus.") && $0.hasSuffix(".plist") }.sorted().map { dir.appendingPathComponent($0) }
     }
 
     public static let parkedSuffix = ".agco-off"
-    public static let markerText = """
-        Ancien bus coupé sur ce Mac par Agent Companion (agco bus basculer). L'équipe passe par l'espace d'équipe :
-        agco bus send <destinataire> "<message>". Pour revenir en arrière : agco bus basculer --retour.
+    public static let markerText = L("""
+        Old bus turned off on this Mac by Agent Companion (agco bus switch). The team goes through the team space:
+        agco bus send <recipient> "<message>". To go back: agco bus switch --revert.
 
-        """
+        """)
 }

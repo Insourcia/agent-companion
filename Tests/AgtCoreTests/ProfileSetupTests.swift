@@ -2,7 +2,7 @@
 import Foundation
 import Testing
 
-/// Ajout d'un compte, partage de configuration et fonction claude du shell, dans un faux dossier personnel.
+/// Adding an account, sharing configuration and the shell's claude function, in a fake home folder.
 @Suite struct ProfileSetupTests {
     let home: String
     init() throws {
@@ -37,7 +37,7 @@ import Testing
         try write(".claude-1/settings.json", #"{"model":"opus","statusLine":{"type":"command","command":"/app/statusline/statusline-1.sh"}}"#)
         try write(".claude-1/.claude.json", #"{"oauthAccount":{"accountUuid":"A"},"mcpServers":{"notion":{"command":"n"},"exa":{"command":"e"}}}"#)
         try write(".claude-1/projects/-p-x/memory/MEMORY.md", "m")
-        try write(".claude-2/agents/autre.md", "différent")               // la cible a déjà ses agents : on n'y touche pas
+        try write(".claude-2/agents/autre.md", "différent")               // the target already has its agents: leave them alone
         try write(".claude-2/.claude.json", #"{"oauthAccount":{"accountUuid":"B"},"mcpServers":{"exa":{"command":"mien"}}}"#)
 
         let r = try ProfileSetup.share(from: src, to: dst, statuslineDir: "/app/statusline")
@@ -54,7 +54,7 @@ import Testing
         #expect(((acct?["mcpServers"] as? [String: Any])?["exa"] as? [String: Any])?["command"] as? String == "mien")
         #expect(r.memoryLinked == ["-p-x"] && read(".claude-2/projects/-p-x/memory/MEMORY.md") == "m")
 
-        // Deuxième passage : rien de nouveau, rien d'écrasé.
+        // Second pass: nothing new, nothing overwritten.
         let again = try ProfileSetup.share(from: src, to: dst, statuslineDir: "/app/statusline")
         #expect(again.linked.isEmpty && again.mcpAdded.isEmpty && again.memoryLinked.isEmpty && !again.settingsCopied)
         #expect(again.already == ["skills", "CLAUDE.md"])
@@ -86,7 +86,7 @@ import Testing
     }
 
     @Test func shellFunctionRunsUnderZsh() throws {
-        // La fonction réelle, avec un faux agco et un faux claude : le profil choisi arrive dans CLAUDE_CONFIG_DIR.
+        // The real function, with a fake agco and a fake claude: the chosen profile ends up in CLAUDE_CONFIG_DIR.
         let bin = home + "/bin"
         try FileManager.default.createDirectory(atPath: bin, withIntermediateDirectories: true)
         try "#!/bin/sh\necho /p/.claude-2\n".write(toFile: bin + "/agco", atomically: true, encoding: .utf8)
@@ -120,7 +120,7 @@ import Testing
     }
 
     @Test func theShellFunctionPassesTheResumedSessionToPick() throws {
-        // Faux agco qui rend un dossier selon --resume : zsh et bash, les deux formes de l'option.
+        // Fake agco that returns a folder based on --resume: zsh and bash, both forms of the option.
         let bin = home + "/bin"
         try FileManager.default.createDirectory(atPath: bin, withIntermediateDirectories: true)
         try "#!/bin/sh\nif [ \"$4\" = --resume ]; then echo /p/.claude-$5; else echo /p/.claude-auto; fi\n".write(toFile: bin + "/agco", atomically: true, encoding: .utf8)

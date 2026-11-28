@@ -4,7 +4,7 @@ import GRDB
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// Sessions › transcript (document UX §4.3) : puces de rôle, tours paginés, sorties d'outils lues dans le JSONL.
+/// Sessions › transcript (UX document §4.3): role badges, paginated turns, tool outputs read from the JSONL.
 @MainActor
 final class TranscriptLoader: ObservableObject {
     @Published var items: [Queries.TranscriptItem] = []
@@ -27,7 +27,7 @@ final class TranscriptLoader: ObservableObject {
                     offset = max(0, o - 20)
                 }
                 let items = try Queries.transcriptPage(db, sessionID: sessionID, filter: f, showMeta: meta, offset: offset, limit: size)
-                let alive = try Int.fetchOne(db, sql: "SELECT count(*) FROM session_copies WHERE session_id=? AND is_subagent=0 AND state IS NOT 'disparu'",
+                let alive = try Int.fetchOne(db, sql: "SELECT count(*) FROM session_copies WHERE session_id=? AND is_subagent=0 AND state IS NOT 'gone'",
                                              arguments: [sessionID]) ?? 0
                 return (items, try Queries.roleCounts(db, sessionID: sessionID), alive == 0)
             }
@@ -63,22 +63,22 @@ struct TranscriptView: View {
         VStack(spacing: 0) {
             toolbar
             if loader.transcriptMissing {
-                Banner(level: .warn, text: "Sorties d'outils indisponibles : le transcript n'existe plus. Les messages viennent de la base.") { EmptyView() }
+                Banner(level: .warn, text: "Tool output unavailable: the transcript no longer exists. The messages come from the database.") { EmptyView() }
             }
             Rectangle().fill(theme.line).frame(height: 1)
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 10) {
-                        // Un message de l'agent sans texte ni appel d'outil (réflexion seule) n'a rien à montrer.
+                        // An agent message with no text and no tool call (thinking only) has nothing to show.
                         ForEach(loader.items.filter { !($0.role == "assistant" && ($0.text ?? "").isEmpty && $0.tools.isEmpty && $0.toolResultLen == 0) }) { it in
                             TurnView(item: it, fontSize: fontSize, find: find, highlighted: loader.highlight == it.uuid)
                                 .id(it.uuid)
                         }
                         if loader.hasMore {
-                            Button("Charger la suite") { if let db = model.openDB() { loader.more(db) } }.themedButton().padding()
+                            Button("Load more") { if let db = model.openDB() { loader.more(db) } }.themedButton().padding()
                         }
                         if loader.items.isEmpty {
-                            Text("Aucun message pour ce filtre.").font(Typo.secondary).foregroundStyle(theme.muted).padding(20)
+                            Text("No messages for this filter.").font(Typo.secondary).foregroundStyle(theme.muted).padding(20)
                         }
                     }
                     .padding(16)
@@ -113,8 +113,8 @@ struct TranscriptView: View {
         return loader.items.filter { ($0.text ?? "").lowercased().contains(f) || $0.tools.contains { $0.summary.lowercased().contains(f) } }.map(\.uuid)
     }
 
-    /// Sur une ligne quand la place suffit ; sinon les filtres passent à la ligne et la recherche descend
-    /// d'un cran. La barre ne dépasse jamais la colonne (elle décalait tout le transcript hors de l'écran).
+    /// On one line when there is room; otherwise the filters wrap and the search moves down
+    /// one row. The bar never exceeds the column (it pushed the whole transcript off screen).
     var toolbar: some View {
         ViewThatFits(in: .horizontal) {
             HStack(spacing: 6) {
@@ -144,24 +144,24 @@ struct TranscriptView: View {
             }
             .themedButton(primary: loader.filter == f)
             .fixedSize()
-            .accessibilityLabel("\(label(f)), \(loader.counts[f]) messages\(loader.filter == f ? ", choisi" : "")")
+            .accessibilityLabel("\(label(f)), \(loader.counts[f]) messages\(loader.filter == f ? L(", selected") : "")")
         }
-        Toggle("Contexte \(Format.number(Int64(loader.counts.meta)))", isOn: $loader.showMeta).toggleStyle(.button).fixedSize()
-            .help("Messages injectés par le harnais (skills, rappels système), masqués par défaut")
+        Toggle("Context \(Format.number(Int64(loader.counts.meta)))", isOn: $loader.showMeta).toggleStyle(.button).fixedSize()
+            .help("Messages injected by the harness (skills, system reminders), hidden by default")
     }
 
     @ViewBuilder var findControls: some View {
-        TextField("Trouver…", text: $find).textFieldStyle(.roundedBorder).frame(minWidth: 90, idealWidth: 160, maxWidth: 200)
+        TextField("Find…", text: $find).textFieldStyle(.roundedBorder).frame(minWidth: 90, idealWidth: 160, maxWidth: 200)
             .focused($findFocused)
             .onSubmit { step(1) }
         Text(find.isEmpty ? "" : "\(matches.isEmpty ? 0 : cursor + 1)/\(matches.count)").font(Typo.monoSmall).foregroundStyle(theme.muted)
             .fixedSize()
-        Button { step(-1) } label: { Image(systemName: "chevron.up") }.buttonStyle(.borderless).accessibilityLabel("Occurrence précédente")
-        Button { step(1) } label: { Image(systemName: "chevron.down") }.buttonStyle(.borderless).accessibilityLabel("Occurrence suivante")
-        Button { fontSize = max(10, fontSize - 1) } label: { Text("A−") }.buttonStyle(.borderless).accessibilityLabel("Texte plus petit")
-        Button { fontSize = min(20, fontSize + 1) } label: { Text("A+") }.buttonStyle(.borderless).accessibilityLabel("Texte plus grand")
-        Button { copyAll() } label: { Image(systemName: "doc.on.doc") }.buttonStyle(.borderless).help("Copier").accessibilityLabel("Copier le transcript")
-        Button { export() } label: { Image(systemName: "square.and.arrow.up") }.buttonStyle(.borderless).help("Exporter en Markdown").accessibilityLabel("Exporter en Markdown")
+        Button { step(-1) } label: { Image(systemName: "chevron.up") }.buttonStyle(.borderless).accessibilityLabel("Previous match")
+        Button { step(1) } label: { Image(systemName: "chevron.down") }.buttonStyle(.borderless).accessibilityLabel("Next match")
+        Button { fontSize = max(10, fontSize - 1) } label: { Text("A−") }.buttonStyle(.borderless).accessibilityLabel("Smaller text")
+        Button { fontSize = min(20, fontSize + 1) } label: { Text("A+") }.buttonStyle(.borderless).accessibilityLabel("Larger text")
+        Button { copyAll() } label: { Image(systemName: "doc.on.doc") }.buttonStyle(.borderless).help("Copy").accessibilityLabel("Copy transcript")
+        Button { export() } label: { Image(systemName: "square.and.arrow.up") }.buttonStyle(.borderless).help("Export as Markdown").accessibilityLabel("Export as Markdown")
     }
 
     func step(_ d: Int) {
@@ -171,12 +171,12 @@ struct TranscriptView: View {
     }
 
     func label(_ f: Queries.RoleFilter) -> String {
-        switch f { case .all: return "Tout"; case .user: return "Toi"; case .agent: return "Agent"; case .tools: return "Outils"; case .errors: return "Erreurs" }
+        switch f { case .all: return L("Everything"); case .user: return L("You"); case .agent: return L("Agent"); case .tools: return L("Tools"); case .errors: return L("Errors") }
     }
 
     var markdown: String {
         loader.items.map { it in
-            var s = "### \(it.role == "assistant" ? "Agent" : "Toi") · \(Format.date(it.ts))\n\n"
+            var s = "### \(it.role == "assistant" ? L("Agent") : L("You")) · \(Format.date(it.ts))\n\n"
             if let t = it.text, !t.isEmpty { s += t + "\n" }
             for tc in it.tools { s += "\n- `\(tc.tool)` \(tc.summary)" }
             return s
@@ -196,7 +196,7 @@ struct TranscriptView: View {
     }
 }
 
-/// Un tour : filet de couleur de rôle et libellé texte (jamais la couleur seule).
+/// A turn: role-colored rule and text label (never color alone).
 struct TurnView: View {
     @Environment(\.theme) private var theme
     let item: Queries.TranscriptItem
@@ -207,10 +207,10 @@ struct TurnView: View {
     @State private var expanded = false
 
     var role: (String, Color) {
-        if item.isMeta { return ("Contexte", theme.muted) }
-        if item.toolError { return ("Erreur d'outil", theme.bad) }
-        if item.toolResultLen > 0 { return ("Sortie d'outil", theme.muted) }
-        return item.role == "assistant" ? ("Agent", theme.accent) : ("Toi", theme.ok)
+        if item.isMeta { return (L("Context"), theme.muted) }
+        if item.toolError { return (L("Tool error"), theme.bad) }
+        if item.toolResultLen > 0 { return (L("Tool output"), theme.muted) }
+        return item.role == "assistant" ? (L("Agent"), theme.accent) : (L("You"), theme.ok)
     }
 
     var body: some View {
@@ -235,7 +235,7 @@ struct TurnView: View {
                         Text(tc.summary).font(Typo.mono).foregroundStyle(theme.muted).lineLimit(2).textSelection(.enabled)
                     }
                     .accessibilityElement(children: .combine)
-                    .accessibilityLabel("Appel d'outil \(tc.tool) : \(tc.summary)")
+                    .accessibilityLabel("Tool call \(tc.tool): \(tc.summary)")
                 }
                 if item.toolResultLen > 0 { outputView }
             }
@@ -261,14 +261,14 @@ struct TurnView: View {
                         .foregroundStyle(o.isError ? theme.bad : theme.text)
                         .textSelection(.enabled)
                     if lines.count > 20 {
-                        Button(expanded ? "Replier" : "Afficher les \(lines.count) lignes") { expanded.toggle() }.buttonStyle(.link)
+                        Button(expanded ? "Collapse" : "Show all \(lines.count) lines") { expanded.toggle() }.buttonStyle(.link)
                     }
                 }
                 .padding(8)
                 .background(RoundedRectangle(cornerRadius: 6).fill(theme.panel))
             }
         } else {
-            Button("Sortie d'outil (\(Format.number(Int64(item.toolResultLen))) caractères)") { loadOutput() }
+            Button("Tool output (\(Format.number(Int64(item.toolResultLen))) characters)") { loadOutput() }
                 .buttonStyle(.link)
                 .disabled(item.transcriptPath == nil || item.byteOffset == nil)
         }
@@ -278,7 +278,7 @@ struct TurnView: View {
         guard let p = item.transcriptPath, let off = item.byteOffset else { return }
         Task.detached {
             let o = Queries.toolOutputs(path: p, offset: off)
-            await MainActor.run { output = o.isEmpty ? [(nil, "Sortie illisible ou transcript modifié.", true)] : o }
+            await MainActor.run { output = o.isEmpty ? [(nil, L("Output unreadable or transcript modified."), true)] : o }
         }
     }
 }

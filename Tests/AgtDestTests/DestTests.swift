@@ -5,7 +5,7 @@ import Foundation
 import GRDB
 import Testing
 
-/// Transport enregistreur : réponses fabriquées, aucun appel réseau.
+/// Recording transport: canned responses, no network call.
 final class Recorder: @unchecked Sendable {
     var calls: [(method: String, path: String, body: [String: Any])] = []
     var respond: (String, String) -> (Int, String) = { _, _ in (200, "{}") }
@@ -37,8 +37,8 @@ struct Fixture {
             try db.execute(sql: "INSERT INTO profiles(id, config_dir, label) VALUES(1, '/tmp/prof-essai', 'essai')")
             try db.execute(sql: "INSERT INTO projects(id, cwd) VALUES(1, '/tmp/projet-essai')")
             try db.execute(sql: "INSERT INTO sessions(id, project_id, started_at, last_message_at, message_count) VALUES(?, 1, 1, 2, 4)", arguments: [sid])
-            try db.execute(sql: "INSERT INTO text_fields(session_id, field, generated_value) VALUES(?, 'titre', 'Migration du flamant')", arguments: [sid])
-            try db.execute(sql: "INSERT INTO open_points(session_id, text, origin) VALUES(?, 'écrire les tests', 'machine'), (?, 'pousser la branche', 'utilisateur')",
+            try db.execute(sql: "INSERT INTO text_fields(session_id, field, generated_value) VALUES(?, 'title', 'Migration du flamant')", arguments: [sid])
+            try db.execute(sql: "INSERT INTO open_points(session_id, text, origin) VALUES(?, 'écrire les tests', 'machine'), (?, 'pousser la branche', 'user')",
                            arguments: [sid, sid])
         }
         svc = DestinationService(db: pool, keys: KeyStore(service: "agco-tests-inexistant"))
@@ -73,7 +73,7 @@ struct Fixture {
 
     @Test func obsidianWritesTheNoteAndRewritesTheSameFile() throws {
         let f = try Fixture()
-        // Un fichier du même nom, écrit par quelqu'un d'autre, n'est jamais écrasé.
+        // A file with the same name, written by someone else, is never overwritten.
         let dir = f.vault.appendingPathComponent("Claude Code")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         try "à moi".write(to: dir.appendingPathComponent("Migrer un flamant.md"), atomically: true, encoding: .utf8)
@@ -85,11 +85,11 @@ struct Fixture {
         #expect(text.contains("tags:\n  - swift\n  - migration\n") && text.contains("session: \"\(f.sid)\""))
         #expect(text.contains("# Migrer un flamant\n\n## Concepts"))
         #expect(try String(contentsOf: dir.appendingPathComponent("Migrer un flamant.md"), encoding: .utf8) == "à moi")
-        // Renvoi avec un autre titre : même fichier.
+        // Sent again with another title: same file.
         try f.svc.send(session: f.sid, .obsidian, draft: Draft(title: "Autre titre", body: "corps 2"))
         let again = try String(contentsOf: dir.appendingPathComponent("Migrer un flamant (2).md"), encoding: .utf8)
         #expect(again.contains("title: \"Autre titre\"") && again.contains("corps 2"))
-        #expect(try f.svc.test(.obsidian) == "coffre « Coffre »")
+        #expect(try f.svc.test(.obsidian) == "vault “Coffre”")
     }
 
     @Test func notionNeedsARetrospectiveThenReplacesThePageBody() throws {
@@ -126,7 +126,7 @@ struct Fixture {
         f.rec.respond = { m, p in p.hasSuffix("/query") ? (200, #"{"results":[{"id":"page1"}]}"#) : (200, "{}") }
         #expect(try f.svc.syncJournal(session: f.sid) == "désactivé")
         try f.svc.setSetting("dest.notion.journal_sync", .bool(true))
-        try f.pool.write { try $0.execute(sql: "INSERT INTO text_fields(session_id, field, generated_value, user_value) VALUES(?, 'resume', 'généré', 'corrigé à la main')", arguments: [f.sid]) }
+        try f.pool.write { try $0.execute(sql: "INSERT INTO text_fields(session_id, field, generated_value, user_value) VALUES(?, 'summary', 'généré', 'corrigé à la main')", arguments: [f.sid]) }
         #expect(try f.svc.syncJournal(session: f.sid) == "mis à jour")
         let patch = try #require(f.rec.calls.last)
         #expect(patch.method == "PATCH" && patch.path.hasSuffix("/pages/page1"))
@@ -179,11 +179,11 @@ struct Fixture {
     @Test func disabledOrIncompleteDestinationRefuses() throws {
         let f = try Fixture()
         try f.svc.setSetting("dest.obsidian.enabled", .bool(false))
-        #expect { try f.svc.send(session: f.sid, .obsidian) } throws: { ($0 as? DestFailure)?.message.contains("désactivé") == true }
+        #expect { try f.svc.send(session: f.sid, .obsidian) } throws: { ($0 as? DestFailure)?.message.contains("disabled") == true }
         f.svc.token = { _ in nil }
-        #expect(f.svc.missing(.notion) == ["jeton"])
+        #expect(f.svc.missing(.notion) == ["token"])
         try f.svc.setSetting("dest.notion.database_id", .string(""))
-        #expect(f.svc.missing(.notion) == ["jeton", "base"])
+        #expect(f.svc.missing(.notion) == ["token", "database"])
         #expect(f.rec.calls.isEmpty)
     }
 
@@ -200,10 +200,10 @@ struct Fixture {
         #expect(svc.setting("dest.notion.database_id")?.stringValue == "abc123")
     }
 
-    /// Les trois services du trousseau suivent `AgtIdentity.keychainFamilies` (écart 98).
+    /// The three keychain services follow `AgtIdentity.keychainFamilies` (gap 98).
     @Test func keychainServicesAreTheMigratedFamilies() {
-        #expect([Espace.keychainService, KeyStore.defaultService, DestinationService.keychainService]
+        #expect([Space.keychainService, KeyStore.defaultService, DestinationService.keychainService]
             == AgtIdentity.keychainFamilies.map { AgtIdentity.keychainService($0) })
-        #expect(Espace.keychainService == "app.agentcompanion.espace")
+        #expect(Space.keychainService == "app.agentcompanion.espace")
     }
 }

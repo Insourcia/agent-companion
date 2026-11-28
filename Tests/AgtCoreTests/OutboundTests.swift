@@ -2,7 +2,7 @@
 import Foundation
 import Testing
 
-/// Nettoyage du texte de session avant un modèle ou un tiers (`Outbound`), et motifs nommés de `Diagnostic.redact`.
+/// Cleaning session text before it goes to a model or a third party (`Outbound`), and named patterns of `Diagnostic.redact`.
 @Suite struct OutboundTests {
     @Test func plainTextIsUntouched() {
         #expect(Outbound.stripTags("rien à retirer") == "rien à retirer")
@@ -19,20 +19,20 @@ import Testing
     @Test func nestedBlocks() {
         #expect(Outbound.stripTags("a<private>b<system-reminder>c</system-reminder>d</private>e") == "ae")
         #expect(Outbound.stripTags("a<private>b<private>c</private>d</private>e") == "ae", "même nom imbriqué")
-        // Fermetures croisées : rien de ce qui était ouvert ne survit.
+        // Crossed closings: nothing that was open survives.
         #expect(Outbound.stripTags("a<private>b<system-reminder>c</private>d</system-reminder>e") == "ae")
         #expect(Outbound.stripTags("1<system-reminder>2<persisted-output>3</persisted-output>4</system-reminder>5") == "15")
     }
 
     @Test func unclosedTags() {
-        // Citée dans une phrase : gardée (« comment marche <private> »).
+        // Quoted in a sentence: kept ("comment marche <private>").
         #expect(Outbound.stripTags("explique comment marche <private> dans claude-mem") == "explique comment marche <private> dans claude-mem")
-        // En début de ligne : un bloc tronqué ou jamais fermé part jusqu'à la fin.
+        // At the start of a line: a truncated or never-closed block is dropped up to the end.
         #expect(Outbound.stripTags("question\n<private>\nclé perso\nsuite") == "question\n")
         #expect(Outbound.stripTags("<system-reminder>tronqué au milieu…") == "")
-        // Un bloc complet à l'intérieur d'une ouvrante jamais fermée part quand même.
+        // A complete block inside an opening tag that is never closed is dropped all the same.
         #expect(Outbound.stripTags("parle de <private> et <system-reminder>x</system-reminder> fin") == "parle de <private> et  fin")
-        // Une fermante sans ouvrante reste.
+        // A closing tag without an opening one stays.
         #expect(Outbound.stripTags("a</private>b") == "a</private>b")
     }
 

@@ -2,7 +2,7 @@
 import Foundation
 import Testing
 
-/// Réveils programmés lus dans un transcript : lignes inventées, au format de Claude Code.
+/// Scheduled wakeups read from a transcript: made-up lines, in Claude Code's format.
 @Suite struct ScheduledWakeupsTests {
     let t0: Int64 = 1_795_000_000_000
 
@@ -62,7 +62,7 @@ import Testing
     }
 }
 
-/// La recherche par octets garde exactement les lignes qu'une lecture ligne par ligne retiendrait, dans l'ordre.
+/// The byte search keeps exactly the lines a line-by-line read would keep, in order.
 @Suite struct WakeupLinesTests {
     @Test func keepsOnlyWakeupLinesInFileOrder() {
         let lines = [

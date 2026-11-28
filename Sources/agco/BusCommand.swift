@@ -5,49 +5,50 @@ import GRDB
 
 struct BusCommand: ParsableCommand {
     static let configuration = CommandConfiguration(commandName: "bus",
-        abstract: "Fils du bus inter-sessions : lire, aller à la session, envoyer par les scripts d'équipe.",
-        discussion: """
-        Les bus d'équipe viennent de ~/.agent-bus/buses/*/config et ne sont lus qu'une fois activés (agco bus enable <bus>).
-        Le bus local tourne sur 127.0.0.1 (agco bus local --on). L'envoi passe par agent-bus-say.sh ; son refus est affiché tel quel.
-        """,
+        abstract: L("Inter-session bus threads: read them, go to the session, send through the team scripts."),
+        discussion: L("""
+        Team buses come from ~/.agent-bus/buses/*/config and are only read once enabled (agco bus enable <bus>).
+        The local bus runs on 127.0.0.1 (agco bus local --on). Sending goes through agent-bus-say.sh; its refusal is shown as is.
+        """),
         subcommands: [BusStatusCommand.self, BusThreadsCommand.self, BusShowCommand.self, BusGoCommand.self, BusDraftCommand.self,
                       BusSendCommand.self, BusListenCommand.self, BusReadCommand.self, BusEnableCommand.self, BusLocalCommand.self, BusAutoCommand.self,
                       BusSwitchCommand.self, BusWhereCommand.self])
 }
 
-/// Bus par défaut : le seul actif, sinon celui donné par --bus.
+/// Default bus: the only active one, otherwise the one given by --bus.
 func defaultBus(_ given: String?) -> String {
     if let given { return given }
     let st = daemonCall("bus.status")
     let active = (st["buses"]?.arrayValue ?? []).filter { $0["enabled"]?.boolValue == true }.compactMap { $0["bus"]?.stringValue }
     if active.count == 1 { return active[0] }
-    if active.isEmpty { fail("aucun bus actif : agco bus enable <bus> ou agco bus local --on", code: Exit.error) }
-    fail("plusieurs bus actifs (\(active.joined(separator: ", "))) : préciser --bus", code: ExitCode.validationFailure.rawValue)
+    if active.isEmpty { fail(L("no active bus: agco bus enable <bus> or agco bus local --on"), code: Exit.error) }
+    fail(L(format: "several active buses (%@): use --bus", active.joined(separator: ", ")), code: ExitCode.validationFailure.rawValue)
 }
 
 struct BusStatusCommand: ParsableCommand {
-    static let configuration = CommandConfiguration(commandName: "status", abstract: "Bus connus, état de la connexion.")
+    static let configuration = CommandConfiguration(commandName: "status", abstract: L("Known buses, connection state."))
     @OptionGroup var opts: JSONOption
     func run() throws {
         let st = daemonCall("bus.status")
         if opts.json { printJSON(st); return }
         let buses = st["buses"]?.arrayValue ?? []
-        if buses.isEmpty { print("Aucun bus : ni \(st["team_home"]?.stringValue ?? "~/.agent-bus")/buses, ni bus local (agco bus local --on).") }
+        if buses.isEmpty { print(L(format: "No bus: neither %@/buses nor a local bus (agco bus local --on).", st["team_home"]?.stringValue ?? "~/.agent-bus")) }
         for b in buses {
             let on = b["enabled"]?.boolValue == true
-            let status = on ? (b["status"]?.stringValue ?? "?") : "inactif"
-            print("\(b["bus"]?.stringValue ?? "?")\(b["local"]?.boolValue == true ? " (local)" : "")  \(status)  \(b["url"]?.stringValue ?? "")  identité \(b["identity"]?.stringValue ?? "?")"
-                  + (b["scripts"]?.boolValue == false ? "  · scripts d'envoi absents" : ""))
+            let status = on ? busStatusLabel(b["status"]?.stringValue ?? "?") : L("inactive")
+            print(L(format: "%@%@  %@  %@  identity %@", b["bus"]?.stringValue ?? "?", b["local"]?.boolValue == true ? " (local)" : "", status,
+                    b["url"]?.stringValue ?? "", b["identity"]?.stringValue ?? "?")
+                  + (b["scripts"]?.boolValue == false ? L("  · sending scripts missing") : ""))
             if let det = b["detail"]?.stringValue { print("  \(det)") }
         }
     }
 }
 
 struct BusThreadsCommand: ParsableCommand {
-    static let configuration = CommandConfiguration(commandName: "threads", abstract: "Fils, du plus récent au plus ancien.")
+    static let configuration = CommandConfiguration(commandName: "threads", abstract: L("Threads, newest first."))
     @Option(name: .long, help: "Bus.") var bus: String?
-    @Flag(name: .long, help: "Seulement les fils non lus.") var unread = false
-    @Option(name: .long, help: "Nombre de fils.") var limit = 30
+    @Flag(name: .long, help: ArgumentHelp(L("Unread threads only."))) var unread = false
+    @Option(name: .long, help: ArgumentHelp(L("Number of threads."))) var limit = 30
     @OptionGroup var opts: JSONOption
     func run() throws {
         let db = openReadOnly()
@@ -65,26 +66,60 @@ struct BusThreadsCommand: ParsableCommand {
              "updated_at": .int(r["updated_at"] ?? 0), "unread": .int(r["unread"] ?? 0), "messages": .int(r["n"] ?? 0)]
         }
         if opts.json { printJSON(.array(items)); return }
-        if items.isEmpty { print("Aucun fil."); return }
+        if items.isEmpty { print(L("No threads.")); return }
         for i in items {
             let u = i["unread"]?.intValue ?? 0
             let when = formatAgo(i["updated_at"]?.intValue ?? 0)
             print("\(u > 0 ? "●" : " ") #\(i["thread"]?.stringValue ?? "")  \(i["remote"]?.stringValue ?? "")  \(i["kind"]?.stringValue ?? "")  \(when)  \(i["messages"]?.intValue ?? 0) msg"
-                  + (u > 0 ? ", \(u) non lu\(u > 1 ? "s" : "")" : "") + (i["claimed_by"]?.stringValue.map { "  ↳ \($0.prefix(8))" } ?? ""))
+                  + (u > 1 ? L(format: ", %lld unread", u) : u == 1 ? L(", 1 unread") : "") + (i["claimed_by"]?.stringValue.map { "  ↳ \($0.prefix(8))" } ?? ""))
             print("    \(i["subject"]?.stringValue ?? "")")
         }
     }
 }
 
+/// Bus connection state sent by the daemon (`connecte`, `injoignable`, `arrete`), in words.
+func busStatusLabel(_ status: String) -> String {
+    switch status {
+    case "connecte": return L("connected")
+    case "injoignable": return L("unreachable")
+    case "arrete": return L("stopped")
+    default: return status
+    }
+}
+
+/// `action` returned by `bus.go` and `sessions.open` (`focus`, `nouvel_onglet`), in words.
+func openActionLabel(_ action: String?) -> String {
+    switch action {
+    case "focus": return L("tab brought to front")
+    case "nouvel_onglet": return L("resumed in a new tab")
+    case nil: return L("opened")
+    default: return action ?? ""
+    }
+}
+
+/// Status of an automatic reply (`BusAutoReply.Status`), in words.
+func autoReplyStatusLabel(_ status: String) -> String {
+    switch status {
+    case BusAutoReply.Status.running: return L("in progress")
+    case BusAutoReply.Status.draft: return L("draft")
+    case BusAutoReply.Status.used: return L("picked up")
+    case BusAutoReply.Status.dismissed: return L("dismissed")
+    case BusAutoReply.Status.sent: return L("sent")
+    case BusAutoReply.Status.failed: return L("failed")
+    case BusAutoReply.Status.skipped: return L("skipped")
+    default: return status
+    }
+}
+
 func formatAgo(_ ms: Int64) -> String {
     let d = Date(timeIntervalSince1970: Double(ms) / 1000)
-    let f = DateFormatter(); f.locale = Locale(identifier: "fr_FR"); f.dateFormat = "dd/MM HH:mm"
+    let f = DateFormatter(); f.locale = Lang.locale; f.setLocalizedDateFormatFromTemplate("ddMMHHmm")
     return f.string(from: d)
 }
 
 struct BusShowCommand: ParsableCommand {
-    static let configuration = CommandConfiguration(commandName: "show", abstract: "Messages d'un fil, avec leur séquence NATS.")
-    @Argument(help: "Fil (#xxxxxxxx ou xxxxxxxx).") var thread: String
+    static let configuration = CommandConfiguration(commandName: "show", abstract: L("Messages of a thread, with their NATS sequence."))
+    @Argument(help: ArgumentHelp(L("Thread (#xxxxxxxx or xxxxxxxx)."))) var thread: String
     @Option(name: .long, help: "Bus.") var bus: String?
     @OptionGroup var opts: JSONOption
     func run() throws {
@@ -96,7 +131,7 @@ struct BusShowCommand: ParsableCommand {
                 WHERE thread=?1 AND (?2 IS NULL OR bus_id=?2) ORDER BY ts, seq
                 """, arguments: [t, bus])
         }
-        if rows.isEmpty { fail("fil #\(t) inconnu", code: Exit.notFound) }
+        if rows.isEmpty { fail(L(format: "unknown thread #%@", t), code: Exit.notFound) }
         let items: [JSONValue] = rows.map { r in
             ["bus": .string(r["bus_id"]), "stream": .string(r["stream"]), "seq": .int(r["seq"]), "sender": .string(r["sender"] ?? ""),
              "recipient": .string(r["recipient"] ?? ""), "scope": (r["scope"] as String?).map { .string($0) } ?? .null,
@@ -115,28 +150,29 @@ struct BusShowCommand: ParsableCommand {
 }
 
 struct BusGoCommand: ParsableCommand {
-    static let configuration = CommandConfiguration(commandName: "go", abstract: "Ouvre la session rattachée au fil et le marque lu.")
-    @Argument(help: "Fil.") var thread: String
+    static let configuration = CommandConfiguration(commandName: "go", abstract: L("Open the session attached to the thread and mark it read."))
+    @Argument(help: ArgumentHelp(L("Thread."))) var thread: String
     @Option(name: .long, help: "Bus.") var bus: String?
-    @Flag(name: .long, help: "Afficher la session sans l'ouvrir.") var dryRun = false
+    @Flag(name: .long, help: ArgumentHelp(L("Show the session without opening it."))) var dryRun = false
     @OptionGroup var opts: JSONOption
     func run() throws {
         let t = thread.hasPrefix("#") ? String(thread.dropFirst()) : thread
         let b = defaultBus(bus)
         let r = daemonCall(dryRun ? "bus.resolve" : "bus.go", ["bus": .string(b), "thread": .string(t)])
         if opts.json { printJSON(r); return }
-        print("Session \(r["session"]?.stringValue ?? "?")" + (dryRun ? "" : " : \(r["action"]?.stringValue ?? "ouverte")"))
+        let sid = r["session"]?.stringValue ?? "?"
+        print(dryRun ? "Session \(sid)" : L(format: "Session %@: %@", sid, openActionLabel(r["action"]?.stringValue)))
         if let c = r["command"]?.stringValue { print("  \(c)") }
     }
 }
 
-/// `agco bus brouillon <fil>` : la session rattachée au fil rédige une réponse ; rien n'est envoyé.
+/// `agco bus draft <thread>`: the session attached to the thread drafts a reply; nothing is sent.
 struct BusDraftCommand: ParsableCommand {
-    static let configuration = CommandConfiguration(commandName: "brouillon",
-        abstract: "Fait rédiger une réponse au fil par la session qui y est rattachée, sans la réveiller. Rien n'est envoyé.")
-    @Argument(help: "Fil.") var thread: String
+    static let configuration = CommandConfiguration(commandName: "draft",
+        abstract: L("Have the session attached to the thread draft a reply, without waking it up. Nothing is sent."), aliases: ["brouillon"])
+    @Argument(help: ArgumentHelp(L("Thread."))) var thread: String
     @Option(name: .long, help: "Bus.") var bus: String?
-    @Option(name: .long, help: "Session qui rédige, à la place de celle rattachée au fil.") var session: String?
+    @Option(name: .long, help: ArgumentHelp(L("Session that drafts, instead of the one attached to the thread."))) var session: String?
     @OptionGroup var opts: JSONOption
     func run() throws {
         let t = thread.hasPrefix("#") ? String(thread.dropFirst()) : thread
@@ -145,27 +181,27 @@ struct BusDraftCommand: ParsableCommand {
         let r = daemonCallLong("bus.draft", p)
         if opts.json { printJSON(r); return }
         print(r["draft"]?.stringValue ?? "")
-        let cost = r["cost_usd"]?.doubleValue.map { String(format: "%.2f $ au tarif API", $0) } ?? "coût inconnu"
-        print("\n— brouillon de la session \((r["session"]?.stringValue ?? "?").prefix(8)), \(cost). Rien n'est envoyé : agco bus send pour répondre.")
+        let cost = r["cost_usd"]?.doubleValue.map { L(format: "$%.2f at API prices", $0) } ?? L("unknown cost")
+        print(L(format: "\n— draft from session %@, %@. Nothing is sent: agco bus send to reply.", String((r["session"]?.stringValue ?? "?").prefix(8)), cost))
     }
 }
 
 struct BusSendCommand: ParsableCommand {
     static let configuration = CommandConfiguration(commandName: "send",
-        abstract: "Envoie un message (ou un fichier) par agent-bus-say.sh / agent-bus-file.sh.",
-        discussion: """
-        Sans --session, l'envoi part au nom de la session Claude Code où la commande tourne, sinon de la session liée au fil (--thread), sinon sans session.
-        Sans --scope, le message prend le premier périmètre que déclare le dépôt (.agent-bus-scope) : --scope all pour tout le monde.
-        --info marque un message qui n'appelle aucune réponse : il est remis au tour suivant, il ne réveille jamais une session.
-        """)
-    @Argument(help: "Destinataire (nom, ou all).") var to: String
+        abstract: L("Send a message (or a file) through agent-bus-say.sh / agent-bus-file.sh."),
+        discussion: L("""
+        Without --session, the message is sent on behalf of the Claude Code session the command runs in, otherwise of the session linked to the thread (--thread), otherwise without a session.
+        Without --scope, the message takes the first scope the repository declares (.agent-bus-scope): --scope all for everyone.
+        --info marks a message that calls for no reply: it is delivered on the next turn, it never wakes a session.
+        """))
+    @Argument(help: ArgumentHelp(L("Recipient (name, or all)."))) var to: String
     @Argument(help: "Message.") var text: String = ""
     @Option(name: .long, help: "Bus.") var bus: String?
-    @Option(name: .long, help: "Périmètre (slug, ou all ; absent : celui du dépôt).") var scope: String?
-    @Option(name: .long, help: "Fil à rattacher.") var thread: String?
-    @Option(name: .long, help: "Session émettrice (identifiant ou préfixe).") var session: String?
-    @Option(name: .long, help: "Fichier à déposer (agent-bus-file.sh put).") var file: String?
-    @Flag(name: .long, help: "N'appelle aucune réponse : ne réveille pas le destinataire.") var info = false
+    @Option(name: .long, help: ArgumentHelp(L("Scope (slug, or all; absent: the repository's)."))) var scope: String?
+    @Option(name: .long, help: ArgumentHelp(L("Thread to attach to."))) var thread: String?
+    @Option(name: .long, help: ArgumentHelp(L("Sending session (ID or prefix)."))) var session: String?
+    @Option(name: .long, help: ArgumentHelp(L("File to drop (agent-bus-file.sh put)."))) var file: String?
+    @Flag(name: .long, help: ArgumentHelp(L("Calls for no reply: does not wake the recipient."))) var info = false
     @OptionGroup var opts: JSONOption
     func run() throws {
         var p: [String: JSONValue] = ["bus": .string(defaultBus(bus)), "to": .string(to), "text": .string(text),
@@ -174,35 +210,35 @@ struct BusSendCommand: ParsableCommand {
         if let scope { p["scope"] = .string(scope) }
         if let thread { p["thread"] = .string(thread.hasPrefix("#") ? String(thread.dropFirst()) : thread) }
         if let session { p["session"] = .string(session) }
-        // Depuis une session Claude Code : c'est elle qui écrit, et le fil lui revient (remise des réponses).
+        // From a Claude Code session: that session is the writer, and the thread comes back to it (reply delivery).
         else if let current = currentSessionID(openReadOnly()) { p["current_session"] = .string(current) }
         if let file { p["file"] = .string((file as NSString).expandingTildeInPath) }
         let r = daemonCall("bus.send", .object(p))
         if opts.json { printJSON(r); return }
-        print(r["output"]?.stringValue ?? "envoyé")
+        print(r["output"]?.stringValue ?? L("sent"))
     }
 }
 
-/// Écoute d'une session inactive : lancée en tâche de fond par la session, elle rend la main dès qu'un message
-/// l'attend (fil de l'espace, premier message réservé, diffusion, salle), ce qui réveille la session. C'est le
-/// rôle d'`agent-bus-listen.sh` pour l'ancien bus. La veille (`agco hook rewake`, posée par `agco hook install`) fait
-/// la même chose sans tâche à relancer : l'écoute reste pour un profil sans elle, et pour l'outil Monitor
-/// (`--follow`). Un arrêt n'est jamais muet : il dit pourquoi, pour qu'une écoute morte ne passe pas pour un canal calme.
+/// Listener for an idle session: launched in the background by the session, it returns as soon as a message
+/// is waiting for it (space thread, first reserved message, broadcast, room), which wakes the session up. It plays the
+/// role of `agent-bus-listen.sh` for the old bus. The watch (`agco hook rewake`, installed by `agco hook install`) does
+/// the same without a task to relaunch: the listener remains for a profile without it, and for the Monitor tool
+/// (`--follow`). A stop is never silent: it says why, so that a dead listener does not pass for a quiet channel.
 struct BusListenCommand: ParsableCommand {
     static let configuration = CommandConfiguration(commandName: "listen",
-        abstract: "Attend les messages adressés à cette session, les affiche et rend la main (à lancer en tâche de fond).",
-        discussion: """
-        Sans --follow, la commande s'arrête au premier message : la tâche de fond qui se termine réveille la session, qui \
-        relance l'écoute après avoir traité le message. Avec --follow, chaque message est une ligne de plus (outil Monitor).
-        Les messages affichés sont accusés : le hook UserPromptSubmit ne les remet pas une seconde fois.
-        """)
-    @Option(name: .long, help: "Session (identifiant ou préfixe ; absent : celle où la commande tourne).") var session: String?
-    @Option(name: .long, help: "Secondes entre deux relevés.") var interval: Double = 3
-    @Flag(name: .long, help: "Continuer après chaque message.") var follow = false
+        abstract: L("Wait for messages addressed to this session, print them and return (run it in the background)."),
+        discussion: L("""
+        Without --follow, the command stops at the first message: the background task that ends wakes the session, which \
+        listens again after handling the message. With --follow, each message is one more line (Monitor tool).
+        Printed messages are acknowledged: the UserPromptSubmit hook does not deliver them a second time.
+        """))
+    @Option(name: .long, help: ArgumentHelp(L("Session (ID or prefix; absent: the one the command runs in)."))) var session: String?
+    @Option(name: .long, help: ArgumentHelp(L("Seconds between two checks."))) var interval: Double = 3
+    @Flag(name: .long, help: ArgumentHelp(L("Keep going after each message."))) var follow = false
 
     func run() throws {
         guard let sid = session ?? currentSessionID(openReadOnly()) else {
-            fail("écoute impossible : session Claude Code introuvable (préciser --session)", code: Exit.error)
+            fail(L("cannot listen: Claude Code session not found (use --session)"), code: Exit.error)
         }
         let cwd = FileManager.default.currentDirectoryPath
         let pause = max(1, interval)
@@ -213,19 +249,19 @@ struct BusListenCommand: ParsableCommand {
                 failures = 0
                 if let out = r["output"]?.stringValue, !out.isEmpty {
                     var text = out
-                    if !follow { text += "\n\n[agco] Écoute terminée sur ce message. Pour la suite : agco bus listen, en tâche de fond." }
+                    if !follow { text += L("\n\n[agco] Listening ended on this message. To continue: agco bus listen, in the background.") }
                     FileHandle.standardOutput.write(Data((text + "\n").utf8))
                     try? FileHandle.standardOutput.synchronize()
                     if let ids = r["ids"] { _ = try? AgtClient().call("rooms.inbox.ack", ["ids": ids]) }
                     if !follow { return }
                 }
             } catch AgtClient.Failure.remote(let e) {
-                fail("arrêt de l'écoute : \(e.message)", code: e.code == "introuvable" ? Exit.notFound : Exit.error)
+                fail(L(format: "listening stopped: %@", e.message), code: e.code == "not_found" ? Exit.notFound : Exit.error)
             } catch {
-                // Démon redémarré (mise à jour, installation) : quelques essais avant d'abandonner, en le disant.
+                // Daemon restarted (update, install): a few attempts before giving up, saying so.
                 failures += 1
                 if failures >= 20 {
-                    fail("arrêt de l'écoute : le démon ne répond plus (\(error)), cette session ne reçoit plus rien",
+                    fail(L(format: "listening stopped: the daemon no longer responds (%@), this session no longer receives anything", "\(error)"),
                          code: Exit.unreachable)
                 }
             }
@@ -235,91 +271,91 @@ struct BusListenCommand: ParsableCommand {
 }
 
 struct BusReadCommand: ParsableCommand {
-    static let configuration = CommandConfiguration(commandName: "read", abstract: "Marque lu un fil, ou tout le bus.")
-    @Argument(help: "Fil (absent : tous).") var thread: String?
+    static let configuration = CommandConfiguration(commandName: "read", abstract: L("Mark a thread as read, or the whole bus."))
+    @Argument(help: ArgumentHelp(L("Thread (absent: all)."))) var thread: String?
     @Option(name: .long, help: "Bus.") var bus: String?
     func run() throws {
         var p: [String: JSONValue] = ["bus": .string(defaultBus(bus))]
         if let thread { p["thread"] = .string(thread.hasPrefix("#") ? String(thread.dropFirst()) : thread) }
         _ = daemonCall("bus.read", .object(p))
-        print("lu")
+        print(L("marked as read"))
     }
 }
 
 struct BusEnableCommand: ParsableCommand {
     static let configuration = CommandConfiguration(commandName: "enable",
-        abstract: "Active la lecture d'un bus d'équipe de ~/.agent-bus (consommateur éphémère, jamais celui de l'équipe).")
-    @Argument(help: "Nom du bus (dossier de ~/.agent-bus/buses).") var bus: String
-    @Flag(name: .long, help: "Désactiver.") var off = false
+        abstract: L("Enable reading a team bus from ~/.agent-bus (ephemeral consumer, never the team's)."))
+    @Argument(help: ArgumentHelp(L("Bus name (folder in ~/.agent-bus/buses)."))) var bus: String
+    @Flag(name: .long, help: ArgumentHelp(L("Disable."))) var off = false
     func run() throws {
         _ = daemonCall("bus.enable", ["bus": .string(bus), "enabled": .bool(!off)])
-        print("bus \(bus) : \(off ? "désactivé" : "activé")")
+        print(off ? L(format: "bus %@: disabled", bus) : L(format: "bus %@: enabled", bus))
     }
 }
 
 struct BusLocalCommand: ParsableCommand {
-    static let configuration = CommandConfiguration(commandName: "local", abstract: "Lance ou arrête le bus local (nats-server sur 127.0.0.1).")
-    @Flag(name: .long, help: "Lancer.") var on = false
-    @Flag(name: .long, help: "Arrêter.") var off = false
-    @Option(name: .long, help: "Port (défaut 4250).") var port: Int?
+    static let configuration = CommandConfiguration(commandName: "local", abstract: L("Start or stop the local bus (nats-server on 127.0.0.1)."))
+    @Flag(name: .long, help: ArgumentHelp(L("Start."))) var on = false
+    @Flag(name: .long, help: ArgumentHelp(L("Stop."))) var off = false
+    @Option(name: .long, help: ArgumentHelp(L("Port (default 4250)."))) var port: Int?
     func run() throws {
-        guard on != off else { fail("--on ou --off", code: ExitCode.validationFailure.rawValue) }
+        guard on != off else { fail(L("--on or --off"), code: ExitCode.validationFailure.rawValue) }
         var p: [String: JSONValue] = ["bus": "local", "enabled": .bool(on)]
         if let port { p["port"] = .int(Int64(port)) }
         _ = daemonCall("bus.enable", .object(p))
-        print("bus local : \(on ? "lancé" : "arrêté")")
+        print(on ? L("local bus: started") : L("local bus: stopped"))
     }
 }
 
-/// `agco bus auto` : réponses automatiques d'une session aux messages reçus sur ses fils (`BusAutoReply`).
+/// `agco bus auto`: automatic replies from a session to messages received on its threads (`BusAutoReply`).
 struct BusAutoCommand: ParsableCommand {
     static let configuration = CommandConfiguration(commandName: "auto",
-        abstract: "Réponses automatiques : la session d'un fil répond aux demandes reçues, sans être réveillée ni rien exécuter.",
-        discussion: """
-        Sans argument : sessions réglées, dépense du jour par expéditeur et dernières réponses.
-        Modes : off (par défaut), brouillon (la réponse attend dans la vue Fils, tu l'envoies), direct (session de garde :
-        la réponse part en ton nom, précédée de « [réponse automatique … non relue] »).
-        Garde-fous : demandes adressées à ce poste seulement, jamais de réponse à une réponse automatique,
-        \(BusAutoReply.maxPerThreadPerHour) réponses par fil et par heure au plus, plafond par expéditeur et par jour (\(BusAutoReply.defaultDailyUSD) $ par défaut, au tarif API).
-        """)
-    @Argument(help: "Session (identifiant ou préfixe).") var session: String?
-    @Argument(help: "Mode : off, brouillon ou direct.") var mode: String?
-    @Option(name: .long, help: "Plafond du jour par expéditeur, en dollars au tarif API.") var plafond: Double?
+        abstract: L("Automatic replies: a thread's session answers the requests it receives, without being woken up or running anything."),
+        discussion: L(format: """
+        Without arguments: configured sessions, today's spending per sender and latest replies.
+        Modes: off (default), draft (the reply waits in the Threads view, you send it), direct (on-call session:
+        the reply goes out in your name, preceded by “[réponse automatique … non relue]”).
+        Safeguards: requests addressed to this machine only, never a reply to an automatic reply,
+        at most %lld replies per thread per hour, a cap per sender per day ($%@ by default, at API prices).
+        """, BusAutoReply.maxPerThreadPerHour, "\(BusAutoReply.defaultDailyUSD)"))
+    @Argument(help: ArgumentHelp(L("Session (ID or prefix)."))) var session: String?
+    @Argument(help: ArgumentHelp(L("Mode: off, draft or direct."))) var mode: String?
+    @Option(name: [.customLong("cap"), .customLong("plafond")], help: ArgumentHelp(L("Daily cap per sender, in dollars at API prices."), valueName: "cap")) var cap: Double?
     @OptionGroup var opts: JSONOption
 
     func run() throws {
-        if let plafond { _ = daemonCall("bus.autoreply.cap", ["usd": .double(plafond)]) }
+        if let cap { _ = daemonCall("bus.autoreply.cap", ["usd": .double(cap)]) }
         if let session {
-            guard let mode else { throw ValidationError("mode attendu : off, brouillon ou direct") }
+            guard let mode else { throw ValidationError(L("mode expected: off, draft or direct")) }
             let raw = ["off": "off", "brouillon": "draft", "draft": "draft", "direct": "direct"][mode]
-            guard let raw else { throw ValidationError("mode inconnu : \(mode) (off, brouillon ou direct)") }
+            guard let raw else { throw ValidationError(L(format: "unknown mode: %@ (off, draft or direct)", mode)) }
             let r = daemonCall("bus.autoreply.set", ["id": .string(session), "mode": .string(raw)])
             if opts.json { printJSON(r); return }
-            let label = ["off": "désactivées", "draft": "en brouillon", "direct": "directes (session de garde)"][raw]!
-            print("réponses automatiques de \((r["session"]?.stringValue ?? session).prefix(8)) : \(label)")
+            let label = ["off": L("replies off"), "draft": L("as drafts"), "direct": L("direct (on-call session)")][raw]!
+            print(L(format: "automatic replies from %@: %@", String((r["session"]?.stringValue ?? session).prefix(8)), label))
             return
         }
         let st = daemonCall("bus.autoreply.status")
         if opts.json { printJSON(st); return }
         let modes = st["modes"]?.objectValue ?? [:]
-        print(String(format: "plafond par expéditeur et par jour : %.2f $", st["daily_usd"]?.doubleValue ?? BusAutoReply.defaultDailyUSD))
-        if modes.isEmpty { print("aucune session ne répond automatiquement (agco bus auto <session> brouillon|direct)") }
+        print(L(format: "cap per sender per day: $%.2f", st["daily_usd"]?.doubleValue ?? BusAutoReply.defaultDailyUSD))
+        if modes.isEmpty { print(L("no session replies automatically (agco bus auto <session> draft|direct)")) }
         for (id, m) in modes.sorted(by: { $0.key < $1.key }) {
-            print("  \(id.prefix(8))  \(m.stringValue == "direct" ? "direct" : "brouillon")")
+            print("  \(id.prefix(8))  \(m.stringValue == "direct" ? "direct" : L("draft"))")
         }
         let today = st["today"]?.arrayValue ?? []
         if !today.isEmpty {
-            print("aujourd'hui :")
+            print(L("today:"))
             for t in today {
-                print(String(format: "  %@  %.2f $  (%lld réponse(s))", t["sender"]?.stringValue ?? "?", t["usd"]?.doubleValue ?? 0, t["count"]?.intValue ?? 0))
+                print(L(format: "  %@  $%.2f  (%lld replies)", t["sender"]?.stringValue ?? "?", t["usd"]?.doubleValue ?? 0, t["count"]?.intValue ?? 0))
             }
         }
         let recent = st["recent"]?.arrayValue ?? []
-        if !recent.isEmpty { print("dernières :") }
+        if !recent.isEmpty { print(L("latest:")) }
         for r in recent.prefix(10) {
-            let cost = r["cost_usd"]?.doubleValue.map { String(format: "  %.2f $", $0) } ?? ""
+            let cost = r["cost_usd"]?.doubleValue.map { L(format: "  $%.2f", $0) } ?? ""
             let why = r["failure"]?.stringValue.map { "  · \($0)" } ?? ""
-            print("  #\(r["thread"]?.stringValue ?? "?")  \(r["sender"]?.stringValue ?? "?")  \(r["status"]?.stringValue ?? "?")\(cost)\(why)")
+            print("  #\(r["thread"]?.stringValue ?? "?")  \(r["sender"]?.stringValue ?? "?")  \(autoReplyStatusLabel(r["status"]?.stringValue ?? "?"))\(cost)\(why)")
         }
     }
 }

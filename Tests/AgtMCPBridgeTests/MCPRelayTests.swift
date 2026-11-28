@@ -3,7 +3,7 @@ import AgtCore
 import Foundation
 import Testing
 
-/// Le relais stdio (`agco mcp-relais`) devant le pont, alimenté par des tubes comme le ferait Claude Code.
+/// The stdio relay (`agco mcp-relay`) in front of the bridge, fed through pipes the way Claude Code would.
 @Suite(.serialized) struct MCPRelayTests {
     final class Harness: @unchecked Sendable {
         let input = Pipe(), output = Pipe()
@@ -67,7 +67,7 @@ import Testing
         #expect(i?["result"]?["serverInfo"]?["name"] == "faux")
         let r = await h.call(1, "bonjour")
         #expect(MCPBridgeTests.text(try #require(r)) == "bonjour")
-        // Deux appels en même temps, chacun reçoit sa réponse.
+        // Two calls at the same time, each gets its own response.
         async let a = h.call(2, "deux")
         async let c = h.call(3, "trois")
         let (ra, rc) = await (a, c)
@@ -83,7 +83,7 @@ import Testing
         #expect(MCPBridgeTests.text(r1) == "avant")
         let port = b1.port
         b1.stop()
-        // Autre clé : la session signée n'est plus reconnue (404), le relais rejoue son initialize.
+        // Another key: the signed session is no longer recognized (404), the relay replays its initialize.
         let (b2, _) = try MCPBridgeTests.bridge(port: port)
         defer { b2.stop() }
         let r2 = try #require(await h.call(2, "après"))
@@ -94,11 +94,11 @@ import Testing
         let h = Harness("http://127.0.0.1:9/faux/mcp")
         h.send(["jsonrpc": "2.0", "id": 0, "method": "initialize", "params": [:]])
         let r = await h.reply(0)
-        #expect(r?["error"]?["message"]?.stringValue?.hasPrefix("pont MCP") == true)
+        #expect(r?["error"]?["message"]?.stringValue?.hasPrefix("MCP bridge") == true)
     }
 
     static let local = ["python3", "-I", MCPBridgeTests.script]
-    /// Empreinte de la déclaration du faux serveur, telle que le relais la calcule.
+    /// Fingerprint of the fake server's declaration, as the relay computes it.
     static let fakeFingerprint = MCPServerSpec.fingerprint(command: "python3", args: ["-I", MCPBridgeTests.script], env: ["FAUX_SECRET": "ne-sort-jamais"])
 
     @Test func sameDeclarationUsesTheSharedCopy() async throws {
@@ -115,7 +115,7 @@ import Testing
     @Test func differentDeclarationRunsItsOwnCopy() async throws {
         let (b, _) = try MCPBridgeTests.bridge()
         defer { b.stop() }
-        // Autre valeur de variable que celle du pont : la session ne doit pas passer par sa copie.
+        // A variable value different from the bridge's: the session must not go through its copy.
         let other = MCPServerSpec.fingerprint(command: "python3", args: ["-I", MCPBridgeTests.script], env: ["FAUX_SECRET": "autre"])
         let h = Harness(b.url(for: "faux"), fingerprint: other, fallback: Self.local)
         let i = await h.start()
@@ -158,6 +158,11 @@ import Testing
         #expect(u.command == "npx" && u.args == ["-y", "tavily-mcp"])
         #expect(MCPRelayDecl.unwrap(command: "npx", args: ["-y", "x"]) == nil)
         #expect(MCPRelayDecl.unwrap(command: "agco", args: ["mcp-relais", "x", "--"]) == nil)
+        // Declarations written by this version, and by earlier ones (`mcp-relais`), are both recognized.
+        let en = try #require(MCPRelayDecl.unwrap(command: "agco", args: ["mcp-relay", "tavily", "--", "npx", "-y", "tavily-mcp"]))
+        #expect(en.command == "npx" && en.args == ["-y", "tavily-mcp"])
+        #expect(MCPRelayDecl.wrap(name: "x", command: "npx", args: []) == ["mcp-relais", "x", "--", "npx"])
+        #expect(MCPDeclarationFile.relayEntry(["command": "agco", "args": ["mcp-relais", "x", "--", "npx"]], name: "x", relay: false, agco: "agco")?["command"] as? String == "npx")
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("agco-relais-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let f = dir.appendingPathComponent("serveurs.json")
@@ -211,9 +216,9 @@ import Testing
         """))
         #expect(try MCPDeclarationFile.setRelay(on, name: "tavily", relay: true, agco: agco) == nil, "déjà relayé")
         #expect(try MCPDeclarationFile.setRelay(on, name: "tavily", relay: false, agco: agco) == Self.sample, "retour exact")
-        // Entrée sur une ligne, sans args.
-        let court = try #require(try MCPDeclarationFile.setRelay(Self.sample, name: "court", relay: true, agco: agco))
-        #expect(court.contains(#""court": {"command": "/Users/x/.local/bin/agco", "args": ["mcp-relais", "court", "--", "outil"]}"#))
+        // Entry on one line, without args.
+        let short = try #require(try MCPDeclarationFile.setRelay(Self.sample, name: "court", relay: true, agco: agco))
+        #expect(short.contains(#""court": {"command": "/Users/x/.local/bin/agco", "args": ["mcp-relais", "court", "--", "outil"]}"#))
         #expect(throws: (any Error).self) { try MCPDeclarationFile.setRelay(Self.sample, name: "web", relay: true, agco: agco) }
         #expect(throws: (any Error).self) { try MCPDeclarationFile.setRelay(Self.sample, name: "absent", relay: true, agco: agco) }
     }
@@ -229,7 +234,7 @@ import Testing
         #expect(MCPDeclarationFile.relayed(f) == ["tavily"])
         #expect(try String(contentsOf: f.appendingPathExtension("agt-bak"), encoding: .utf8) == Self.sample)
         #expect((try FileManager.default.attributesOfItem(atPath: f.path)[.posixPermissions] as? Int) == 0o600)
-        // Le pont lit la commande d'origine.
+        // The bridge reads the original command.
         #expect(try MCPSpecReader.read(f).first { $0.name == "tavily" }?.command == "npx")
     }
 
@@ -250,13 +255,13 @@ import Testing
         let home = FileManager.default.temporaryDirectory.appendingPathComponent("agco-prof-\(UUID().uuidString)")
         let dir = home.appendingPathComponent(".claude-2")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        // Pas de .claude.json dans le dossier : profil par défaut, fichier à côté.
+        // No .claude.json in the folder: default profile, file next to it.
         #expect(MCPDeclarationFile.profileFile(configDir: dir.path) == home.appendingPathComponent(".claude.json"))
         try "{}".write(to: dir.appendingPathComponent(".claude.json"), atomically: true, encoding: .utf8)
         #expect(MCPDeclarationFile.profileFile(configDir: dir.path) == dir.appendingPathComponent(".claude.json"))
     }
 
-    /// Bascule réelle par `claude mcp`, dans un profil jetable (sautée sans binaire claude).
+    /// Real switch through `claude mcp`, in a throwaway profile (skipped without a claude binary).
     @Test(.enabled(if: ClaudeCLI.binary() != nil)) func redeclareGoesThroughClaudeMCP() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("agco-claude-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)

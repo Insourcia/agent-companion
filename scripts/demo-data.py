@@ -40,7 +40,7 @@ PROFILES = {
                   tier="default_claude_max_5x"),
 }
 
-# état : busy, waiting:<raison>, idle (vivantes) ; asleep:manuel, asleep:auto ; closed.
+# état : busy, waiting:<raison>, idle (vivantes) ; asleep:manual, asleep:auto ; closed.
 # ago : minutes depuis le dernier message. mem : mémoire du processus de démonstration, en Mo.
 SESSIONS = [
     dict(slug="checkout-address", profile="work", project="storefront", branch="feat/checkout-redesign",
@@ -133,7 +133,7 @@ SESSIONS = [
          tags=["terraform", "infra", "upgrade"],
          points=["Book the production window", "Pin the AWS provider before upgrading production"]),
     dict(slug="batch-inserts", profile="work", project="data-pipeline", branch="perf/batch-inserts",
-         model="claude-opus-5-5", state="asleep:manuel", ago=310, turns=52, mem=0, freed=412,
+         model="claude-opus-5-5", state="asleep:manual", ago=310, turns=52, mem=0, freed=412,
          title="Batch inserts: 4x faster nightly load",
          prompt="The nightly load takes 50 minutes, most of it in row-by-row inserts. Batch them and measure.",
          files=["pipeline/load/writer.py", "pipeline/load/batching.py", "tests/load/test_batching.py", "bench/nightly.py"],
@@ -502,7 +502,7 @@ def seed_db(home):
     with db:
         for s in SESSIONS:
             session, at = sid(s["slug"]), now_ms - s["ago"] * 60_000
-            fields = dict(resume=s["summary"], journal="\n".join(s["journal"]), etiquettes=", ".join(s["tags"]))
+            fields = dict(summary=s["summary"], journal="\n".join(s["journal"]), tags=", ".join(s["tags"]))
             for field, value in fields.items():
                 db.execute("INSERT OR REPLACE INTO text_fields(session_id, field, generated_value, generated_at) VALUES(?,?,?,?)",
                            (session, field, value, at))

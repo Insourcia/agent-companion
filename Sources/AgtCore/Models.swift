@@ -7,7 +7,7 @@ public struct ProfileRow: Codable, Sendable, FetchableRecord, Hashable {
     public var configDir: String
     public var label: String?
     public var enabled: Bool
-    /// Compte Claude du dossier (`oauthAccount.accountUuid`), NULL tant qu'il n'a pas été lu.
+    /// The folder's Claude account (`oauthAccount.accountUuid`), NULL until it has been read.
     public var accountUUID: String?
     public var accountEmail: String?
 

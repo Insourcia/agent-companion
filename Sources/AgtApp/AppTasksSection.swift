@@ -2,7 +2,7 @@ import AgtCore
 import GRDB
 import SwiftUI
 
-/// Tâches de l'app : coût du jour et du mois par type et par fournisseur, exécutions, échecs avec Relancer.
+/// App tasks: cost for the day and the month by type and by provider, runs, failures with Retry.
 struct AppTasksSection: View {
     @Environment(\.theme) private var theme
     @EnvironmentObject var model: AppModel
@@ -20,30 +20,30 @@ struct AppTasksSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("Tâches de l'app").font(Typo.section).foregroundStyle(theme.muted)
-            table("Par type", byType, label: { TaskLabels.label($0) })
-            table("Par fournisseur", byProvider, label: { key in AppModel.providerLabels.first(where: { $0.id == key })?.label ?? key })
+            Text("App tasks").font(Typo.section).foregroundStyle(theme.muted)
+            table("By type", byType, label: { TaskLabels.label($0) })
+            table("By provider", byProvider, label: { key in AppModel.providerLabels.first(where: { $0.id == key })?.label ?? key })
             if !failures.isEmpty {
-                Text("En échec").font(Typo.section).foregroundStyle(theme.bad)
+                Text("Failed").font(Typo.section).foregroundStyle(theme.bad)
                 ForEach(failures) { r in
                     HStack(alignment: .top) {
                         Image(systemName: "xmark.octagon").foregroundStyle(theme.bad).accessibilityHidden(true)
                         VStack(alignment: .leading, spacing: 2) {
                             Text("\(TaskLabels.label(r.type)) · \(Format.ago(r.at))").font(Typo.secondary).foregroundStyle(theme.text)
-                            Text(L(r.reason ?? "échec")).font(Typo.monoSmall).foregroundStyle(theme.muted).lineLimit(3)
+                            Text(r.reason.map { L($0) } ?? L("failed")).font(Typo.monoSmall).foregroundStyle(theme.muted).lineLimit(3)
                         }
                         Spacer()
-                        Button("Relancer") { Task { await model.act("tasks.retry", ["run": .int(r.id)]); load() } }
+                        Button("Retry") { Task { await model.act("tasks.retry", ["run": .int(r.id)]); load() } }
                             .disabled(!model.daemonConnected)
                     }
                     .accessibilityElement(children: .combine)
                 }
             }
-            Text("Dernières exécutions").font(Typo.section).foregroundStyle(theme.muted)
+            Text("Latest runs").font(Typo.section).foregroundStyle(theme.muted)
             ForEach(recent) { r in
                 HStack {
-                    Image(systemName: r.status == "ok" ? "checkmark.circle" : r.status == "echec" ? "xmark.octagon" : "clock")
-                        .foregroundStyle(r.status == "ok" ? theme.ok : r.status == "echec" ? theme.bad : theme.muted).accessibilityHidden(true)
+                    Image(systemName: r.status == "ok" ? "checkmark.circle" : r.status == "failed" ? "xmark.octagon" : "clock")
+                        .foregroundStyle(r.status == "ok" ? theme.ok : r.status == "failed" ? theme.bad : theme.muted).accessibilityHidden(true)
                     Text(TaskLabels.label(r.type)).font(Typo.secondary).frame(width: 120, alignment: .leading)
                     Text("\(r.provider) · \(r.model)").font(Typo.monoSmall).foregroundStyle(theme.muted).lineLimit(1)
                     Spacer()
@@ -52,7 +52,7 @@ struct AppTasksSection: View {
                     Text(Format.ago(r.at)).font(Typo.monoSmall).foregroundStyle(theme.muted).frame(width: 90, alignment: .trailing)
                 }
                 .accessibilityElement(children: .combine)
-                .accessibilityLabel("\(TaskLabels.label(r.type)), \(r.status == "ok" ? "réussie" : r.status == "echec" ? "en échec" : "en cours"), \(r.provider)")
+                .accessibilityLabel("\(TaskLabels.label(r.type)), \(r.status == "ok" ? L("succeeded") : r.status == "failed" ? L("run failed") : L("in progress")), \(r.provider)")
             }
         }
         .padding(12)
@@ -66,10 +66,10 @@ struct AppTasksSection: View {
             HStack {
                 Text(L(title)).font(Typo.secondary.weight(.semibold)).foregroundStyle(theme.text).frame(width: 160, alignment: .leading)
                 Spacer()
-                Text("Aujourd'hui").font(Typo.secondary).foregroundStyle(theme.muted).frame(width: 130, alignment: .trailing)
-                Text("Ce mois").font(Typo.secondary).foregroundStyle(theme.muted).frame(width: 130, alignment: .trailing)
+                Text("Today").font(Typo.secondary).foregroundStyle(theme.muted).frame(width: 130, alignment: .trailing)
+                Text("This month").font(Typo.secondary).foregroundStyle(theme.muted).frame(width: 130, alignment: .trailing)
             }
-            if lines.isEmpty { Text("Aucune exécution ce mois-ci.").font(Typo.secondary).foregroundStyle(theme.muted) }
+            if lines.isEmpty { Text("No runs this month.").font(Typo.secondary).foregroundStyle(theme.muted) }
             ForEach(lines) { l in
                 HStack {
                     Text(label(l.key)).font(Typo.secondary).foregroundStyle(theme.text).frame(width: 160, alignment: .leading)
@@ -109,9 +109,9 @@ struct AppTasksSection: View {
                         reason: r["failure_reason"], at: r["started_at"] ?? 0, session: r["session_id"])
                 }
             }
-            // En échec : la dernière tentative d'une chaîne a échoué et rien ne l'a relancée depuis.
+            // Failed: the last attempt of a chain failed and nothing has retried it since.
             failures = await runs("""
-                SELECT * FROM llm_runs r WHERE status='echec' AND task_type != 'import'
+                SELECT * FROM llm_runs r WHERE status='failed' AND task_type != 'import'
                   AND NOT EXISTS (SELECT 1 FROM llm_runs n WHERE n.fallback_of=r.id)
                   AND NOT EXISTS (SELECT 1 FROM llm_runs o WHERE o.task_type=r.task_type AND coalesce(o.session_id,'')=coalesce(r.session_id,'')
                                   AND o.status='ok' AND o.started_at > r.started_at)

@@ -17,7 +17,7 @@ enum AppActivation {
     }
 }
 
-/// Raccourci global ⌃⌥Espace (Carbon : seul moyen sans autorisation d'accessibilité).
+/// Global shortcut ⌃⌥Space (Carbon: the only way without the accessibility permission).
 @MainActor
 final class HotKey {
     static let shared = HotKey()
@@ -49,7 +49,7 @@ final class HotKey {
     }
 }
 
-/// Notifications du démon (fin d'hibernation, session réveillée…) avec l'action « Réveiller ».
+/// Daemon notifications (hibernation finished, session woken…) with the "Réveiller" action.
 @MainActor
 final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     static let shared = Notifier()
@@ -57,8 +57,8 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     private var configured = false
     private var authorized = true
 
-    /// Le centre de notifications exige un paquet `.app` : l'exécutable de `.build/debug` (captures) porte un
-    /// identifiant de paquet par son Info.plist intégré, mais `UNUserNotificationCenter` y lève une exception.
+    /// The notification center requires a `.app` bundle: the `.build/debug` executable (screenshots) carries a
+    /// bundle identifier through its embedded Info.plist, but `UNUserNotificationCenter` throws an exception there.
     var hasAppBundle: Bool { Bundle.main.bundleIdentifier != nil && Bundle.main.bundleURL.pathExtension == "app" }
 
     func configure() {
@@ -66,10 +66,10 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         configured = true
         let c = UNUserNotificationCenter.current()
         c.delegate = self
-        let wake = UNNotificationAction(identifier: "wake", title: "Réveiller", options: [.foreground])
-        let go = UNNotificationAction(identifier: "bus.go", title: "Aller à la session", options: [.foreground])
-        let read = UNNotificationAction(identifier: "bus.read", title: "Marquer lu", options: [])
-        let tab = UNNotificationAction(identifier: "focus", title: L("Aller à l'onglet"), options: [])
+        let wake = UNNotificationAction(identifier: "wake", title: L("Wake"), options: [.foreground])
+        let go = UNNotificationAction(identifier: "bus.go", title: L("Go to session"), options: [.foreground])
+        let read = UNNotificationAction(identifier: "bus.read", title: L("Mark as read"), options: [])
+        let tab = UNNotificationAction(identifier: "focus", title: L("Go to tab"), options: [])
         c.setNotificationCategories([UNNotificationCategory(identifier: "session", actions: [wake], intentIdentifiers: []),
                                      UNNotificationCategory(identifier: "bus", actions: [go, read], intentIdentifiers: []),
                                      UNNotificationCategory(identifier: "hook", actions: [tab], intentIdentifiers: [])])
@@ -77,13 +77,13 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
             if !ok { AgtLog.shared.info("notifications refusées\(err.map { " : \($0)" } ?? "")") }
             Task { @MainActor in Notifier.shared.authorized = ok }
         }
-        // L'autorisation se change dans Réglages Système : on la relit au retour dans l'app.
+        // The permission is changed in System Settings: reread it when coming back to the app.
         NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
             Task { @MainActor in _ = await Notifier.shared.status() }
         }
     }
 
-    /// État actuel de l'autorisation, relu auprès de macOS (et retenu pour `post`).
+    /// Current permission state, reread from macOS (and kept for `post`).
     func status() async -> UNAuthorizationStatus {
         guard hasAppBundle else { return .denied }
         let s = await UNUserNotificationCenter.current().notificationSettings().authorizationStatus
@@ -91,8 +91,8 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         return s
     }
 
-    /// Demande l'autorisation. macOS ne pose la question qu'une fois : si elle a été refusée,
-    /// seule la page Notifications de Réglages Système peut la rendre, on l'ouvre donc à la place.
+    /// Requests the permission. macOS only asks once: if it was denied,
+    /// only the Notifications page of System Settings can grant it, so we open that instead.
     func requestOrOpenSettings() async -> UNAuthorizationStatus {
         configure()
         switch await status() {
@@ -116,7 +116,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     func post(_ data: JSONValue?) {
         configure()
         AgtLog.shared.info("notification du démon (session \(data?["session"]?.stringValue ?? "—"), action \(data?["action"]?.stringValue ?? "—"), autorisée \(authorized))")
-        // Une capture d'écran (`AGT_SNAPSHOT_DIR`) n'affiche rien à l'utilisateur.
+        // A screenshot run (`AGT_SNAPSHOT_DIR`) shows nothing to the user.
         if ProcessInfo.processInfo.environment["AGT_SNAPSHOT_DIR"] != nil { return }
         guard authorized, hasAppBundle else { return fallback(data) }
         let content = UNMutableNotificationContent()
@@ -128,11 +128,11 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         } else if let sid = data?["session"]?.stringValue {
             content.userInfo = ["session": sid]
             if data?["action"]?.stringValue == "wake" { content.categoryIdentifier = "session" }
-            // Hooks de Claude Code (permission, tour fini, rappel) : un clic amène l'onglet de la session.
+            // Claude Code hooks (permission, finished turn, reminder): a click brings up the session's tab.
             if data?["action"]?.stringValue == "focus" {
                 content.userInfo = ["session": sid, "focus": true]
                 content.categoryIdentifier = "hook"
-                // Une notification par session et par catégorie : la suivante remplace la précédente.
+                // One notification per session and per category: the next one replaces the previous one.
                 let id = "hook.\(sid).\(data?["category"]?.stringValue ?? "")"
                 UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: id, content: content, trigger: nil))
                 return
@@ -141,7 +141,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
     }
 
-    /// Notifications refusées à l'app : notification simple par osascript, sans le bouton « Réveiller ».
+    /// Notifications denied to the app: plain notification via osascript, without the "Réveiller" button.
     private func fallback(_ data: JSONValue?) {
         let title = data?["title"]?.stringValue ?? "Agent Companion"
         let body = data?["body"]?.stringValue ?? ""
@@ -170,7 +170,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         }
     }
 
-    /// Notification du bus (P10) : « Aller à la session », « Marquer lu », ou clic → le fil.
+    /// Bus notification (P10): "Aller à la session", "Marquer lu", or click → the thread.
     func respondBus(action: String, bus: String, thread: String) {
         guard let model else { return }
         AgtLog.shared.info("réponse à la notification du bus : \(action) #\(thread)")
@@ -181,27 +181,27 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         }
     }
 
-    /// Réponse à une notification : « Réveiller », ou clic → fiche de la session (P4).
+    /// Response to a notification: "Réveiller", or click → the session's detail pane (P4).
     func respond(action: String, session sid: String) {
         guard let model else { return }
         AgtLog.shared.info("réponse à la notification : \(action == "wake" ? "Réveiller" : action == "focus" ? "aller à l'onglet" : "ouvrir la fiche") \(sid)")
         if action == "wake", let s = model.session(sid) {
             model.wake([s])
         } else if action == "focus", let s = model.session(sid), s.state.isLive {
-            // Même chemin que « Aller à l'onglet » de la fiche.
+            // Same path as the detail pane's "Aller à l'onglet".
             model.open(s)
         } else {
             model.pane = .sessions
             model.scope = .all
             model.filterText = ""
             model.selection = [sid]
-            model.detailTab = .fiche
+            model.detailTab = .card
             AppActivation.bringToFront()
         }
     }
 
-    /// Recette de P4 sans autorisation de notifications : `AGT_SIMULATE_NOTIFICATION=wake:<id>` ou `open:<id>`
-    /// rejoue la réponse, par le même chemin qu'un clic, une fois les sessions chargées.
+    /// P4 acceptance test without notification permission: `AGT_SIMULATE_NOTIFICATION=wake:<id>` or `open:<id>`
+    /// replays the response, through the same path as a click, once the sessions are loaded.
     func simulateFromEnvironment() {
         guard let v = ProcessInfo.processInfo.environment["AGT_SIMULATE_NOTIFICATION"] else { return }
         let parts = v.split(separator: ":", maxSplits: 1).map(String.init)

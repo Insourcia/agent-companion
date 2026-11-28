@@ -2,8 +2,8 @@ import AgtCore
 import GRDB
 import SwiftUI
 
-/// Texte à deux couches (P8) : clic → édition en place ; « modifié par toi » signale une retouche. Le menu du
-/// champ dit qui l'a écrit et quand, propose de revenir à la version générée et de relancer la génération.
+/// Two-layer text (P8): click → in-place editing; "modifié par toi" flags a manual edit. The field's
+/// menu says who wrote it and when, and offers to revert to the generated version and to regenerate.
 struct TwoLayerField: View {
     @Environment(\.theme) private var theme
     @EnvironmentObject var model: AppModel
@@ -20,13 +20,13 @@ struct TwoLayerField: View {
     @State private var draft = ""
     @FocusState private var focused: Bool
 
-    var origin: TextOrigin { text?.origin ?? .aucun }
+    var origin: TextOrigin { text?.origin ?? .missing }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 6) {
                 if let label { Text(label).font(Typo.body.weight(.semibold)).foregroundStyle(theme.text) }
-                if origin == .utilisateur { Chip(text: "modifié par toi", tone: .accent) }
+                if origin == .user { Chip(text: L("edited by you"), tone: .accent) }
                 Spacer()
                 fieldMenu
             }
@@ -44,8 +44,8 @@ struct TwoLayerField: View {
                 .focused($focused)
                 .onExitCommand { editing = false }
                 HStack {
-                    Button("Enregistrer", action: save).themedButton(primary: true).keyboardShortcut(.return, modifiers: multiline ? .command : [])
-                    Button("Annuler") { editing = false }.themedButton()
+                    Button("Save", action: save).themedButton(primary: true).keyboardShortcut(.return, modifiers: multiline ? .command : [])
+                    Button("Cancel") { editing = false }.themedButton()
                 }
             } else {
                 Text(text?.value ?? placeholder)
@@ -54,9 +54,9 @@ struct TwoLayerField: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(Rectangle())
                     .onTapGesture { begin() }
-                    .help("Cliquer pour modifier")
+                    .help("Click to edit")
                     .accessibilityAddTraits(.isButton)
-                    .accessibilityHint("Modifier \(label ?? field)")
+                    .accessibilityHint("Edit \(label ?? field)")
             }
         }
     }
@@ -64,18 +64,18 @@ struct TwoLayerField: View {
     var fieldMenu: some View {
         Menu {
             if let at = text?.generatedAt {
-                Text("Généré \(Format.ago(at))\(text?.generatedModel.map { " par \(Format.modelName($0))" } ?? "")")
-                if let u = text?.userAt, origin == .utilisateur { Text("Modifié par toi \(Format.ago(u))") }
+                Text("Generated \(Format.ago(at))\(text?.generatedModel.map { L(format: " by %@", Format.modelName($0)) } ?? "")")
+                if let u = text?.userAt, origin == .user { Text("Edited by you \(Format.ago(u))") }
                 Divider()
             }
-            Button("Modifier") { begin() }
-            if origin == .utilisateur, text?.generatedValue != nil {
-                Button("Revenir à la version générée") { model.revertText(sessionID, field: field) }
+            Button("Edit") { begin() }
+            if origin == .user, text?.generatedValue != nil {
+                Button("Revert to the generated version") { model.revertText(sessionID, field: field) }
             }
-            if let regenerate { Button("Relancer la génération", action: regenerate) }
+            if let regenerate { Button("Generate again", action: regenerate) }
         } label: { Image(systemName: "ellipsis") }
         .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-        .accessibilityLabel("Actions sur \(label ?? field)")
+        .accessibilityLabel("Actions on \(label ?? field)")
         .disabled(!model.daemonConnected)
     }
 
@@ -93,15 +93,15 @@ struct TwoLayerField: View {
     }
 }
 
-/// Nom de la session : celui de Claude Code, le même que dans `claude --resume`, la liste Remote Control et
-/// l'onglet. Le renommer ici le renomme dans Claude Code. Une session ouverte garde son nom tant qu'elle tourne :
-/// l'app copie alors la commande `/rename` et ouvre son onglet. Le titre écrit par le moteur LLM n'est qu'une
-/// proposition (menu), sauf si Claude Code n'a encore donné aucun nom.
+/// Session name: Claude Code's, the same as in `claude --resume`, the Remote Control list and
+/// the tab. Renaming it here renames it in Claude Code. An open session keeps its name while it runs:
+/// the app then copies the `/rename` command and opens its tab. The title written by the LLM engine is only a
+/// suggestion (menu), unless Claude Code has not given any name yet.
 struct SessionNameField: View {
     @Environment(\.theme) private var theme
     @EnvironmentObject var model: AppModel
     let session: SessionSummary
-    /// Titre proposé par le moteur LLM (`text_fields`, champ `titre`).
+    /// Title suggested by the LLM engine (`text_fields`, `title` field).
     let proposal: TextFieldValue?
 
     @State private var editing = false
@@ -115,7 +115,7 @@ struct SessionNameField: View {
         VStack(alignment: .leading, spacing: 6) {
             HStack(alignment: .firstTextBaseline, spacing: 6) {
                 if editing {
-                    TextField("Nom de la session", text: $draft).font(Typo.sessionTitle).textFieldStyle(.plain)
+                    TextField("Session name", text: $draft).font(Typo.sessionTitle).textFieldStyle(.plain)
                         .padding(4).background(RoundedRectangle(cornerRadius: 6).fill(theme.raise))
                         .focused($focused).onSubmit(save).onExitCommand { editing = false }
                 } else {
@@ -123,19 +123,19 @@ struct SessionNameField: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .contentShape(Rectangle())
                         .onTapGesture { begin() }
-                        .help(open ? "Cliquer pour renommer. Session ouverte : l'app copiera la commande /rename pour son onglet."
-                                   : "Cliquer pour renommer, ici et dans Claude Code")
+                        .help(open ? "Click to rename. Open session: the app will copy the /rename command for its tab."
+                                   : "Click to rename, here and in Claude Code")
                         .accessibilityAddTraits(.isButton)
-                        .accessibilityHint("Renommer la session")
+                        .accessibilityHint("Rename session")
                 }
                 menu
             }
             if editing {
                 HStack(spacing: 8) {
-                    Button(open ? "Copier /rename" : "Renommer", action: save).themedButton(primary: true)
-                    Button("Annuler") { editing = false }.themedButton()
+                    Button(open ? "Copy /rename" : "Rename", action: save).themedButton(primary: true)
+                    Button("Cancel") { editing = false }.themedButton()
                     if open {
-                        Text("Session ouverte : Claude Code garde son nom tant qu'elle tourne.")
+                        Text("Open session: Claude Code keeps its name while it runs.")
                             .font(Typo.secondary).foregroundStyle(theme.muted).lineLimit(2)
                     }
                 }
@@ -145,23 +145,23 @@ struct SessionNameField: View {
 
     var menu: some View {
         Menu {
-            Button("Renommer…") { begin() }
-            if let p = proposed { Button("Prendre le titre proposé : \(p)") { model.rename(session, to: p) } }
-            if session.titleOrigin == .utilisateur {
-                Button("Revenir au nom de Claude Code") { model.revertText(session.id, field: "titre") }
+            Button("Rename…") { begin() }
+            if let p = proposed { Button("Use the suggested title: \(p)") { model.rename(session, to: p) } }
+            if session.titleOrigin == .user {
+                Button("Revert to the Claude Code name") { model.revertText(session.id, field: "title") }
             }
             if model.llmConfigured {
-                Button(proposed == nil ? "Proposer un titre" : "Proposer un autre titre") {
-                    Task { await model.analyze("titre", ids: [session.id]) }
+                Button(proposed == nil ? "Suggest a title" : "Suggest another title") {
+                    Task { await model.analyze("title", ids: [session.id]) }
                 }
             }
             if let at = proposal?.generatedAt, proposal?.generatedValue != nil {
                 Divider()
-                Text("Titre proposé \(Format.ago(at))\(proposal?.generatedModel.map { " par \(Format.modelName($0))" } ?? "")")
+                Text("Suggested title \(Format.ago(at))\(proposal?.generatedModel.map { L(format: " by %@", Format.modelName($0)) } ?? "")")
             }
         } label: { Image(systemName: "ellipsis") }
         .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-        .accessibilityLabel("Actions sur le nom de la session")
+        .accessibilityLabel("Actions on the session name")
         .disabled(!model.daemonConnected)
     }
 
@@ -177,8 +177,8 @@ struct SessionNameField: View {
     }
 }
 
-/// Section « Journal » : résumé, journal, étiquettes et notes, avec l'état vide du §5 et l'état de la dernière
-/// exécution (en cours, échec avec Relancer).
+/// "Journal" section: summary, log, tags and notes, with the §5 empty state and the state of the last
+/// run (in progress, failed with Retry).
 struct JournalSection: View {
     @Environment(\.theme) private var theme
     @Environment(\.openSettings) private var openSettings
@@ -191,48 +191,48 @@ struct JournalSection: View {
     func text(_ f: String) -> TextFieldValue? { detail.texts.first { $0.field == f && $0.value != nil } }
 
     var body: some View {
-        let has = ["resume", "journal", "etiquettes", "notes"].contains { text($0) != nil }
-        let running = runs["journal"]?.status == "en_cours" || model.isBusy("journal", [sessionID])
+        let has = ["summary", "journal", "tags", "notes"].contains { text($0) != nil }
+        let running = runs["journal"]?.status == "in_progress" || model.isBusy("journal", [sessionID])
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 SectionHeader(text: "Journal")
                 if !running, let at = written, let last = detail.summary.lastMessageAt, last - at > Self.staleAfterMs {
-                    Text("la session a continué depuis").font(Typo.secondary).foregroundStyle(theme.muted)
-                        .help("Journal écrit le \(Format.date(at)), avant les derniers échanges (\(Format.ago(last))). Relancer le met à jour.")
+                    Text("the session has continued since").font(Typo.secondary).foregroundStyle(theme.muted)
+                        .help("Journal written on \(Format.date(at)), before the latest exchanges (\(Format.ago(last))). Generating again updates it.")
                 }
                 Spacer()
-                if running { ProgressView().controlSize(.small); Text("génération…").font(Typo.secondary).foregroundStyle(theme.muted) }
+                if running { ProgressView().controlSize(.small); Text("generating…").font(Typo.secondary).foregroundStyle(theme.muted) }
                 else if has && model.llmConfigured {
-                    Button("Relancer") { generate() }.themedButton().disabled(!model.daemonConnected)
+                    Button("Retry") { generate() }.themedButton().disabled(!model.daemonConnected)
                 }
             }
-            if let r = runs["journal"], r.status == "echec", !running {
-                Banner(level: .error, text: "Échec : \(failure ?? r.failure ?? "raison inconnue")") {
-                    Button("Relancer") { model.retry(run: r.id) }.themedButton(primary: true)
+            if let r = runs["journal"], r.status == "failed", !running {
+                Banner(level: .error, text: "Failed: \(failure ?? r.failure ?? L("unknown reason"))") {
+                    Button("Retry") { model.retry(run: r.id) }.themedButton(primary: true)
                 }
             }
             if !has {
                 if !model.llmConfigured {
                     HStack(spacing: 8) {
-                        Text("Pas de journal : aucun fournisseur réglé.").font(Typo.secondary).foregroundStyle(theme.muted)
-                        Button("Régler le moteur LLM") {
+                        Text("No journal: no provider set up.").font(Typo.secondary).foregroundStyle(theme.muted)
+                        Button("Set up the LLM engine") {
                             UserDefaults.standard.set("llm", forKey: "settingsTab")
                             openSettings()
                         }.themedButton()
                     }
                 } else if !running {
                     HStack(spacing: 8) {
-                        Text("Pas encore de journal pour cette session.").font(Typo.secondary).foregroundStyle(theme.muted)
-                        Button("Générer le journal") { generate() }.themedButton(primary: true).disabled(!model.daemonConnected)
+                        Text("No journal for this session yet.").font(Typo.secondary).foregroundStyle(theme.muted)
+                        Button("Generate journal") { generate() }.themedButton(primary: true).disabled(!model.daemonConnected)
                     }
                 }
             }
-            ForEach(["resume", "journal", "etiquettes", "notes"], id: \.self) { f in
-                // Les notes sont à toi seul : le champ reste offert même vide.
+            ForEach(["summary", "journal", "tags", "notes"], id: \.self) { f in
+                // Notes are yours alone: the field stays available even when empty.
                 if text(f) != nil || f == "notes" {
                     TwoLayerField(sessionID: sessionID, field: f, label: Self.label(f), text: text(f),
-                                  placeholder: f == "notes" ? "Cliquer pour ajouter des notes" : "",
-                                  multiline: f != "etiquettes",
+                                  placeholder: f == "notes" ? L("Click to add notes") : "",
+                                  multiline: f != "tags",
                                   regenerate: model.llmConfigured && f != "notes" ? { generate() } : nil)
                         .padding(12)
                         .frame(maxWidth: .infinity, alignment: .leading)
@@ -244,17 +244,17 @@ struct JournalSection: View {
 
     func generate() { Task { await model.analyze("journal", ids: [sessionID]) } }
 
-    /// Date du journal : la génération la plus récente parmi ses champs.
-    var written: Int64? { ["resume", "journal", "etiquettes"].compactMap { text($0)?.generatedAt }.max() }
-    /// Échanges postérieurs au journal au-delà desquels il est signalé comme dépassé.
+    /// Log date: the most recent generation among its fields.
+    var written: Int64? { ["summary", "journal", "tags"].compactMap { text($0)?.generatedAt }.max() }
+    /// Exchanges after the log beyond which it is flagged as outdated.
     static let staleAfterMs: Int64 = 15 * 60_000
 
     static func label(_ f: String) -> String {
-        switch f { case "resume": return L("Résumé"); case "journal": return L("Journal"); case "notes": return L("Notes"); case "etiquettes": return L("Étiquettes"); default: return f }
+        switch f { case "summary": return L("Summary"); case "journal": return L("Journal"); case "notes": return L("Notes"); case "tags": return L("Tags"); default: return f }
     }
 }
 
-/// Points ouverts : cases à cocher, ajout, « écrit par toi » ; les points écrits à la main ne sont jamais réécrits.
+/// Open items: checkboxes, add, "écrit par toi"; items written by hand are never rewritten.
 struct PointsSection: View {
     @Environment(\.theme) private var theme
     @EnvironmentObject var model: AppModel
@@ -264,28 +264,28 @@ struct PointsSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            SectionHeader(text: "Points ouverts")
+            SectionHeader(text: "Open items")
             ForEach(points) { p in
                 HStack(spacing: 8) {
                     Button { model.point(sessionID, p.done ? "undo" : "done", point: p.id) } label: {
                         Image(systemName: p.done ? "checkmark.square" : "square").foregroundStyle(p.done ? theme.ok : theme.muted)
                     }
                     .buttonStyle(.plain)
-                    .accessibilityLabel(p.done ? "Marquer à faire" : "Marquer fait")
+                    .accessibilityLabel(p.done ? "Mark as to do" : "Mark as done")
                     Text(p.text).font(Typo.body).foregroundStyle(p.done ? theme.muted : theme.text).strikethrough(p.done).textSelection(.enabled)
-                    if p.origin == "utilisateur" { Chip(text: "écrit par toi", tone: .accent) }
+                    if p.origin == "user" { Chip(text: L("written by you"), tone: .accent) }
                     Spacer()
                 }
                 .contextMenu {
-                    Button(p.done ? "Marquer à faire" : "Marquer fait") { model.point(sessionID, p.done ? "undo" : "done", point: p.id) }
-                    if p.origin == "utilisateur" { Button("Supprimer", role: .destructive) { model.point(sessionID, "delete", point: p.id) } }
+                    Button(p.done ? "Mark as to do" : "Mark as done") { model.point(sessionID, p.done ? "undo" : "done", point: p.id) }
+                    if p.origin == "user" { Button("Delete", role: .destructive) { model.point(sessionID, "delete", point: p.id) } }
                 }
                 .accessibilityElement(children: .combine)
-                .accessibilityLabel("\(p.done ? "fait" : "à faire") : \(p.text)\(p.origin == "utilisateur" ? ", écrit par toi" : "")")
+                .accessibilityLabel("\(p.done ? L("checked") : L("to do")): \(p.text)\(p.origin == "user" ? L(", written by you") : "")")
             }
             HStack(spacing: 6) {
                 Image(systemName: "plus.square").foregroundStyle(theme.muted).accessibilityHidden(true)
-                TextField("Ajouter un point…", text: $newPoint).textFieldStyle(.plain).font(Typo.body)
+                TextField("Add an item…", text: $newPoint).textFieldStyle(.plain).font(Typo.body)
                     .onSubmit {
                         let t = newPoint.trimmingCharacters(in: .whitespaces)
                         guard !t.isEmpty else { return }
@@ -298,7 +298,7 @@ struct PointsSection: View {
     }
 }
 
-/// Analyses de la session : date, modèle, coût, texte. Une analyse en échec offre Relancer.
+/// Session analyses: date, model, cost, text. A failed analysis offers Retry.
 struct AnalysesSection: View {
     @Environment(\.theme) private var theme
     @EnvironmentObject var model: AppModel
@@ -308,20 +308,20 @@ struct AnalysesSection: View {
     let failures: [String: String]
 
     var body: some View {
-        let retroRunning = runs["retrospective"]?.status == "en_cours" || model.isBusy("retrospective", [sessionID])
+        let retroRunning = runs["retrospective"]?.status == "in_progress" || model.isBusy("retrospective", [sessionID])
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 SectionHeader(text: "Analyses")
                 Spacer()
-                if retroRunning { ProgressView().controlSize(.small); Text("rétrospective en cours…").font(Typo.secondary).foregroundStyle(theme.muted) }
+                if retroRunning { ProgressView().controlSize(.small); Text("retrospective in progress…").font(Typo.secondary).foregroundStyle(theme.muted) }
             }
-            if let r = runs["retrospective"], r.status == "echec", !retroRunning {
-                Banner(level: .error, text: "Rétrospective : échec. \(failures["retrospective"] ?? r.failure ?? "")") {
-                    Button("Relancer") { model.retry(run: r.id) }.themedButton(primary: true)
+            if let r = runs["retrospective"], r.status == "failed", !retroRunning {
+                Banner(level: .error, text: "Retrospective: failed. \(failures["retrospective"] ?? r.failure ?? "")") {
+                    Button("Retry") { model.retry(run: r.id) }.themedButton(primary: true)
                 }
             }
             if analyses.isEmpty && !retroRunning {
-                Text("Aucune analyse. « Rétrospective » en lance une sur cette session.").font(Typo.secondary).foregroundStyle(theme.muted)
+                Text("No analysis. “Retrospective” runs one on this session.").font(Typo.secondary).foregroundStyle(theme.muted)
             }
             ForEach(analyses) { a in AnalysisRow(analysis: a) }
         }
@@ -344,7 +344,7 @@ struct AnalysisRow: View {
                 Text([Format.ago(analysis.createdAt), analysis.model, TaskLabels.cost(analysis.costUSD)].compactMap { $0 }.joined(separator: " · "))
                     .font(Typo.secondary).foregroundStyle(theme.muted)
                 Spacer()
-                Button("Ouvrir") { model.shownAnalysis = analysis }.buttonStyle(.link).font(Typo.secondary)
+                Button("Open") { model.shownAnalysis = analysis }.buttonStyle(.link).font(Typo.secondary)
             }
         }
         .padding(10)
@@ -352,7 +352,7 @@ struct AnalysisRow: View {
     }
 }
 
-/// Markdown des analyses : titres, listes et paragraphes, avec la mise en forme en ligne d'AttributedString.
+/// Analysis Markdown: headings, lists and paragraphs, with AttributedString's inline formatting.
 struct MarkdownText: View {
     @Environment(\.theme) private var theme
     let markdown: String
@@ -404,7 +404,7 @@ struct MarkdownText: View {
     }
 }
 
-/// Feuille d'une analyse (rapport sur la sélection, rétrospective ouverte).
+/// Analysis sheet (report on the selection, opened retrospective).
 struct AnalysisSheet: View {
     @Environment(\.theme) private var theme
     @EnvironmentObject var model: AppModel
@@ -417,11 +417,11 @@ struct AnalysisSheet: View {
                 Text([Format.date(analysis.createdAt), analysis.model, TaskLabels.cost(analysis.costUSD), "\(analysis.scope.count) session\(analysis.scope.count > 1 ? "s" : "")"]
                     .compactMap { $0 }.joined(separator: " · ")).font(Typo.secondary).foregroundStyle(theme.muted)
                 Spacer()
-                Button("Copier le texte") {
+                Button("Copy text") {
                     NSPasteboard.general.clearContents()
                     NSPasteboard.general.setString(analysis.markdown, forType: .string)
                 }.themedButton()
-                Button("Fermer") { model.shownAnalysis = nil }.themedButton(primary: true).keyboardShortcut(.cancelAction)
+                Button("Close") { model.shownAnalysis = nil }.themedButton(primary: true).keyboardShortcut(.cancelAction)
             }
             Rectangle().fill(theme.line).frame(height: 1)
             ScrollView { MarkdownText(markdown: analysis.markdown).padding(.vertical, 4) }
@@ -432,7 +432,7 @@ struct AnalysisSheet: View {
     }
 }
 
-/// Bouton « Rétrospective » avec le menu des fournisseurs réglés (le premier de la chaîne par défaut).
+/// "Rétrospective" button with the menu of configured providers (the first in the chain by default).
 struct RetrospectiveButton: View {
     @EnvironmentObject var model: AppModel
     let sessionID: String
@@ -442,25 +442,25 @@ struct RetrospectiveButton: View {
         let busy = model.isBusy("retrospective", [sessionID])
         Menu {
             ForEach(model.configuredProviders, id: \.id) { p in
-                Button("Avec \(p.label)") { Task { await model.analyze("retrospective", ids: [sessionID], provider: p.id) } }
+                Button("With \(p.label)") { Task { await model.analyze("retrospective", ids: [sessionID], provider: p.id) } }
             }
         } label: {
-            ActionLabel(title: busy ? "Rétrospective…" : "Rétrospective", symbol: "clock.arrow.circlepath", compact: compact)
+            ActionLabel(title: busy ? "Retrospective…" : "Retrospective", symbol: "clock.arrow.circlepath", compact: compact)
         } primaryAction: {
             Task { await model.analyze("retrospective", ids: [sessionID]) }
         }
         .menuStyle(.borderedButton).fixedSize()
         .disabled(busy || !model.llmConfigured || !model.daemonConnected)
-        .help(model.llmConfigured ? "Rétrospective de la session (chaîne de repli du réglage, ou fournisseur choisi)" : "Aucun fournisseur réglé")
+        .help(model.llmConfigured ? "Session retrospective (fallback chain from settings, or chosen provider)" : "No provider set up")
     }
 }
 
-/// Lecture des exécutions et analyses d'une session pour la fiche.
+/// Reads a session's runs and analyses for the sheet.
 @MainActor
 final class AnalysisLoader: ObservableObject {
     @Published var runs: [String: RunInfo] = [:]
     @Published var analyses: [AnalysisInfo] = []
-    /// Raison lisible d'un échec, avec ses replis (« quota claude-2 épuisé, puis clé Anthropic refusée »).
+    /// Readable reason for a failure, with its fallbacks ("quota claude-2 épuisé, puis clé Anthropic refusée").
     @Published var failures: [String: String] = [:]
 
     func load(_ model: AppModel, _ id: String) {
@@ -469,10 +469,10 @@ final class AnalysisLoader: ObservableObject {
             let r = try? await db.read { db -> ([String: RunInfo], [AnalysisInfo], [String: String]) in
                 let runs = try Queries.latestRuns(db, session: id)
                 var failures: [String: String] = [:]
-                for (t, run) in runs where run.status == "echec" {
-                    failures[t] = try Queries.attempts(db, run: run.id).compactMap(\.failure).joined(separator: ", puis ")
+                for (t, run) in runs where run.status == "failed" {
+                    failures[t] = try Queries.attempts(db, run: run.id).compactMap(\.failure).joined(separator: L(", then "))
                 }
-                return (runs, try Queries.analyses(db, session: id).filter { $0.kind == "retrospective" || $0.kind == "rapport" }, failures)
+                return (runs, try Queries.analyses(db, session: id).filter { $0.kind == "retrospective" || $0.kind == "report" }, failures)
             }
             if let r { runs = r.0; analyses = r.1; failures = r.2 }
         }

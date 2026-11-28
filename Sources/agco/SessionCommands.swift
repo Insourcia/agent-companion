@@ -5,15 +5,15 @@ import ArgumentParser
 import Foundation
 import GRDB
 
-// Lectures : la base en lecture seule, sans passer par le démon (ticket 18).
+// Reads: the database read-only, without going through the daemon (ticket 18).
 
 func openReadOnly() -> DatabaseQueue {
     let paths = AgtPaths()
     guard FileManager.default.fileExists(atPath: paths.database.path) else {
-        fail("base absente (\(paths.database.path)) : le démon n'a encore rien indexé", code: Exit.error)
+        fail(L(format: "database missing (%@): the daemon has not indexed anything yet", paths.database.path), code: Exit.error)
     }
     do { return try AgtDatabase.openReader(paths: paths) } catch {
-        fail("lecture de la base impossible : \(error)", code: Exit.error)
+        fail(L(format: "cannot read the database: %@", "\(error)"), code: Exit.error)
     }
 }
 
@@ -23,17 +23,17 @@ func emitJSON<T: Encodable>(_ key: String, _ value: T) {
     printJSON(.object(o))
 }
 
-/// Désignation d'une session : identifiant complet, préfixe unique ou `--self`.
+/// Designation of a session: full identifier, unique prefix or `--self`.
 struct SessionRef: ParsableArguments {
-    @Argument(help: "Identifiant complet ou préfixe unique de la session.") var session: String?
-    @Flag(name: .customLong("self"), help: "Session courante (CLAUDE_SESSION_ID, à défaut le processus parent).") var current = false
+    @Argument(help: ArgumentHelp(L("Full identifier or unique prefix of the session."))) var session: String?
+    @Flag(name: .customLong("self"), help: ArgumentHelp(L("Current session (CLAUDE_SESSION_ID, otherwise the parent process)."))) var current = false
 
     func resolve(_ db: DatabaseQueue) -> String {
         if current {
-            guard let id = currentSessionID(db) else { fail("session courante introuvable", code: Exit.notFound) }
+            guard let id = currentSessionID(db) else { fail(L("current session not found"), code: Exit.notFound) }
             return id
         }
-        guard let s = session else { fail("indiquer une session ou --self", code: ExitCode.validationFailure.rawValue) }
+        guard let s = session else { fail(L("specify a session or --self"), code: ExitCode.validationFailure.rawValue) }
         do { return try db.read { try Queries.resolveSession($0, s) } } catch let e as Queries.Resolve {
             if case .ambiguous = e { fail(e.description, code: Exit.error) }
             fail(e.description, code: Exit.notFound)
@@ -41,7 +41,7 @@ struct SessionRef: ParsableArguments {
     }
 }
 
-/// `CLAUDE_SESSION_ID`, sinon le premier ancêtre présent dans le registre `sessions/<pid>.json` d'un profil.
+/// `CLAUDE_SESSION_ID`, otherwise the first ancestor present in a profile's `sessions/<pid>.json` registry.
 func currentSessionID(_ db: DatabaseQueue) -> String? {
     let env = ProcessInfo.processInfo.environment
     if let id = env["CLAUDE_SESSION_ID"] ?? env["CLAUDE_CODE_SESSION_ID"], !id.isEmpty { return id }
@@ -69,14 +69,14 @@ func parentPID(of pid: pid_t) -> pid_t {
     return info.kp_eproc.e_ppid
 }
 
-/// Durée relative (« il y a 3 h ») et dates lisibles.
+/// Relative duration ("3 h ago") and readable dates.
 func ago(_ ms: Int64?) -> String {
     guard let ms else { return "—" }
     let s = Double(nowMs() - ms) / 1000
-    if s < 60 { return "à l'instant" }
-    if s < 3600 { return "il y a \(Int(s / 60)) min" }
-    if s < 86400 { return "il y a \(Int(s / 3600)) h" }
-    if s < 86400 * 30 { return "il y a \(Int(s / 86400)) j" }
+    if s < 60 { return L("just now") }
+    if s < 3600 { return L(format: "%lld min ago", Int(s / 60)) }
+    if s < 86400 { return L(format: "%lld h ago", Int(s / 3600)) }
+    if s < 86400 * 30 { return L(format: "%lld d ago", Int(s / 86400)) }
     return dateString(ms)
 }
 
@@ -90,15 +90,15 @@ func dateString(_ ms: Int64?) -> String {
 
 func stateSymbol(_ s: SessionState) -> String {
     switch s {
-    case .vivante: return "●"
+    case .live: return "●"
     case .inactive: return "◐"
-    case .endormie: return "☾"
-    case .arretee: return "○"
-    case .archivee: return "▫"
+    case .asleep: return "☾"
+    case .stopped: return "○"
+    case .archived: return "▫"
     }
 }
 
-/// `--since` : durée (« 3d », « 12h », « 30m ») ou date AAAA-MM-JJ.
+/// `--since`: duration ("3d", "12h", "30m") or date YYYY-MM-DD.
 func parseSince(_ s: String?) -> Int64? {
     guard let s, !s.isEmpty else { return nil }
     if let unit = s.last, let n = Double(s.dropLast()) {
@@ -108,7 +108,46 @@ func parseSince(_ s: String?) -> Int64? {
     let f = DateFormatter()
     f.dateFormat = "yyyy-MM-dd"
     if let d = f.date(from: s) { return Int64(d.timeIntervalSince1970 * 1000) }
-    fail("--since attend une durée (3d, 12h, 30m) ou une date AAAA-MM-JJ", code: ExitCode.validationFailure.rawValue)
+    fail(L("--since expects a duration (3d, 12h, 30m) or a date YYYY-MM-DD"), code: ExitCode.validationFailure.rawValue)
+}
+
+/// Display labels for wire values of the database (text fields, copy states, file operations, hit kinds).
+func textFieldLabel(_ f: String) -> String {
+    switch f {
+    case "title": return L("Title")
+    case "summary": return L("Summary")
+    case "journal": return L("Journal")
+    case "tags": return L("Tags")
+    case "notes": return L("Notes")
+    default: return f
+    }
+}
+
+func copyStateLabel(_ s: String) -> String {
+    switch s {
+    case "identical": return L("identical")
+    case "behind": return L("behind")
+    case "diverged": return L("diverged")
+    case "gone": return L("gone")
+    default: return s
+    }
+}
+
+func fileOpLabel(_ op: String) -> String {
+    switch op {
+    case "read": return L("read")
+    case "edit": return L("edited")
+    case "write": return L("written")
+    default: return op
+    }
+}
+
+func hitKindLabel(_ k: String) -> String {
+    switch k {
+    case "response": return L("response")
+    case "tool": return L("tool")
+    default: return k
+    }
 }
 
 func pad(_ s: String, _ n: Int) -> String {
@@ -118,19 +157,19 @@ func pad(_ s: String, _ n: Int) -> String {
 func humanBytes(_ b: Int64?) -> String {
     guard let b, b > 0 else { return "—" }
     let mb = Double(b) / 1_048_576
-    return mb >= 1024 ? String(format: "%.1f Go", mb / 1024) : String(format: "%.0f Mo", mb)
+    return mb >= 1024 ? L(format: "%.1f GB", mb / 1024) : L(format: "%.0f MB", mb)
 }
 
 struct SessionsCommand: ParsableCommand {
-    static let configuration = CommandConfiguration(commandName: "sessions", abstract: "Liste des sessions de tous les profils.")
-    @Flag(name: .long, help: "Sessions vivantes seulement.") var live = false
-    @Flag(name: .long, help: "Sessions endormies seulement.") var asleep = false
-    @Flag(name: .long, help: "Sessions arrêtées ou archivées.") var archived = false
-    @Flag(name: .long, help: "Sessions épinglées seulement.") var pinned = false
-    @Option(name: .long, help: "Profil (libellé ou dossier).") var profile: String?
-    @Option(name: .long, help: "Projet (chemin ou partie du chemin).") var project: String?
-    @Option(name: .long, help: "Activité depuis (3d, 12h, AAAA-MM-JJ).") var since: String?
-    @Option(name: .long, help: "Nombre maximal de sessions.") var limit: Int?
+    static let configuration = CommandConfiguration(commandName: "sessions", abstract: L("List the sessions of all profiles."))
+    @Flag(name: .long, help: ArgumentHelp(L("Live sessions only."))) var live = false
+    @Flag(name: .long, help: ArgumentHelp(L("Asleep sessions only."))) var asleep = false
+    @Flag(name: .long, help: ArgumentHelp(L("Stopped or archived sessions."))) var archived = false
+    @Flag(name: .long, help: ArgumentHelp(L("Pinned sessions only."))) var pinned = false
+    @Option(name: .long, help: ArgumentHelp(L("Profile (label or folder)."))) var profile: String?
+    @Option(name: .long, help: ArgumentHelp(L("Project (path or part of the path)."))) var project: String?
+    @Option(name: .long, help: ArgumentHelp(L("Activity since (3d, 12h, YYYY-MM-DD)."))) var since: String?
+    @Option(name: .long, help: ArgumentHelp(L("Maximum number of sessions."))) var limit: Int?
     @OptionGroup var opts: JSONOption
 
     func run() throws {
@@ -141,7 +180,7 @@ struct SessionsCommand: ParsableCommand {
         var list = try db.read { try Queries.sessions($0, filter: f) }
         fillITermTabs(&list)
         if opts.json { emitJSON("sessions", list); return }
-        if list.isEmpty { print("Aucune session."); return }
+        if list.isEmpty { print(L("No sessions.")); return }
         for s in list {
             let subs = s.subagentCount > 0 ? " (\(s.subagentCount))" : ""
             let tab = s.itermTab.map { "F\(s.itermWindow ?? 0)·O\($0)" } ?? (s.pid != nil ? "—" : "")
@@ -152,70 +191,70 @@ struct SessionsCommand: ParsableCommand {
 }
 
 struct ShowCommand: ParsableCommand {
-    static let configuration = CommandConfiguration(commandName: "show", abstract: "Fiche d'une session.")
+    static let configuration = CommandConfiguration(commandName: "show", abstract: L("Details of a session."))
     @OptionGroup var ref: SessionRef
     @OptionGroup var opts: JSONOption
 
     func run() throws {
         let db = openReadOnly()
         let id = ref.resolve(db)
-        guard let d = try db.read({ try Queries.detail($0, id: id) }) else { fail("session \(id) introuvable", code: Exit.notFound) }
+        guard let d = try db.read({ try Queries.detail($0, id: id) }) else { fail(L(format: "session %@ not found", id), code: Exit.notFound) }
         if opts.json { emitJSON("session", d); return }
         let s = d.summary
         print("\(s.title)")
         print("\(stateSymbol(s.state)) \(s.state.label) · \(s.id)")
         if let w = s.waitingFor { print("✋ \(Waiting.label(w, since: s.statusSince))") }
-        print("projet   \(s.project ?? "—")\(s.gitBranch.map { " (\($0))" } ?? "")")
-        print("période  \(dateString(s.startedAt)) → \(dateString(s.lastMessageAt)) · \(s.messageCount) messages · \(d.toolCallCount) appels d'outils")
-        print("modèle   \(s.model ?? "—") · tokens \(s.tokensIn) entrée / \(s.tokensOut) sortie" + (s.costUSD.map { String(format: " · %.2f $ au tarif API", $0) } ?? ""))
-        if let pid = s.pid { print("processus pid \(pid) · \(s.tty ?? "sans tty") · \(humanBytes(s.rssBytes))") }
+        print(L(format: "project  %@", s.project ?? "—") + (s.gitBranch.map { " (\($0))" } ?? ""))
+        print(L(format: "period   %@ → %@ · %lld messages · %lld tool calls", dateString(s.startedAt), dateString(s.lastMessageAt), s.messageCount, d.toolCallCount))
+        print(L(format: "model    %@ · tokens %lld in / %lld out", s.model ?? "—", s.tokensIn, s.tokensOut) + (s.costUSD.map { L(format: " · %.2f $ at API prices", $0) } ?? ""))
+        if let pid = s.pid { print(L(format: "process pid %lld · %@ · %@", Int64(pid), s.tty ?? L("no tty"), humanBytes(s.rssBytes))) }
         for t in d.texts where t.value != nil {
-            print("\n\(t.field.uppercased()) (\(t.origin == .utilisateur ? "modifié par toi" : "généré"))\n\(t.value!)")
+            print("\n\(textFieldLabel(t.field).uppercased()) (\(t.origin == .user ? L("edited by you") : L("generated")))\n\(t.value!)")
         }
         if !d.openPoints.isEmpty {
-            print("\nPOINTS OUVERTS")
-            for (i, p) in d.openPoints.enumerated() { print("  \(i + 1). [\(p.done ? "x" : " ")] \(p.text)\(p.origin == "utilisateur" ? " (écrit par toi)" : "")") }
+            print("\n" + L("OPEN ITEMS"))
+            for (i, p) in d.openPoints.enumerated() { print("  \(i + 1). [\(p.done ? "x" : " ")] \(p.text)\(p.origin == "user" ? " (" + L("written by you") + ")" : "")") }
         }
-        print("\nCOPIES")
-        for c in d.copies where !c.isSubagent { print("  \(pad(c.profile, 12)) \(pad(c.state, 11)) \(humanBytes(c.size))  \(c.path)") }
+        print("\n" + L("COPIES"))
+        for c in d.copies where !c.isSubagent { print("  \(pad(c.profile, 12)) \(pad(copyStateLabel(c.state), 11)) \(humanBytes(c.size))  \(c.path)") }
         if !d.subagents.isEmpty {
-            print("\nSOUS-AGENTS")
+            print("\n" + L("SUBAGENTS"))
             for a in d.subagents { print("  \(pad(a.type ?? "?", 18)) \(pad(a.model ?? "—", 20)) \(a.messageCount) msg  \(a.id)") }
         }
         if !d.files.isEmpty {
-            print("\nFICHIERS TOUCHÉS (\(d.files.count))")
-            for f in d.files.prefix(15) { print("  \(pad(f.op, 13)) ×\(f.count)  \(f.path)") }
+            print("\n" + L(format: "FILES TOUCHED (%lld)", d.files.count))
+            for f in d.files.prefix(15) { print("  \(pad(fileOpLabel(f.op), 13)) ×\(f.count)  \(f.path)") }
         }
-        if let r = d.resumeCommand { print("\nREPRISE\n  \(r)") }
+        if let r = d.resumeCommand { print("\n" + L("RESUME COMMAND") + "\n  \(r)") }
     }
 }
 
 struct ResumeCommandCommand: ParsableCommand {
-    static let configuration = CommandConfiguration(commandName: "resume-command", abstract: "Commande de reprise d'une session.")
+    static let configuration = CommandConfiguration(commandName: "resume-command", abstract: L("Command to resume a session."))
     @OptionGroup var ref: SessionRef
     @OptionGroup var opts: JSONOption
 
     func run() throws {
         let db = openReadOnly()
         let id = ref.resolve(db)
-        guard let d = try db.read({ try Queries.detail($0, id: id) }) else { fail("session \(id) introuvable", code: Exit.notFound) }
-        guard let cmd = d.resumeCommand else { fail("session archivée : plus aucun transcript, pas de reprise possible", code: Exit.error) }
+        guard let d = try db.read({ try Queries.detail($0, id: id) }) else { fail(L(format: "session %@ not found", id), code: Exit.notFound) }
+        guard let cmd = d.resumeCommand else { fail(L("session archived: no transcript left, it cannot be resumed"), code: Exit.error) }
         if opts.json { emitJSON("resume_command", cmd) } else { print(cmd) }
     }
 }
 
 struct SearchCommand: ParsableCommand {
-    static let configuration = CommandConfiguration(commandName: "search", abstract: "Recherche plein texte : prompts, réponses, appels d'outils.")
-    @Argument(help: "Requête (termes, \"phrase exacte\", OR, NOT, préfixe*).") var query: [String]
-    @Option(name: .long, help: "Projet (chemin ou partie du chemin).") var project: String?
-    @Option(name: .long, help: "Profil (libellé ou dossier).") var profile: String?
-    @Option(name: .long, help: "Depuis (3d, 12h, AAAA-MM-JJ).") var since: String?
-    @Option(name: .long, help: "Type : prompt, reponse, outil (répétable).") var kind: [String] = []
-    @Option(name: .long, help: "Nombre maximal de résultats (5 par défaut avec --nl).") var limit: Int?
+    static let configuration = CommandConfiguration(commandName: "search", abstract: L("Full-text search: prompts, responses, tool calls."))
+    @Argument(help: ArgumentHelp(L("Query (terms, \"exact phrase\", OR, NOT, prefix*)."))) var query: [String]
+    @Option(name: .long, help: ArgumentHelp(L("Project (path or part of the path)."))) var project: String?
+    @Option(name: .long, help: ArgumentHelp(L("Profile (label or folder)."))) var profile: String?
+    @Option(name: .long, help: ArgumentHelp(L("Since (3d, 12h, YYYY-MM-DD)."))) var since: String?
+    @Option(name: .long, help: ArgumentHelp(L("Type: prompt, reponse, outil (repeatable)."))) var kind: [String] = []
+    @Option(name: .long, help: ArgumentHelp(L("Maximum number of results (5 by default with --nl)."))) var limit: Int?
     @Flag(name: [.customLong("nl"), .customLong("modele")],
-          help: "Question en langage naturel : le modèle choisit les mots, l'index cherche, le modèle trie les sessions trouvées.")
+          help: ArgumentHelp(L("Natural-language question: the model picks the words, the index searches, the model ranks the sessions found.")))
     var nl = false
-    @Option(name: .long, help: "Avec --nl : session à écarter (répétable). La session courante l'est d'office.") var exclude: [String] = []
+    @Option(name: .long, help: ArgumentHelp(L("With --nl: session to leave out (repeatable). The current session always is."))) var exclude: [String] = []
     @OptionGroup var opts: JSONOption
 
     func run() throws {
@@ -226,20 +265,20 @@ struct SearchCommand: ParsableCommand {
         o.kinds = kind.isEmpty ? nil : kind
         let r: SearchResult
         do { r = try db.read { try Queries.search($0, query: query.joined(separator: " "), options: o) } } catch {
-            fail("requête invalide : \(error)", code: Exit.error)
+            fail(L(format: "invalid query: %@", "\(error)"), code: Exit.error)
         }
         if opts.json { emitJSON("search", r); return }
         let shown = r.groups.reduce(0) { $0 + $1.hits.count }
-        print("\(r.total) résultats dans \(r.groups.count) sessions\(shown < r.total ? " (\(shown) affichés)" : "") · \(String(format: "%.0f", r.elapsedMs)) ms")
+        print(L(format: "%lld results in %lld sessions", r.total, r.groups.count) + (shown < r.total ? " (" + L(format: "%lld shown", shown) + ")" : "") + " · \(String(format: "%.0f", r.elapsedMs)) ms")
         for g in r.groups {
             print("\n\(stateSymbol(g.session.state)) \(g.session.id.prefix(8))  \(g.session.title)  — \(g.session.projectName), \(g.session.profiles.joined(separator: ","))")
-            for h in g.hits.prefix(5) { print("    \(pad(h.kind, 8)) \(dateString(h.ts))  \(h.snippet)") }
-            if g.hits.count > 5 { print("    … \(g.hits.count - 5) autres") }
+            for h in g.hits.prefix(5) { print("    \(pad(hitKindLabel(h.kind), 8)) \(dateString(h.ts))  \(h.snippet)") }
+            if g.hits.count > 5 { print("    … " + L(format: "%lld more", g.hits.count - 5)) }
         }
-        if r.groups.isEmpty { print("Ni la réflexion, ni les sorties d'outils, ni les sous-agents ne sont indexés.") }
+        if r.groups.isEmpty { print(L("Thinking, tool outputs and subagents are not indexed.")) }
     }
 
-    /// Recherche par le modèle, par le démon (il tient le moteur LLM et ses clés).
+    /// Search by the model, through the daemon (it holds the LLM engine and its keys).
     func runNL() {
         let db = openReadOnly()
         var p: [String: JSONValue] = ["question": .string(query.joined(separator: " ")), "trigger": "cli"]
@@ -247,28 +286,30 @@ struct SearchCommand: ParsableCommand {
         if let profile { p["profile"] = .string(profile) }
         if let s = parseSince(since) { p["since"] = .int(s) }
         if let limit { p["limit"] = .int(Int64(limit)) }
-        // La session d'où part la recherche contient la question : elle se trouverait elle-même.
+        // The session the search starts from contains the question: it would find itself.
         let excluded = exclude + [currentSessionID(db)].compactMap { $0 }
         if !excluded.isEmpty { p["exclude"] = .array(excluded.map { .string($0) }) }
         let r = daemonCallLong("search.nl", .object(p))
         if opts.json { emitJSON("search_nl", r); return }
         let queries = r["queries"]?.stringArray ?? []
-        print("Requêtes : " + queries.map { "« \($0) »" }.joined(separator: " · "))
+        print(L("Queries: ") + queries.map { L(format: "“%@”", $0) }.joined(separator: " · "))
         if r["since"]?.intValue != nil || r["until"]?.intValue != nil {
-            print("Période : \(dateString(r["since"]?.intValue)) → \(dateString(r["until"]?.intValue))")
+            print(L(format: "Period: %@ → %@", dateString(r["since"]?.intValue), dateString(r["until"]?.intValue)))
         }
         let results = r["results"]?.arrayValue ?? []
         let ranked = r["ranked"]?.boolValue == true
         let secs = String(format: "%.1f", (r["elapsedMs"]?.doubleValue ?? 0) / 1000)
         let candidates = r["candidateCount"]?.intValue ?? 0
         let echoes = r["echoesDropped"]?.intValue ?? 0
-        print("\(results.count) session\(results.count > 1 ? "s" : "") \(ranked ? "retenue\(results.count > 1 ? "s" : "") par le modèle" : "classée\(results.count > 1 ? "s" : "") par l'index")"
-              + " sur \(candidates) candidate\(candidates > 1 ? "s" : "")"
-              + (echoes > 0 ? " · \(echoes) écho\(echoes > 1 ? "s" : "") de recherche écarté\(echoes > 1 ? "s" : "")" : "") + " · \(secs) s")
+        let plural = results.count > 1 ? "s" : ""
+        print((ranked ? L(format: "%1$lld session%2$@ picked by the model", results.count, plural)
+                      : L(format: "%1$lld session%2$@ ranked by the index", results.count, plural))
+              + " " + L(format: "out of %1$lld candidate%2$@", candidates, candidates > 1 ? "s" : "")
+              + (echoes > 0 ? " · " + (echoes > 1 ? L(format: "%lld search echoes dropped", echoes) : L("1 search echo dropped")) : "") + " · \(secs) s")
         for h in results { printNLHit(h, detailed: true) }
         let others = r["others"]?.arrayValue ?? []
         if !others.isEmpty {
-            print("\nAutres sessions où les mots apparaissent :")
+            print("\n" + L("Other sessions where the words appear:"))
             for h in others.prefix(5) { printNLHit(h, detailed: false) }
         }
         for n in r["notes"]?.stringArray ?? [] { print("\n⚠︎ \(n)") }
@@ -286,17 +327,17 @@ struct SearchCommand: ParsableCommand {
             return
         }
         print("\n\(state) \(id)  \(s?["title"]?.stringValue ?? "")  — \(where_), \(last)")
-        if let reason = h["reason"]?.stringValue { print("    pourquoi : \(reason)") }
+        if let reason = h["reason"]?.stringValue { print("    " + L(format: "why: %@", reason)) }
         if let e = h["excerpt"] {
-            print("    \(pad(e["kind"]?.stringValue == "prompt" ? "prompt" : "réponse", 8)) \(dateString(e["ts"]?.intValue))  \(e["snippet"]?.stringValue ?? "")")
+            print("    \(pad(e["kind"]?.stringValue == "prompt" ? "prompt" : L("response"), 8)) \(dateString(e["ts"]?.intValue))  \(e["snippet"]?.stringValue ?? "")")
         }
-        if let cmd = h["resumeCommand"]?.stringValue { print("    reprise : \(cmd)") }
+        if let cmd = h["resumeCommand"]?.stringValue { print("    " + L(format: "resume: %@", cmd)) }
     }
 }
 
 struct DaemonReindexCommand: ParsableCommand {
-    static let configuration = CommandConfiguration(commandName: "reindex", abstract: "Vide puis reconstruit une session ou toute la base, et l'index.")
-    @Option(name: .long, help: "Une seule session (identifiant ou préfixe).") var session: String?
+    static let configuration = CommandConfiguration(commandName: "reindex", abstract: L("Clear and rebuild one session or the whole database, and the index."))
+    @Option(name: .long, help: ArgumentHelp(L("A single session (identifier or prefix)."))) var session: String?
     @OptionGroup var opts: JSONOption
 
     func run() throws {
@@ -304,19 +345,19 @@ struct DaemonReindexCommand: ParsableCommand {
         if let s = session { params["session"] = .string(s) }
         let r = daemonCall("daemon.reindex", .object(params))
         if opts.json { printJSON(.object(["schema_version": .int(Int64(AgtSchema.version)), "reindex": r])); return }
-        print("réindexé : \(r["files"]?.intValue ?? 0) fichiers, \(r["inserted"]?.intValue ?? 0) messages, \(r["errors"]?.intValue ?? 0) erreurs, \(r["elapsed_ms"]?.intValue ?? 0) ms")
+        print(L(format: "reindexed: %lld files, %lld messages, %lld errors, %lld ms", r["files"]?.intValue ?? 0, r["inserted"]?.intValue ?? 0, r["errors"]?.intValue ?? 0, r["elapsed_ms"]?.intValue ?? 0))
     }
 }
 
-/// Onglets iTerm des sessions vivantes. Le démon les joint lui-même quand il a l'autorisation
-/// « Automatisation » ; sinon le CLI, qui tourne dans iTerm, lit la liste et joint par tty.
+/// iTerm tabs of live sessions. The daemon matches them itself when it has the "Automation"
+/// permission; otherwise the CLI, which runs in iTerm, reads the list and matches by tty.
 func fillITermTabs(_ list: inout [SessionSummary]) {
     guard list.contains(where: { $0.pid != nil && $0.itermSessionID == nil && $0.tty != nil }) else { return }
     for kind in TerminalKind.allCases {
         guard !NSRunningApplication.runningApplications(withBundleIdentifier: kind.bundleID).isEmpty,
               let out = runLocalAppleScript(kind.listSessions()) else { continue }
         let tabs = Scripts.parseSessions(out)
-        // Rang de fenêtre stable : ordre des identifiants de fenêtre.
+        // Stable window rank: order of window identifiers.
         let windows = Array(Set(tabs.map(\.window))).sorted()
         for i in list.indices where list[i].pid != nil && list[i].itermSessionID == nil {
             guard let tty = list[i].tty, let t = tabs.first(where: { $0.tty == tty }) else { continue }

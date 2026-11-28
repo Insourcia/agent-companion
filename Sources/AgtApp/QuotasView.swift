@@ -4,11 +4,11 @@ import Charts
 import GRDB
 import SwiftUI
 
-// Vue Quotas (spec §9, écart 74) refaite sur la philosophie d'Agent Burn (MIT, voir THIRD_PARTY_NOTICES.md) :
-// ce qui reste en grand plutôt que ce qui est consommé, un verdict de rythme en une phrase, la session et la
-// semaine côte à côte avec leur courbe jusqu'à la réinitialisation, puis les conseils de modèle et la valeur au
-// tarif API rapportée au prix de l'abonnement. S'y ajoutent ce qu'Agent Companion fait en plus : la bascule entre
-// profils, les sessions qui consomment le plus avec « Déplacer vers », le coût par projet et les Tâches de l'app.
+// Quotas view (spec §9, gap 74) redone on Agent Burn's philosophy (MIT, see THIRD_PARTY_NOTICES.md):
+// what remains shown large rather than what is consumed, a one-sentence pace verdict, the session and the
+// week side by side with their curve up to the reset, then model advice and the value at API pricing
+// compared with the subscription price. On top of that, what Agent Companion adds: switching between
+// profiles, the sessions consuming the most with "Déplacer vers", cost per project and the app's Tasks.
 
 struct QuotaCardData: Identifiable, Hashable {
     var id: Int64 { profileID }
@@ -21,25 +21,25 @@ struct QuotaCardData: Identifiable, Hashable {
     var advice: String?
     var windows: [Win]
     var statusline: Bool
-    /// Relevé direct (jeton + endpoint) actif ; sinon, la statusline est la seule source.
+    /// Direct sampling (token + endpoint) active; otherwise the statusline is the only source.
     var direct: Bool = true
     var plan: String?
     var pricePerMonth: Double?
-    /// Compte Claude du dossier, et les autres profils du même compte (mêmes quotas).
+    /// Claude account of the folder, and the other profiles of the same account (same quotas).
     var accountEmail: String? = nil
     var sameAccountAs: [String] = []
-    /// Profil du même compte dont le relevé a été repris (jeton de ce profil expiré ou absent).
+    /// Profile of the same account whose sample was reused (this profile's token expired or missing).
     var sharedFrom: String? = nil
 
-    /// « compte x@y · même compte que claude-1 », pour la carte et l'onglet.
+    /// "compte x@y · même compte que claude-1", for the card and the tab.
     var accountLine: String? {
-        let twins = sameAccountAs.isEmpty ? nil : "même compte que \(sameAccountAs.joined(separator: ", "))"
+        let twins = sameAccountAs.isEmpty ? nil : L(format: "same account as %@", sameAccountAs.joined(separator: ", "))
         let parts = [accountEmail, twins].compactMap { $0 }
         return parts.isEmpty ? nil : parts.joined(separator: " · ")
     }
 
-    /// Une fenêtre du dernier relevé ; `cycleStart` (remise à zéro anticipée) et `rhythm` (points par heure, de 0 h
-    /// à 23 h) viennent de l'historique, calculés par le démon.
+    /// One window of the latest sample; `cycleStart` (early reset) and `rhythm` (points per hour, from 0 h
+    /// to 23 h) come from the history, computed by the daemon.
     struct Win: Hashable {
         var window: String; var utilization: Double; var resetsAt: Int64?
         var cycleStart: Int64? = nil; var rhythm: [Double]? = nil
@@ -48,8 +48,8 @@ struct QuotaCardData: Identifiable, Hashable {
     static func windowLabel(_ w: String) -> String {
         switch w {
         case "five_hour": return "5 h"
-        case "seven_day": return L("Semaine")
-        default: return L(format: "Semaine %@", w.replacingOccurrences(of: "seven_day:", with: ""))
+        case "seven_day": return L("Week")
+        default: return L(format: "Week %@", w.replacingOccurrences(of: "seven_day:", with: ""))
         }
     }
 
@@ -60,13 +60,13 @@ struct QuotaCardData: Identifiable, Hashable {
         return QuotaForecast(window: name, utilization: w.utilization, resetsAt: w.resetsAt, readAt: at, cycleStart: w.cycleStart, rhythm: w.rhythm)
     }
 
-    /// Les offres Max et Ultra n'ont pas de fenêtre de 5 h : le relevé ne porte alors pas de session.
+    /// Max and Ultra plans have no 5 h window: the sample then carries no session.
     var hasSessionLimit: Bool { win("five_hour") != nil }
     var scoped: [Win] { windows.filter { $0.window.hasPrefix("seven_day:") } }
     var title: String { "Claude \(plan ?? "")".trimmingCharacters(in: .whitespaces) }
     var weeklyLeft: Double? { win("seven_day").map { max(0, min(100, 100 - $0.utilization)) } }
 
-    /// La session en cours, ou nil si sa fenêtre est close (elle repart à la prochaine requête).
+    /// The current session, or nil if its window is closed (it restarts with the next request).
     func session(now: Date) -> QuotaForecast? { forecast("five_hour").flatMap { $0.reset > now ? $0 : nil } }
 }
 
@@ -116,9 +116,9 @@ struct QuotasView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 if model.quotaCards.isEmpty {
-                    EmptyState(symbol: "gauge.with.dots.needle.33percent", title: "Aucun profil suivi",
-                               message: "Les quotas se lisent par profil Claude Code suivi. Choisis les profils à suivre dans les Réglages.") {
-                        Button("Ouvrir Réglages › Profils") { model.settingsRequest = SettingsPane.profils.rawValue }.themedButton(primary: true)
+                    EmptyState(symbol: "gauge.with.dots.needle.33percent", title: "No profile followed",
+                               message: "Quotas are read for each followed Claude Code profile. Choose the profiles to follow in Settings.") {
+                        Button("Open Settings › Profiles") { model.settingsRequest = SettingsPane.profiles.rawValue }.themedButton(primary: true)
                     }
                     .padding(.top, 40)
                 }
@@ -148,11 +148,11 @@ struct QuotasView: View {
             }
             .padding(18)
         }
-        // Revenir sur la vue montre aussitôt le dernier état gardé (`QuotasStore`), puis le complète.
+        // Coming back to the view shows the last kept state (`QuotasStore`) right away, then completes it.
         .onAppear { model.refreshQuotas(); load(force: false) }
         .onChange(of: model.lastDataAt) { _, _ in load(force: false) }
         .onChange(of: selectedRaw) { _, _ in load(force: false) }
-        // Le titre de la vue est celui de la fenêtre ; le réglage des alertes va dans la barre d'outils.
+        // The view title is the window title; the alert setting goes in the toolbar.
         .toolbar { ToolbarItem(placement: .primaryAction) { QuotaAlertsToggle() } }
     }
 
@@ -168,10 +168,10 @@ struct QuotasView: View {
         return QuotaAdvisor.advice(weekly: card.forecast("seven_day"), session: card.session(now: now), scoped: scoped, mix: mix, now: now)
     }
 
-    /// Relevés de la semaine écoulée pour tous les profils (les badges et les courbes) à chaque nouvelle donnée :
-    /// quelques millisecondes. Sessions qui consomment le plus et consommation au tarif API du profil choisi
-    /// (30 jours de réponses) au plus une fois par minute, et jamais deux lectures en même temps : elles passent
-    /// par la même file que le reste de l'app.
+    /// Samples of the past week for all profiles (badges and curves) on every new data point:
+    /// a few milliseconds. Top-consuming sessions and consumption at API pricing for the chosen profile
+    /// (30 days of responses) at most once a minute, and never two reads at the same time: they go
+    /// through the same queue as the rest of the app.
     func load(force: Bool) {
         guard let db = model.openDB() else { return }
         let fiveHoursAgo = nowMs() - 5 * 3_600_000
@@ -184,8 +184,8 @@ struct QuotasView: View {
         Task {
             await store.reloadReadings(db)
             if reloadTop {
-                // Sessions qui consomment le plus sur les 5 dernières heures, par profil de la copie (E8, P9).
-                // `tokens_in IS NOT NULL` : l'index couvrant de la consommation répond seul.
+                // Top-consuming sessions over the last 5 hours, per profile of the copy (E8, P9).
+                // `tokens_in IS NOT NULL`: the covering consumption index answers on its own.
                 let tops: [Row] = (try? await db.read { db in
                     try Row.fetchAll(db, sql: """
                         SELECT c.profile_id, m.session_id, sum(m.tokens_in + coalesce(m.tokens_out,0)) AS t
@@ -215,8 +215,8 @@ struct QuotasView: View {
     }
 }
 
-/// Données de la vue Quotas gardées entre deux visites : la vue est recréée à chaque changement de vue, et sans
-/// elles la courbe et la consommation repartaient de zéro à chaque retour.
+/// Quotas view data kept between visits: the view is recreated on every view change, and without
+/// it the curve and the consumption started over from zero on every return.
 @MainActor final class QuotasStore: ObservableObject {
     static let shared = QuotasStore()
     @Published var readings: [Int64: [String: [QuotaReading]]] = [:]
@@ -226,14 +226,14 @@ struct QuotasView: View {
     var topLoading = false
     var ledgerLoading = false
 
-    /// Relevés des 8 derniers jours pour tous les profils (badges et courbes) : quelques millisecondes. Servent à
-    /// la vue Quotas et à la fenêtre de la barre des menus.
+    /// Samples of the last 8 days for all profiles (badges and curves): a few milliseconds. Used by
+    /// the Quotas view and the menu bar window.
     func reloadReadings(_ db: DatabaseQueue) async {
         readings = (try? await db.read { try QuotaQueries.history($0, days: 8) }) ?? [:]
     }
 }
 
-// MARK: - Bascule entre profils et onglets
+// MARK: - Profile switching and tabs
 
 struct SwitchBanner: View {
     @Environment(\.theme) private var theme
@@ -251,8 +251,8 @@ struct SwitchBanner: View {
     }
 }
 
-/// Un onglet par profil, avec ce qui reste de la semaine : vert, orange sous 35 %, rouge sous 15 % ou en retard
-/// sur le rythme, gris si le relevé a plus d'une heure (la barre latérale d'Agent Burn).
+/// One tab per profile, with what remains of the week: green, orange under 35 %, red under 15 % or behind
+/// the pace, gray if the sample is more than an hour old (Agent Burn's sidebar).
 struct ProfileTabs: View {
     @Environment(\.theme) private var theme
     let cards: [QuotaCardData]
@@ -268,7 +268,7 @@ struct ProfileTabs: View {
                     HStack(spacing: 8) {
                         VStack(alignment: .leading, spacing: 1) {
                             Text(c.label).font(Typo.body.weight(.semibold)).foregroundStyle(theme.text)
-                            Text((c.plan.map { "Claude \($0)" } ?? (c.windows.isEmpty ? "pas de relevé" : "Claude"))
+                            Text((c.plan.map { "Claude \($0)" } ?? (c.windows.isEmpty ? L("no reading") : "Claude"))
                                  + (c.sameAccountAs.isEmpty ? "" : " · = \(c.sameAccountAs.joined(separator: ", "))"))
                                 .font(Typo.chip).foregroundStyle(theme.muted)
                         }
@@ -280,8 +280,8 @@ struct ProfileTabs: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .accessibilityLabel(c.weeklyLeft.map { L(format: "Profil %@, %lld pour cent restants sur la semaine", c.label, Int($0.rounded())) }
-                                    ?? L(format: "Profil %@", c.label))
+                .accessibilityLabel(c.weeklyLeft.map { L(format: "Profile %@, %lld percent left this week", c.label, Int($0.rounded())) }
+                                    ?? L(format: "Profile %@", c.label))
                 .accessibilityAddTraits(on ? .isSelected : [])
             }
             Spacer(minLength: 0)
@@ -298,12 +298,12 @@ struct ProfileTabs: View {
                 .foregroundStyle(tone)
                 .padding(.horizontal, 6).padding(.vertical, 2)
                 .background(tone.opacity(0.14), in: Capsule())
-                .help("Reste de la semaine, relevé \(Format.ago(c.readAt))")
+                .help("Left this week, read \(Format.ago(c.readAt))")
         }
     }
 }
 
-// MARK: - Carte du profil (Split Deck)
+// MARK: - Profile card (Split Deck)
 
 struct ProfileQuotaCard: View {
     @Environment(\.theme) private var theme
@@ -334,27 +334,27 @@ struct ProfileQuotaCard: View {
                 Text(card.label).font(Typo.secondary).foregroundStyle(theme.muted)
                 Spacer()
                 if let price = card.pricePerMonth {
-                    Text("\(Format.dollars(price)) / mois").font(Typo.secondary).foregroundStyle(theme.muted).monospacedDigit()
+                    Text("\(Format.dollars(price)) / month").font(Typo.secondary).foregroundStyle(theme.muted).monospacedDigit()
                 }
                 if let at = card.readAt { freshness(at) }
                 if card.direct {
-                    Button(refreshing ? "Relevé…" : "Relever maintenant", action: refresh).disabled(refreshing).controlSize(.small)
+                    Button(refreshing ? "Reading…" : "Read now", action: refresh).disabled(refreshing).controlSize(.small)
                 }
             }
             if let line = card.accountLine {
-                Text(card.sharedFrom.map { "\(line) · relevé repris de \($0)" } ?? line)
+                Text(card.sharedFrom.map { L(format: "%@ · reading taken from %@", line, $0) } ?? line)
                     .font(Typo.secondary).foregroundStyle(theme.muted).padding(.top, -10)
             }
             if let v = QuotaVerdicts.verdict(session: session, weekly: weekly, now: now) { VerdictBanner(verdict: v) }
             if !card.windows.isEmpty {
                 HStack(alignment: .top, spacing: 14) {
                     if card.hasSessionLimit {
-                        LimitPanel(title: L("Session de 5 h"), forecast: session, samples: samples(session), now: now, tint: theme.accent,
+                        LimitPanel(title: L("5-hour session"), forecast: session, samples: samples(session), now: now, tint: theme.accent,
                                    used: card.win("five_hour")?.utilization,
                                    resetsAt: card.win("five_hour")?.resetsAt.map { Date(ms: $0) })
                     }
-                    // Seule (offres sans fenêtre de 5 h), la courbe de la semaine prend toute la largeur : plus haute.
-                    LimitPanel(title: L("Semaine"), forecast: weekly, samples: samples(weekly), earlier: earlier(weekly), now: now, tint: theme.accent,
+                    // Alone (plans without a 5 h window), the week curve takes the full width: taller.
+                    LimitPanel(title: L("Week"), forecast: weekly, samples: samples(weekly), earlier: earlier(weekly), now: now, tint: theme.accent,
                                used: card.win("seven_day")?.utilization, resetsAt: card.win("seven_day")?.resetsAt.map { Date(ms: $0) },
                                chartHeight: card.hasSessionLimit ? 150 : 240)
                 }
@@ -364,29 +364,29 @@ struct ProfileQuotaCard: View {
                 LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 28, alignment: .top), count: min(2, card.scoped.count)),
                           alignment: .leading, spacing: 14) {
                     ForEach(card.scoped, id: \.window) { w in
-                        MeterRow(title: L(format: "%@ · semaine", w.window.replacingOccurrences(of: "seven_day:", with: "")), used: w.utilization, tint: theme.accent)
+                        MeterRow(title: L(format: "%@ · week", w.window.replacingOccurrences(of: "seven_day:", with: "")), used: w.utilization, tint: theme.accent)
                     }
                 }
             }
             if card.windows.isEmpty && !card.direct {
                 if card.statusline {
-                    Text("Pas encore de relevé : il arrive avec la prochaine réponse de Claude Code dans ce profil.")
+                    Text("No reading yet: it comes with Claude Code's next reply in this profile.")
                         .font(Typo.secondary).foregroundStyle(theme.muted)
                 } else {
                     StatuslineRow(card: card)
                 }
             } else if card.windows.isEmpty {
-                Text(card.error.map { "Pas de relevé : \($0)" } ?? "Pas encore de relevé. Le démon relève toutes les 5 minutes.")
+                Text(card.error.map { "No reading: \($0)" } ?? "No reading yet. The daemon reads every 5 minutes.")
                     .font(Typo.secondary).foregroundStyle(theme.muted)
             } else if let e = card.error {
-                Label("Dernier relevé gardé : \(e)", systemImage: "exclamationmark.triangle").font(Typo.secondary).foregroundStyle(theme.warn)
+                Label("Last reading kept: \(e)", systemImage: "exclamationmark.triangle").font(Typo.secondary).foregroundStyle(theme.warn)
             }
         }
         .padding(18)
         .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(theme.panel))
         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(theme.cardLine))
         .accessibilityElement(children: .contain)
-        .accessibilityLabel("Quotas du profil \(card.label)")
+        .accessibilityLabel("Quotas for profile \(card.label)")
     }
 
     func freshness(_ at: Int64) -> some View {
@@ -396,8 +396,8 @@ struct ProfileQuotaCard: View {
             Circle().fill(ok ? theme.ok : theme.warn).frame(width: 7, height: 7)
             Text(QuotaText.format(Date(ms: at), "HH:mm")).font(Typo.secondary).foregroundStyle(theme.muted).monospacedDigit()
         }
-        .help(ok ? (card.source == "statusline" ? "Relevé par la statusline, à chaque réponse de Claude Code" : "Relevé direct, toutes les 5 minutes")
-                 : card.error ?? "Dernier relevé connu, mise à jour en attente.")
+        .help(ok ? (card.source == "statusline" ? L("Read by the statusline, at each Claude Code reply") : L("Read directly, every 5 minutes"))
+                 : card.error ?? L("Last known reading, update pending."))
         .accessibilityElement(children: .combine)
     }
 }
@@ -423,11 +423,11 @@ struct VerdictBanner: View {
     }
 }
 
-/// Une limite : ce qui reste, l'écart au rythme, le compte à rebours et la courbe jusqu'à la réinitialisation.
-/// Sans relevé exploitable, la valeur du compte et une barre simple.
+/// One limit: what remains, the gap to the pace, the countdown and the curve up to the reset.
+/// Without a usable sample, the account's value and a plain bar.
 struct LimitPanel: View {
     @Environment(\.theme) private var theme
-    /// Déjà traduit par l'appelant.
+    /// Already localized by the caller.
     let title: String
     let forecast: QuotaForecast?
     let samples: [QuotaSample]
@@ -456,8 +456,8 @@ struct LimitPanel: View {
                     Text(title.uppercased()).font(.system(size: 11, weight: .semibold)).tracking(0.6).foregroundStyle(theme.muted)
                     if let f = forecast, !f.isFresh(at: now) {
                         Image(systemName: "clock.badge.exclamationmark").font(.system(size: 11)).foregroundStyle(theme.warn)
-                            .help("Dernier relevé connu, mise à jour en attente.")
-                            .accessibilityLabel("Dernier relevé connu, mise à jour en attente")
+                            .help("Last known reading, update pending.")
+                            .accessibilityLabel("Last known reading, update pending")
                     }
                     Spacer(minLength: 8)
                     resetText
@@ -468,12 +468,12 @@ struct LimitPanel: View {
                             .font(.system(size: 40, weight: .semibold, design: .rounded)).monospacedDigit()
                             .foregroundStyle(behind ? theme.bad : theme.text)
                             .contentTransition(.numericText())
-                        Text("restants").font(.system(size: 14)).foregroundStyle(theme.muted)
+                        Text("left").font(.system(size: 14)).foregroundStyle(theme.muted)
                     }
                     .lineLimit(1).minimumScaleFactor(0.7)
                     .accessibilityElement(children: .combine)
-                    .accessibilityLabel(remaining.map { L(format: "%@ : %lld pour cent restants", title, Int($0.rounded())) }
-                                        ?? L(format: "%@ : relevé inconnu", title))
+                    .accessibilityLabel(remaining.map { L(format: "%@: %lld percent left", title, Int($0.rounded())) }
+                                        ?? L(format: "%@: no reading", title))
                     Spacer(minLength: 8)
                     if let paceDelta { PaceBadge(delta: paceDelta) }
                 }
@@ -492,7 +492,7 @@ struct LimitPanel: View {
                         }
                         .frame(height: 6)
                     }
-                    Text(hasReset || resetsAt == nil ? "Fenêtre close : la prochaine requête en ouvre une nouvelle." : "La courbe apparaît au prochain relevé.")
+                    Text(hasReset || resetsAt == nil ? "Window closed: the next request opens a new one." : "The curve appears at the next reading.")
                         .font(.system(size: 11)).foregroundStyle(theme.muted)
                     Spacer(minLength: 0)
                 }
@@ -509,19 +509,19 @@ struct LimitPanel: View {
         if let reset {
             Group {
                 if hasReset {
-                    Text("Réinitialisée")
+                    Text("Already reset")
                 } else {
-                    Text("Réinitialisation dans ") + Text(QuotaText.duration(reset.timeIntervalSince(now))).fontWeight(.semibold).foregroundStyle(theme.text)
+                    Text("Resets in ") + Text(QuotaText.duration(reset.timeIntervalSince(now))).fontWeight(.semibold).foregroundStyle(theme.text)
                 }
             }
             .font(.system(size: 12)).foregroundStyle(theme.muted).monospacedDigit()
             .lineLimit(1).fixedSize()
-            .help("Réinitialisation \(QuotaText.resetDate(reset, now: now))")
+            .help("Resets \(QuotaText.resetDate(reset, now: now))")
         }
     }
 }
 
-/// « +10 pts d'avance » / « −18 pts de retard » : ce qui reste moins le rythme régulier.
+/// "+10 pts d'avance" / "−18 pts de retard": what remains minus the steady pace.
 struct PaceBadge: View {
     @Environment(\.theme) private var theme
     let delta: Double
@@ -534,11 +534,11 @@ struct PaceBadge: View {
             .padding(.horizontal, 8).padding(.vertical, 4)
             .background(tone.opacity(0.14), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
             .fixedSize()
-            .help("Ce qui reste maintenant, moins ce qu'il resterait à rythme régulier jusqu'à la réinitialisation.")
+            .help("What is left now, minus what would be left at a steady pace until the reset.")
     }
 }
 
-/// Limite par modèle : titre, barre fine et ce qui reste.
+/// Per-model limit: title, thin bar and what remains.
 struct MeterRow: View {
     @Environment(\.theme) private var theme
     let title: String
@@ -566,14 +566,14 @@ struct MeterRow: View {
             .frame(minWidth: 48, maxWidth: .infinity)
             .layoutPriority(-1)
             (Text(remaining.map(QuotaText.percent) ?? "—").fontWeight(.semibold).foregroundStyle(theme.text)
-                + Text(" restants").foregroundStyle(theme.muted))
+                + Text(" left").foregroundStyle(theme.muted))
                 .font(.system(size: 13)).monospacedDigit().lineLimit(1).fixedSize()
         }
         .accessibilityElement(children: .combine)
     }
 }
 
-// MARK: - Conseils et sessions
+// MARK: - Advice and sessions
 
 struct AdviceCard: View {
     @Environment(\.theme) private var theme
@@ -581,7 +581,7 @@ struct AdviceCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Label("Conseils", systemImage: "lightbulb").font(.system(size: 13, weight: .semibold)).foregroundStyle(theme.text)
+            Label("Tips", systemImage: "lightbulb").font(.system(size: 13, weight: .semibold)).foregroundStyle(theme.text)
             ForEach(advice) { a in
                 HStack(alignment: .firstTextBaseline, spacing: 10) {
                     Image(systemName: symbol(a.kind)).font(.system(size: 13))
@@ -591,7 +591,7 @@ struct AdviceCard: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            Text("Estimations : chaque modèle est supposé peser sur les limites comme son tarif API ; Anthropic ne publie pas les poids exacts.")
+            Text("Estimates: each model is assumed to weigh on the limits like its API price; Anthropic does not publish the exact weights.")
                 .font(.system(size: 11)).foregroundStyle(theme.muted)
         }
         .padding(18)
@@ -619,20 +619,20 @@ struct TopSessionsCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("Consomment le plus (5 dernières heures)").font(Typo.section).foregroundStyle(theme.muted)
+            Text("Using the most (last 5 hours)").font(Typo.section).foregroundStyle(theme.muted)
             ForEach(top) { t in
                 HStack {
                     Text(t.title).font(Typo.secondary).foregroundStyle(theme.text).lineLimit(1)
                     Spacer()
                     Text(Format.tokens(t.tokens)).font(Typo.monoSmall).foregroundStyle(theme.muted)
                     if let s = model.session(t.id), model.enabledProfiles.count > 1 {
-                        Menu("Déplacer vers") {
+                        Menu("Move to") {
                             ForEach(model.enabledProfiles.filter { $0.id != card.profileID }, id: \.id) { p in
                                 Button(p.displayLabel) { model.move([s], to: p) }
                             }
                         }
                         .menuStyle(.borderlessButton).fixedSize()
-                        .accessibilityLabel("Déplacer « \(t.title) » vers un autre profil")
+                        .accessibilityLabel("Move “\(t.title)” to another profile")
                     }
                 }
             }
@@ -643,10 +643,10 @@ struct TopSessionsCard: View {
     }
 }
 
-// MARK: - Consommation au tarif API
+// MARK: - Consumption at API pricing
 
-/// Ce que le profil a consommé sur 30 jours, au tarif API : chiffres clés, activité par jour, modèles, jetons par
-/// type, et la valeur rapportée au prix de l'abonnement.
+/// What the profile consumed over 30 days, at API pricing: key figures, daily activity, models, tokens by
+/// type, and the value compared with the subscription price.
 struct EconomicsSection: View {
     @Environment(\.theme) private var theme
     let card: QuotaCardData
@@ -655,10 +655,10 @@ struct EconomicsSection: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 10) {
-                stat("Valeur au tarif API", Format.dollars(mix.totalCost), "30 derniers jours")
-                stat("Jetons", Format.tokens(mix.totalTokens), L(format: "%@ réponses", mix.models.reduce(0) { $0 + $1.turns }.formatted(.number.locale(Format.locale))))
-                stat("Jetons par dollar", mix.totalCost > 0 ? Format.tokens(Int64(Double(mix.totalTokens) / mix.totalCost)) : "—", "le cache en fait l'essentiel")
-                stat("Modèles", "\(mix.models.count)", mix.models.first.map { L(format: "surtout %@", short($0.model)) } ?? "")
+                stat("Value at API prices", Format.dollars(mix.totalCost), "Last 30 days")
+                stat("Tokens", Format.tokens(mix.totalTokens), L(format: "%@ replies", mix.models.reduce(0) { $0 + $1.turns }.formatted(.number.locale(Format.locale))))
+                stat("Tokens per dollar", mix.totalCost > 0 ? Format.tokens(Int64(Double(mix.totalTokens) / mix.totalCost)) : "—", "mostly cache")
+                stat("Models", "\(mix.models.count)", mix.models.first.map { L(format: "mostly %@", short($0.model)) } ?? "")
             }
             HStack(alignment: .top, spacing: 14) {
                 activity.frame(maxWidth: .infinity)
@@ -668,10 +668,10 @@ struct EconomicsSection: View {
             if !mix.models.isEmpty { models }
             tokens
             HStack {
-                Label("Les montants sont la consommation au tarif API, pas ta facture d'abonnement.", systemImage: "info.circle")
+                Label("Amounts are usage at API prices, not your subscription bill.", systemImage: "info.circle")
                 Spacer()
                 if mix.unpriced > 0 {
-                    Text("\(mix.unpriced.formatted(.number.locale(Format.locale))) réponses non chiffrées (modèle inconnu ou cache non ventilé)")
+                    Text("\(mix.unpriced.formatted(.number.locale(Format.locale))) replies not priced (unknown model or cache not broken down)")
                 }
             }
             .font(.system(size: 11)).foregroundStyle(theme.muted)
@@ -706,9 +706,9 @@ struct EconomicsSection: View {
     var activity: some View {
         box {
             VStack(alignment: .leading, spacing: 10) {
-                Text("Activité par jour").font(.system(size: 13, weight: .semibold)).foregroundStyle(theme.text)
+                Text("Activity per day").font(.system(size: 13, weight: .semibold)).foregroundStyle(theme.text)
                 Chart(mix.daily) { d in
-                    BarMark(x: .value("Jour", d.day, unit: .day), y: .value("Valeur", d.cost))
+                    BarMark(x: .value("Day", d.day, unit: .day), y: .value("Value", d.cost))
                         .foregroundStyle(Calendar.current.isDateInToday(d.day) ? theme.accent : theme.accent.opacity(0.55))
                         .cornerRadius(2)
                 }
@@ -724,7 +724,7 @@ struct EconomicsSection: View {
                     }
                 }
                 .frame(height: 150)
-                .accessibilityLabel("Valeur au tarif API par jour sur 30 jours")
+                .accessibilityLabel("Value at API prices per day over 30 days")
             }
         }
     }
@@ -732,24 +732,24 @@ struct EconomicsSection: View {
     var subscription: some View {
         box {
             VStack(alignment: .leading, spacing: 12) {
-                Text("Économie de l'abonnement").font(.system(size: 13, weight: .semibold)).foregroundStyle(theme.text)
-                line("30 derniers jours, tarif API", Format.dollars(mix.totalCost))
-                line(card.plan.map { L(format: "Abonnement %@", $0) } ?? L("Abonnement"), card.pricePerMonth.map { L(format: "%@ / mois", Format.dollars($0)) } ?? L("inconnu"))
+                Text("Subscription savings").font(.system(size: 13, weight: .semibold)).foregroundStyle(theme.text)
+                line("Last 30 days, API prices", Format.dollars(mix.totalCost))
+                line(card.plan.map { L(format: "%@ subscription", $0) } ?? L("Subscription"), card.pricePerMonth.map { L(format: "%@ / month", Format.dollars($0)) } ?? L("unknown"))
                 Divider()
                 if let price = card.pricePerMonth, price > 0 {
                     let multiple = mix.totalCost / price
                     HStack(alignment: .firstTextBaseline) {
-                        Text("Valeur de l'abonnement").font(Typo.secondary).foregroundStyle(theme.muted)
+                        Text("Subscription value").font(Typo.secondary).foregroundStyle(theme.muted)
                         Spacer()
                         Text(multiple.formatted(.number.precision(.fractionLength(multiple >= 10 ? 0 : 1)).locale(Format.locale)) + " ×")
                             .font(.system(size: 20, weight: .semibold, design: .rounded)).monospacedDigit()
                             .foregroundStyle(multiple >= 1 ? theme.ok : theme.warn)
                     }
-                    Text(multiple >= 1 ? "Au tarif API, ces 30 jours auraient coûté \(Format.dollars(mix.totalCost - price)) de plus que l'abonnement."
-                                       : "L'abonnement coûte plus que ce que tu en tires au tarif API.")
+                    Text(multiple >= 1 ? "At API prices, these 30 days would have cost \(Format.dollars(mix.totalCost - price)) more than the subscription."
+                                       : "The subscription costs more than you get out of it at API prices.")
                         .font(.system(size: 11)).foregroundStyle(theme.muted).fixedSize(horizontal: false, vertical: true)
                 } else {
-                    Text("Offre inconnue : le fichier de compte de Claude Code ne la donne pas.")
+                    Text("Unknown plan: Claude Code's account file doesn't give it.")
                         .font(.system(size: 11)).foregroundStyle(theme.muted).fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -767,12 +767,12 @@ struct EconomicsSection: View {
     var models: some View {
         box {
             VStack(alignment: .leading, spacing: 8) {
-                Text("Modèles").font(.system(size: 13, weight: .semibold)).foregroundStyle(theme.text)
+                Text("Models").font(.system(size: 13, weight: .semibold)).foregroundStyle(theme.text)
                 HStack {
-                    Text("Modèle").frame(maxWidth: .infinity, alignment: .leading)
-                    Text("Jetons").frame(width: 90, alignment: .trailing)
-                    Text("Valeur").frame(width: 90, alignment: .trailing)
-                    Text("Part").frame(width: 150, alignment: .trailing)
+                    Text("Model").frame(maxWidth: .infinity, alignment: .leading)
+                    Text("Tokens").frame(width: 90, alignment: .trailing)
+                    Text("Value").frame(width: 90, alignment: .trailing)
+                    Text("Share").frame(width: 150, alignment: .trailing)
                 }
                 .font(.system(size: 11, weight: .semibold)).foregroundStyle(theme.muted)
                 ForEach(mix.models) { m in
@@ -802,10 +802,10 @@ struct EconomicsSection: View {
 
     var tokens: some View {
         let total = max(1, mix.totalTokens)
-        let parts: [(String, Int64)] = [("Entrée", mix.input), ("Sortie", mix.output), ("Écriture du cache", mix.cacheWrite), ("Lecture du cache", mix.cacheRead)]
+        let parts: [(String, Int64)] = [("Input", mix.input), ("Output", mix.output), ("Cache write", mix.cacheWrite), ("Cache read", mix.cacheRead)]
         return box {
             VStack(alignment: .leading, spacing: 10) {
-                Text("Jetons par type").font(.system(size: 13, weight: .semibold)).foregroundStyle(theme.text)
+                Text("Tokens by type").font(.system(size: 13, weight: .semibold)).foregroundStyle(theme.text)
                 HStack(spacing: 18) {
                     ForEach(parts, id: \.0) { p in
                         VStack(alignment: .leading, spacing: 3) {

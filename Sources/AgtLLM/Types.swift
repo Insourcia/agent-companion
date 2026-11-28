@@ -1,28 +1,34 @@
 import AgtCore
 import Foundation
 
-/// Types de tâche du moteur (spec §7.2).
+/// Engine task types (spec §7.2).
 public enum TaskType: String, CaseIterable, Codable, Sendable {
-    case titre, journal, retrospective, rapport, nettoyage, doublons, export, recherche
+    case title, journal, retrospective, report, cleanup, duplicates, export, search
+
+    /// A type typed by hand (CLI, socket): the raw value, or one of the French names used before v27, or `dedup`.
+    public init?(parsing s: String) {
+        let legacy = ["titre": "title", "rapport": "report", "nettoyage": "cleanup", "doublons": "duplicates", "recherche": "search", "dedup": "duplicates"]
+        self.init(rawValue: legacy[s] ?? s)
+    }
 
     public var label: String {
         switch self {
-        case .titre: return "Titre"
-        case .journal: return "Journal et points ouverts"
-        case .retrospective: return "Rétrospective"
-        case .rapport: return "Rapport multi-sessions"
-        case .nettoyage: return "Nettoyage"
-        case .doublons: return "Doublons"
-        case .export: return "Rédaction d'un envoi"
-        case .recherche: return "Recherche par le modèle"
+        case .title: return L("Title")
+        case .journal: return L("Journal and open items")
+        case .retrospective: return L("Retrospective")
+        case .report: return L("Multi-session report")
+        case .cleanup: return L("Cleanup")
+        case .duplicates: return L("Duplicates")
+        case .export: return L("Drafting a send")
+        case .search: return L("Model search")
         }
     }
 
-    /// Tâches lancées par l'utilisateur : elles passent avant les tâches de fond (§7.3, point 5).
-    public var isOnDemand: Bool { self != .journal && self != .titre }
+    /// Tasks started by the user: they go before background tasks (§7.3, point 5).
+    public var isOnDemand: Bool { self != .journal && self != .title }
 }
 
-/// Fournisseurs (§7.1). Les identifiants servent aussi de compte Keychain.
+/// Providers (§7.1). The ids also serve as the Keychain account.
 public enum ProviderKind: String, CaseIterable, Codable, Sendable {
     case openrouter
     case claudeCLI = "claude-p"
@@ -33,15 +39,15 @@ public enum ProviderKind: String, CaseIterable, Codable, Sendable {
         switch self {
         case .openrouter: return "OpenRouter"
         case .claudeCLI: return "claude -p"
-        case .anthropic: return "API Anthropic"
-        case .openaiCompat: return "Compatible OpenAI"
+        case .anthropic: return L("Anthropic API")
+        case .openaiCompat: return L("OpenAI compatible")
         }
     }
-    /// Une clé est-elle exigée ? (`claude -p` utilise l'abonnement du profil ; Ollama peut s'en passer.)
+    /// Is a key required? (`claude -p` uses the profile's subscription; Ollama can do without.)
     public var needsKey: Bool { self == .openrouter || self == .anthropic }
 }
 
-/// Un maillon de la chaîne de repli : fournisseur, modèle, profil (pour `claude -p`).
+/// A link of the fallback chain: provider, model, profile (for `claude -p`).
 public struct ChainLink: Codable, Hashable, Sendable {
     public var provider: String
     public var model: String
@@ -53,14 +59,14 @@ public struct ChainLink: Codable, Hashable, Sendable {
     public var label: String { "\(kind?.label ?? provider) · \(model)\(profile.map { " · \($0)" } ?? "")" }
 }
 
-/// Réglage d'un type de tâche (table `routing`).
+/// Setting for a task type (`routing` table).
 public struct Route: Codable, Sendable, Equatable {
     public var taskType: TaskType
     public var chain: [ChainLink]
-    /// Plafond estimé (entrée + sortie) : au-delà, le maillon est sauté (§7.3, point 3).
+    /// Estimated ceiling (input + output): beyond it, the link is skipped (§7.3, point 3).
     public var maxTokens: Int?
     public var maxCostUSD: Double?
-    /// Paramètres : `max_input_chars`, `max_output_tokens`, et pour le journal `every_messages`, `idle_minutes`.
+    /// Parameters: `max_input_chars`, `max_output_tokens`, and for the log `every_messages`, `idle_minutes`.
     public var params: [String: JSONValue]
 
     public init(taskType: TaskType, chain: [ChainLink], maxTokens: Int? = nil, maxCostUSD: Double? = nil, params: [String: JSONValue] = [:]) {
@@ -72,13 +78,13 @@ public struct Route: Codable, Sendable, Equatable {
 }
 
 public enum Defaults {
-    /// Modèle économique du journal (§7.2) ; celui de `cc-notion-logger` aujourd'hui.
+    /// Cheap model for the log (§7.2); the one `cc-notion-logger` uses today.
     public static let cheapModel = "deepseek/deepseek-v4-flash-0731"
 
-    /// Maillon d'un fournisseur pour un type de tâche : modèle léger pour les titres, journaux et exports, solide
-    /// pour les analyses. Compatible OpenAI : aucun modèle connu d'avance, il s'écrit dans une chaîne à la main.
+    /// A provider's link for a task type: light model for titles, logs and exports, strong one
+    /// for analyses. OpenAI-compatible: no model known in advance, it is typed in a string by hand.
     public static func link(_ kind: ProviderKind, for t: TaskType) -> ChainLink? {
-        let light = [TaskType.titre, .journal, .export, .recherche].contains(t)
+        let light = [TaskType.title, .journal, .export, .search].contains(t)
         switch kind {
         case .openrouter: return ChainLink(provider: kind.rawValue, model: cheapModel)
         case .claudeCLI: return ChainLink(provider: kind.rawValue, model: light ? "haiku" : "sonnet")
@@ -87,13 +93,13 @@ public enum Defaults {
         }
     }
 
-    /// Routage par défaut. Le profil de `claude -p` est vide : le moteur prend le profil actif le plus récemment utilisé.
+    /// Default routing. The `claude -p` profile is empty: the engine takes the most recently used active profile.
     public static func route(_ t: TaskType) -> Route {
         let cheap = ChainLink(provider: ProviderKind.openrouter.rawValue, model: cheapModel)
         let claudeHaiku = ChainLink(provider: ProviderKind.claudeCLI.rawValue, model: "haiku")
         let claudeDeep = ChainLink(provider: ProviderKind.claudeCLI.rawValue, model: "sonnet")
         switch t {
-        case .titre:
+        case .title:
             return Route(taskType: t, chain: [cheap, claudeHaiku], maxTokens: 60_000, maxCostUSD: 0.05,
                          params: ["max_input_chars": 40_000, "max_output_tokens": 400, "reasoning": false])
         case .journal:
@@ -102,22 +108,22 @@ public enum Defaults {
         case .export:
             return Route(taskType: t, chain: [cheap, claudeHaiku], maxTokens: 120_000, maxCostUSD: 0.10,
                          params: ["max_input_chars": 120_000, "max_output_tokens": 3_000, "reasoning": false])
-        case .recherche:
-            // Deux appels courts par recherche (requêtes, puis tri d'une trentaine de fiches) : on attend la réponse.
+        case .search:
+            // Two short calls per search (queries, then sorting of about thirty summaries): the user waits for the answer.
             return Route(taskType: t, chain: [cheap, claudeHaiku], maxTokens: 60_000, maxCostUSD: 0.10,
                          params: ["max_input_chars": 60_000, "max_output_tokens": 1_500, "reasoning": false])
         case .retrospective:
             return Route(taskType: t, chain: [claudeDeep, cheap], maxTokens: 400_000, maxCostUSD: 2.0,
                          params: ["max_input_chars": 600_000, "max_output_tokens": 12_000])
-        case .rapport, .nettoyage, .doublons:
+        case .report, .cleanup, .duplicates:
             return Route(taskType: t, chain: [claudeDeep, cheap], maxTokens: 400_000, maxCostUSD: 2.0,
                          params: ["max_input_chars": 400_000, "max_output_tokens": 12_000])
         }
     }
 }
 
-/// Préférences globales des fournisseurs (Réglages › Moteur LLM) : ordre d'essai et fournisseurs coupés.
-/// Absentes, chaque type de tâche garde sa chaîne par défaut.
+/// Global provider preferences (Settings › LLM Engine): trial order and disabled providers.
+/// When absent, each task type keeps its default chain.
 public struct ProviderPrefs: Codable, Sendable, Equatable {
     public var order: [String]
     public var off: [String]
@@ -125,15 +131,15 @@ public struct ProviderPrefs: Codable, Sendable, Equatable {
 
     public static let defaultOrder = ProviderKind.allCases.map(\.rawValue)
 
-    /// L'ordre complet : les fournisseurs connus absents de `order` viennent après, dans l'ordre par défaut.
+    /// The full order: known providers missing from `order` come after, in the default order.
     public var fullOrder: [String] {
         let known = order.filter { ProviderKind(rawValue: $0) != nil }
         return known + Self.defaultOrder.filter { !known.contains($0) }
     }
 
-    /// Chaîne d'un type de tâche selon ces préférences. Un fournisseur coupé n'est jamais appelé. Une chaîne écrite
-    /// à la main garde son ordre ; une chaîne par défaut suit l'ordre choisi, avec le modèle du type de tâche
-    /// (`Defaults.link` pour un fournisseur qu'elle n'avait pas).
+    /// Chain of a task type under these preferences. A disabled provider is never called. A hand-written chain
+    /// keeps its order; a default chain follows the chosen order, with the task type's model
+    /// (`Defaults.link` for a provider it did not have).
     public func apply(to chain: [ChainLink], task t: TaskType, custom: Bool) -> [ChainLink] {
         let kept = chain.filter { !off.contains($0.provider) }
         guard !custom else { return kept }
@@ -145,9 +151,9 @@ public struct ProviderPrefs: Codable, Sendable, Equatable {
     }
 }
 
-/// Échec d'un maillon : la raison est gardée dans `llm_runs.failure_reason`, sans texte de session.
+/// Failure of a link: the reason is kept in `llm_runs.failure_reason`, with no session text.
 public struct LLMFailure: Error, CustomStringConvertible, Sendable {
-    public enum Kind: String, Sendable { case reseau, cle, refus, quota, limite, reponse, configuration, politique, annulee }
+    public enum Kind: String, Sendable { case network, key, refusal, quota, rateLimit, response, configuration, policy, cancelled }
     public var kind: Kind
     public var message: String
     public init(_ kind: Kind, _ message: String) { self.kind = kind; self.message = message }
@@ -159,10 +165,10 @@ public struct LLMRequest: Sendable {
     public var user: String
     public var maxOutputTokens: Int
     public var wantsJSON: Bool
-    /// Raisonnement du modèle (OpenRouter, OpenAI) : coupé pour les tâches courtes, où il épuisait `max_tokens`
-    /// avant la réponse (paramètre de route `reasoning`).
+    /// Model reasoning (OpenRouter, OpenAI): turned off for short tasks, where it exhausted `max_tokens`
+    /// before the answer (`reasoning` route parameter).
     public var reasoning = true
-    /// Arrêt demandé pendant l'appel (recherche par le modèle) : le fournisseur tue son processus.
+    /// Stop requested during the call (model-assisted search): the provider kills its process.
     public var cancel: LLMCancel?
 }
 
@@ -174,8 +180,8 @@ public struct LLMResponse: Sendable {
     public var model: String
 }
 
-/// Tarif public de l'API Anthropic, en dollars par million de tokens (entrée, sortie).
-/// Version de la table : relevée le 2026-11-03 ; une ligne inconnue donne un coût NULL.
+/// Public Anthropic API pricing, in dollars per million tokens (input, output).
+/// Table version: checked on 2026-11-03; an unknown row gives a NULL cost.
 public enum AnthropicPricing {
     public static let version = "2026-11-03"
     public static let table: [String: (Double, Double)] = [
@@ -191,5 +197,5 @@ public enum AnthropicPricing {
     }
 }
 
-/// Estimation grossière des tokens d'un texte (≈ 3,5 caractères par token pour du français mêlé de code).
+/// Rough token estimate for a text (≈ 3.5 characters per token for French mixed with code).
 public func estimateTokens(_ s: String) -> Int { Int(Double(s.utf8.count) / 3.5) + 1 }

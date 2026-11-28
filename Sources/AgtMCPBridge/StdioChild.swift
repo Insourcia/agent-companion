@@ -1,12 +1,12 @@
 import AgtCore
 import Foundation
 
-/// Processus d'un serveur MCP stdio : une ligne JSON par message sur stdin et stdout. Lancé dans son propre
-/// groupe de processus, pour que l'arrêt emporte aussi ce que `npx` ou `uvx` lancent sous lui. stderr part
-/// vers /dev/null : un serveur peut y écrire ses jetons, rien n'en est gardé.
+/// Process of a stdio MCP server: one JSON line per message on stdin and stdout. Launched in its own process
+/// group, so that stopping it also takes down whatever `npx` or `uvx` spawn under it. stderr goes to
+/// /dev/null: a server may write its tokens there, nothing of it is kept.
 final class StdioChild: @unchecked Sendable {
     let pid: pid_t
-    /// Empreinte de la déclaration développée avec laquelle ce processus a été lancé.
+    /// Fingerprint of the expanded declaration this process was launched with.
     var fingerprint = ""
     private let stdinFD: Int32
     private let stdoutFD: Int32
@@ -15,7 +15,7 @@ final class StdioChild: @unchecked Sendable {
     private var lines = LineBuffer()
     private let lock = NSLock()
     private var exited = false
-    /// Touché seulement sur `writeQueue`.
+    /// Only touched on `writeQueue`.
     private var stdinOpen = true
 
     private init(pid: pid_t, stdinFD: Int32, stdoutFD: Int32, label: String) {
@@ -23,14 +23,14 @@ final class StdioChild: @unchecked Sendable {
         writeQueue = DispatchQueue(label: "agcod.mcp.\(label).stdin")
     }
 
-    /// `onLine` et `onExit` sont appelés sur `queue`. `onExit` reçoit le statut brut de `waitpid`.
+    /// `onLine` and `onExit` are called on `queue`. `onExit` receives the raw `waitpid` status.
     static func launch(spec: MCPServerSpec, path: String, queue: DispatchQueue,
                        onLine: @escaping (Data) -> Void, onExit: @escaping (Int32) -> Void) throws -> StdioChild {
         var inPipe: [Int32] = [0, 0], outPipe: [Int32] = [0, 0]
-        guard pipe(&inPipe) == 0 else { throw MCPBridgeFailure("pipe : \(String(cString: strerror(errno)))") }
+        guard pipe(&inPipe) == 0 else { throw MCPBridgeFailure(L(format: "pipe: %@", String(cString: strerror(errno)))) }
         guard pipe(&outPipe) == 0 else {
             close(inPipe[0]); close(inPipe[1])
-            throw MCPBridgeFailure("pipe : \(String(cString: strerror(errno)))")
+            throw MCPBridgeFailure(L(format: "pipe: %@", String(cString: strerror(errno))))
         }
         var actions: posix_spawn_file_actions_t?
         posix_spawn_file_actions_init(&actions)
@@ -42,7 +42,7 @@ final class StdioChild: @unchecked Sendable {
         var attr: posix_spawnattr_t?
         posix_spawnattr_init(&attr)
         defer { posix_spawnattr_destroy(&attr) }
-        // Groupe de processus à lui, et aucun descripteur du démon hérité en dehors de 0, 1 et 2.
+        // Its own process group, and no daemon descriptor inherited apart from 0, 1 and 2.
         posix_spawnattr_setflags(&attr, Int16(POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_CLOEXEC_DEFAULT | POSIX_SPAWN_SETSIGDEF))
         posix_spawnattr_setpgroup(&attr, 0)
         var defaults = sigset_t()
@@ -52,15 +52,15 @@ final class StdioChild: @unchecked Sendable {
 
         var env = ProcessInfo.processInfo.environment
         env["PATH"] = path
-        // `${VAR}` et `${VAR:-défaut}` développés comme le fait Claude Code ; une variable introuvable empêche le
-        // lancement plutôt que de passer le texte `${VAR}` au serveur (constaté le 23/11 avec la clé de tavily).
+        // `${VAR}` and `${VAR:-default}` expanded as Claude Code does; a variable that cannot be found prevents the
+        // launch rather than passing the literal `${VAR}` to the server (seen on 23/11 with the tavily key).
         let decl = spec.resolved(base: env)
         let command = decl.command, args = decl.args
         for (k, v) in decl.env { env[k] = v }
         if !decl.missing.isEmpty {
-            throw MCPBridgeFailure("« \(spec.name) » : variable introuvable \(decl.missing.sorted().joined(separator: ", ")) (ni dans l'environnement du démon, ni par launchctl getenv)")
+            throw MCPBridgeFailure(L(format: "“%@”: variable not found %@ (neither in the daemon's environment nor through launchctl getenv)", spec.name, decl.missing.sorted().joined(separator: ", ")))
         }
-        // `env` cherche la commande dans le PATH donné, comme le ferait Claude Code depuis le shell.
+        // `env` looks the command up in the given PATH, as Claude Code would from the shell.
         let argv = ["/usr/bin/env", command] + args
         let cArgv = argv.map { strdup($0) } + [nil]
         let cEnv = env.map { strdup("\($0.key)=\($0.value)") } + [nil]
@@ -70,7 +70,7 @@ final class StdioChild: @unchecked Sendable {
         close(inPipe[0]); close(outPipe[1])
         guard r == 0 else {
             close(inPipe[1]); close(outPipe[0])
-            throw MCPBridgeFailure("lancement de « \(spec.name) » : \(String(cString: strerror(r)))")
+            throw MCPBridgeFailure(L(format: "launching “%@”: %@", spec.name, String(cString: strerror(r))))
         }
         _ = fcntl(inPipe[1], F_SETNOSIGPIPE, 1)
         _ = fcntl(inPipe[1], F_SETFD, FD_CLOEXEC)
@@ -84,7 +84,7 @@ final class StdioChild: @unchecked Sendable {
         src.setCancelHandler { close(outPipe[0]) }
         child.readSource = src
         src.resume()
-        // Un fil par enfant attend sa fin : waitpid bloquant, sans course avec un enfant qui meurt tout de suite.
+        // One thread per child waits for it to exit: blocking waitpid, with no race against a child that dies at once.
         Thread.detachNewThread {
             var status: Int32 = 0
             while waitpid(pid, &status, 0) < 0 && errno == EINTR {}
@@ -121,8 +121,8 @@ final class StdioChild: @unchecked Sendable {
 
     var isRunning: Bool { lock.lock(); defer { lock.unlock() }; return !exited }
 
-    /// Envoie un message (une ligne). L'écriture se fait hors de la file du pont : un serveur qui ne lit plus
-    /// ne bloque que sa propre file d'écriture.
+    /// Sends a message (one line). Writing happens off the bridge's queue: a server that stops reading
+    /// only blocks its own write queue.
     func send(_ data: Data) {
         var line = data
         line.append(0x0A)
@@ -132,8 +132,8 @@ final class StdioChild: @unchecked Sendable {
         }
     }
 
-    /// Ferme stdin (un serveur stdio s'arrête de lui-même), puis SIGTERM au groupe, puis SIGKILL après 3 s à ce
-    /// qui reste du groupe (le `node` lancé par `npx` survit parfois à son parent).
+    /// Closes stdin (a stdio server stops on its own), then SIGTERM to the group, then SIGKILL after 3 s to
+    /// whatever is left of the group (the `node` launched by `npx` sometimes outlives its parent).
     func stop() {
         let pid = self.pid
         writeQueue.async {

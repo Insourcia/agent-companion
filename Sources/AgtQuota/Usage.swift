@@ -1,13 +1,13 @@
-// Consommation au tarif API, offre de l'abonnement et conseils de modèle, d'après Agent Burn (MIT, voir
-// THIRD_PARTY_NOTICES.md) : ClaudeAdvice.swift (conseils), adapter/claude/plan.rs et adapter/all/subscription.rs
-// (offre et prix). Les coûts viennent des transcripts (spec §9), pas du CLI Rust d'Agent Burn.
+// Consumption at API pricing, subscription plan and model advice, after Agent Burn (MIT, see
+// THIRD_PARTY_NOTICES.md): ClaudeAdvice.swift (advice), adapter/claude/plan.rs and adapter/all/subscription.rs
+// (plan and prices). Costs come from transcripts (spec §9), not from Agent Burn's Rust CLI.
 import AgtCore
 import Foundation
 import GRDB
 
-// MARK: - Tarifs
+// MARK: - Pricing
 
-/// Prix publics de l'API Claude, en dollars par million de jetons (relevés le 2026-11-22 ; écart 74).
+/// Public Claude API prices, in dollars per million tokens (checked on 2026-11-22; gap 74).
 public struct ModelPrice: Equatable, Sendable {
     public var input, output, cacheWrite5m, cacheWrite1h, cacheRead: Double
 
@@ -19,7 +19,7 @@ public struct ModelPrice: Equatable, Sendable {
 }
 
 public enum ApiPricing {
-    /// Du plus précis au plus général : le premier préfixe qui correspond l'emporte.
+    /// From most specific to most general: the first matching prefix wins.
     static let table: [(String, ModelPrice)] = [
         ("claude-fable-5-2", ModelPrice(8, 40, cacheRead: 0.20)), ("claude-mythos-5-2", ModelPrice(8, 40, cacheRead: 0.20)),
         ("claude-fable-5-1", ModelPrice(10, 50, cacheRead: 0.25)), ("claude-mythos-5-1", ModelPrice(10, 50, cacheRead: 0.25)),
@@ -34,10 +34,10 @@ public enum ApiPricing {
         ("claude-sonnet-4", ModelPrice(3, 15, cacheRead: 0.30)), ("claude-3-7-sonnet", ModelPrice(3, 15, cacheRead: 0.30)),
         ("claude-haiku-4-5", ModelPrice(1, 5, cacheRead: 0.10)), ("claude-3-5-haiku", ModelPrice(0.8, 4, cacheRead: 0.08)),
     ]
-    /// Claude Haiku 5.5 a deux grilles selon la taille du prompt (100 000 jetons au plus, ou plus).
+    /// Claude Haiku 5.5 has two price grids depending on prompt size (100,000 tokens or less, or more).
     static let haiku55 = ModelPrice(0.10, 0.50, cacheRead: 0.01)
     static let haiku55Long = ModelPrice(0.50, 2.50, cacheRead: 0.05)
-    /// Le Sonnet le plus récent : base des conseils « passe sur Sonnet ».
+    /// The most recent Sonnet: basis for the "switch to Sonnet" advice.
     public static let newestSonnet = "claude-sonnet-5-5"
 
     public static func price(_ model: String, promptTokens: Int64 = 0) -> ModelPrice? {
@@ -46,7 +46,7 @@ public enum ApiPricing {
         return table.first { m.hasPrefix($0.0) }?.1
     }
 
-    /// Famille du modèle : `opus`, `sonnet`, `haiku`, `fable`, `mythos`, ou le nom tel quel.
+    /// Model family: `opus`, `sonnet`, `haiku`, `fable`, `mythos`, or the name as is.
     public static func family(_ model: String) -> String {
         let m = model.lowercased()
         for f in ["fable", "mythos", "opus", "sonnet", "haiku"] where m.contains(f) { return f }
@@ -59,15 +59,15 @@ public enum ApiPricing {
     }
 }
 
-// MARK: - Consommation par profil
+// MARK: - Consumption per profile
 
-/// Ce qu'un profil a consommé, chiffré au tarif API : par modèle, par jour, et ce qui n'a pas pu être chiffré.
+/// What a profile consumed, priced at API rates: per model, per day, and what could not be priced.
 public struct UsageMix: Equatable, Sendable {
     public struct ModelLine: Equatable, Sendable, Identifiable {
         public var model: String
         public var family: String
         public var cost: Double
-        /// Les mêmes jetons au prix du Sonnet le plus récent.
+        /// The same tokens at the price of the most recent Sonnet.
         public var sonnetEquivalentCost: Double
         public var input, output, cacheWrite, cacheRead: Int64
         public var turns: Int
@@ -79,7 +79,7 @@ public struct UsageMix: Equatable, Sendable {
         public var cost: Double
         public var id: Date { day }
     }
-    /// Consommation d'un niveau d'effort (`low` à `max`), dont la part de la réflexion au tarif de sortie.
+    /// Consumption at one effort level (`low` to `max`), including the thinking share at the output price.
     public struct EffortLine: Equatable, Sendable, Identifiable {
         public var effort: String
         public var cost: Double
@@ -94,21 +94,21 @@ public struct UsageMix: Equatable, Sendable {
     public var days: Int
     public var models: [ModelLine]
     public var daily: [Day]
-    /// Réponses non chiffrées : modèle sans tarif connu, ou cache non ventilé (transcript disparu avant le schéma v7).
+    /// Unpriced responses: model with no known price, or cache not broken down (transcript gone before schema v7).
     public var unpriced: Int
-    /// Par effort, du plus bas au plus haut. Les réponses sans effort noté (Claude Code plus ancien, réponse indexée
-    /// avant le schéma v21 et sortie de la fenêtre reprise) n'y figurent pas.
+    /// Per effort, from lowest to highest. Responses with no recorded effort (older Claude Code, response indexed
+    /// before schema v21 and outside the replayed window) are not included.
     public var efforts: [EffortLine] = []
 
-    /// Ordre des niveaux d'effort de Claude Code ; un niveau inconnu passe après.
+    /// Order of Claude Code effort levels; an unknown level comes after.
     public static let effortLevels = ["low", "medium", "high", "xhigh", "max"]
-    /// Efforts dont la réflexion coûte : ceux qu'un passage à medium ferait baisser.
+    /// Efforts whose thinking costs: those that switching to medium would lower.
     public var highEfforts: [EffortLine] { efforts.filter { ["high", "xhigh", "max"].contains($0.effort) } }
     public var lowEffortCost: Double { efforts.filter { ["low", "medium"].contains($0.effort) }.reduce(0) { $0 + $1.cost } }
 
     public var totalCost: Double { models.reduce(0) { $0 + $1.cost } }
     public var totalTokens: Int64 { models.reduce(0) { $0 + $1.tokens } }
-    /// Opus, Fable et Mythos : les modèles sur lesquels un passage à Sonnet ferait gagner.
+    /// Opus, Fable and Mythos: the models on which switching to Sonnet would save.
     public var premium: [ModelLine] { models.filter { ["opus", "fable", "mythos"].contains($0.family) } }
     public var premiumCost: Double { premium.reduce(0) { $0 + $1.cost } }
     public var input: Int64 { models.reduce(0) { $0 + $1.input } }
@@ -117,8 +117,8 @@ public struct UsageMix: Equatable, Sendable {
     public var cacheRead: Int64 { models.reduce(0) { $0 + $1.cacheRead } }
 }
 
-/// Les réponses d'un profil sur une période, regroupées par modèle, taille de prompt et jour, pour en tirer
-/// plusieurs fenêtres (30 jours pour l'économie de l'abonnement, 7 pour les conseils) en une seule requête.
+/// A profile's responses over a period, grouped by model, prompt size and day, to derive
+/// several windows (30 days for subscription savings, 7 for advice) in a single query.
 public struct UsageLedger: Sendable {
     struct Group: Sendable {
         var model: String; var long: Bool; var day: Date
@@ -128,7 +128,7 @@ public struct UsageLedger: Sendable {
     }
     var groups: [Group]
 
-    /// Les profils du même compte s'additionnent : c'est le compte qui paie l'abonnement.
+    /// Profiles of the same account add up: the account is what pays for the subscription.
     public static func load(_ db: Database, profileID: Int64, days: Int = 30, now: Date = Date()) throws -> UsageLedger {
         let since = Calendar.current.date(byAdding: .day, value: -(days - 1), to: Calendar.current.startOfDay(for: now)) ?? now
         let rows = try Row.fetchAll(db, sql: """
@@ -156,9 +156,9 @@ public struct UsageLedger: Sendable {
         })
     }
 
-    /// Coût d'une session au tarif API, réponse par réponse, sous-agents compris (même calcul que la vue Quotas).
-    /// `unpriced` : réponses sans ventilation du cache ou d'un modèle sans tarif. `nil` si aucune réponse n'a de jetons.
-    /// `since` : seulement les réponses à partir de cet instant (coût d'une participante depuis l'ouverture d'une salle).
+    /// Cost of a session at API pricing, response by response, subagents included (same computation as the Quotas view).
+    /// `unpriced`: responses with no cache breakdown or from a model with no price. `nil` if no response has tokens.
+    /// `since`: only responses from this instant on (cost of a participant since a room was opened).
     public static func sessionCost(_ db: Database, sessionID: String, since: Date? = nil, now: Date = Date()) throws -> (cost: Double, unpriced: Int)? {
         let rows = try Row.fetchAll(db, sql: """
             SELECT model, (tokens_in > 100000) AS long, count(*) AS turns,
@@ -181,7 +181,7 @@ public struct UsageLedger: Sendable {
         return (mix.models.reduce(0) { $0 + $1.cost }, mix.unpriced)
     }
 
-    /// Les `days` derniers jours, aujourd'hui compris.
+    /// The last `days` days, today included.
     public func mix(days: Int, now: Date = Date()) -> UsageMix {
         let cal = Calendar.current
         let since = cal.date(byAdding: .day, value: -(days - 1), to: cal.startOfDay(for: now)) ?? now
@@ -209,7 +209,7 @@ public struct UsageLedger: Sendable {
             daily[g.day, default: 0] += cost
             if let level = g.effort, !level.isEmpty {
                 var e = efforts[level] ?? UsageMix.EffortLine(effort: level, cost: 0, thinkingCost: 0, turns: 0)
-                // La réflexion est une part de la sortie : elle se paie au tarif de sortie du modèle.
+                // Thinking is part of the output: it is billed at the model's output price.
                 e.cost += cost; e.thinkingCost += Double(g.thinking) * p.output / 1_000_000; e.turns += split
                 efforts[level] = e
             }
@@ -227,29 +227,29 @@ public struct UsageLedger: Sendable {
     }
 }
 
-// MARK: - Offre de l'abonnement
+// MARK: - Subscription plan
 
-/// L'offre Claude du profil, lue dans le fichier de compte de Claude Code (`oauthAccount`), en lecture seule.
+/// The profile's Claude plan, read from Claude Code's account file (`oauthAccount`), read-only.
 public struct ClaudePlan: Equatable, Sendable {
     public var name: String
     public var pricePerMonth: Double
 
-    /// `~/.claude` garde son compte dans `~/.claude.json` ; un autre dossier de config, dans `<dossier>/.claude.json`.
+    /// `~/.claude` keeps its account in `~/.claude.json`; any other config directory, in `<directory>/.claude.json`.
     public static func accountFile(configDir: String) -> String { ClaudeAccount.file(configDir: configDir) }
 
     public static func detect(configDir: String) -> ClaudePlan? {
         guard let data = FileManager.default.contents(atPath: accountFile(configDir: configDir)),
               let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
               let account = root["oauthAccount"] as? [String: Any] else { return nil }
-        // Un compte Pro a pour palier `default_claude_ai`, qui ne nomme aucune offre : on passe au type d'organisation.
+        // A Pro account has the `default_claude_ai` tier, which names no plan: fall back to the organization type.
         let tier = ["userRateLimitTier", "organizationRateLimitTier", "organizationType"]
             .compactMap { account[$0] as? String }
             .first { $0.lowercased().contains("max") || $0.lowercased().contains("pro") || $0.lowercased().contains("ultra") }
         return tier.flatMap(fromTier)
     }
 
-    /// Depuis le 30 octobre 2026, Max 20x (200 $) s'appelle Ultra et Max 5x (100 $) s'appelle Max ; les paliers
-    /// des comptes gardent les anciens noms.
+    /// Since October 30, 2026, Max 20x ($200) is called Ultra and Max 5x ($100) is called Max; account tiers
+    /// keep the old names.
     public static func fromTier(_ tier: String) -> ClaudePlan? {
         let t = tier.lowercased()
         if t.contains("20x") || t.contains("ultra") { return ClaudePlan(name: "Ultra", pricePerMonth: 200) }
@@ -259,37 +259,37 @@ public struct ClaudePlan: Equatable, Sendable {
     }
 }
 
-// MARK: - Conseils de modèle
+// MARK: - Model advice
 
 public struct QuotaAdvice: Equatable, Sendable, Identifiable {
     public enum Kind: String, Sendable { case switchToSonnet, lowerEffort, leaveScopedModel, headroom, lean }
     public var kind: Kind
     public var headline: String
     public var detail: String
-    /// Points de projection gagnés, ou marge restante : ordonne les conseils.
+    /// Projection points gained, or remaining headroom: orders the advice.
     public var impact: Double
     public var id: String { kind.rawValue + headline }
 }
 
 public enum QuotaAdvisor {
-    /// Une projection prise si tôt dans le cycle dit peu de chose de sa fin, sauf au rythme mesuré les jours passés.
+    /// A projection taken so early in the cycle says little about its end, except at the rhythm measured over past days.
     static let minimumElapsed = 0.1
-    /// Part des tours sur Opus ou Fable que le conseil suppose passer sur Sonnet.
+    /// Share of Opus or Fable turns that the advice assumes move to Sonnet.
     static let switchedShare = 0.5
-    /// Plus petit gain de projection, en points, qui vaut un conseil.
+    /// Smallest projection gain, in points, worth an advice.
     static let minimumImpact = 3.0
-    /// Part de la réflexion en effort élevé que le conseil d'effort suppose économisée en passant à medium.
+    /// Share of high-effort thinking that the effort advice assumes is saved by switching to medium.
     static let thinkingSaved = 0.5
-    /// Part de la consommation passée en réflexion d'effort élevé à partir de laquelle l'effort est conseillé.
+    /// Share of past consumption spent on high-effort thinking from which effort advice is given.
     static let highThinkingShare = 0.2
 
     static func projection(_ f: QuotaForecast) -> Double? { f.rhythm != nil || f.elapsed >= minimumElapsed ? f.projectedUse : nil }
 
     static func pct(_ v: Double) -> String { QuotaText.percent(v.rounded()) }
 
-    /// Au plus trois conseils, le plus utile d'abord. Les estimations supposent que les limites pèsent un modèle
-    /// comme son tarif API, ce qu'Anthropic ne publie pas. Le conseil d'effort vient d'Agent Burn Custom (6c85e2e) :
-    /// Claude Code note l'effort et la réflexion de chaque réponse (schéma v21).
+    /// At most three pieces of advice, the most useful first. The estimates assume that limits weigh a model
+    /// like its API price, which Anthropic does not publish. The effort advice comes from Agent Burn Custom (6c85e2e):
+    /// Claude Code records the effort and thinking of each response (schema v21).
     public static func advice(weekly: QuotaForecast?, session: QuotaForecast?, scoped: [QuotaForecast], mix: UsageMix?, now: Date) -> [QuotaAdvice] {
         let weeklyProjection = weekly.flatMap(projection)
         let sessionProjection = session.flatMap { f in f.remaining <= 0 ? max(100, f.projectedUse ?? 100) : projection(f) }
@@ -301,46 +301,46 @@ public enum QuotaAdvisor {
             let total = mix.totalCost
             let premiumShare = mix.premiumCost / total
             let premiumSonnet = mix.premium.reduce(0) { $0 + $1.sonnetEquivalentCost }
-            // Opus ou Fable font une grosse part : la moitié est du travail courant. Une petite part passe en entier.
+            // Opus or Fable make up a large share: half of it is routine work. A small share moves entirely.
             let moved = premiumShare >= 0.3 ? switchedShare : 1
             let after = pressure * (1 - moved * max(0, mix.premiumCost - premiumSonnet) / total)
             if premiumShare >= 0.1, pressure - after >= minimumImpact {
                 let names = Set(mix.premium.map { $0.family.capitalized }).sorted().joined(separator: "/")
-                // Phrases entières, pour que la traduction puisse placer chaque morceau.
+                // Whole sentences, so that the translation can place each piece.
                 let sentence = switch (moved < 1, weeklyBound) {
-                case (true, true): L(format: "Faire la moitié de ces tours sur Sonnet ramènerait la projection hebdomadaire de %@ à environ %@.", pct(pressure), pct(after))
-                case (true, false): L(format: "Faire la moitié de ces tours sur Sonnet ramènerait la projection de la session de %@ à environ %@.", pct(pressure), pct(after))
-                case (false, true): L(format: "Faire ces tours sur Sonnet ramènerait la projection hebdomadaire de %@ à environ %@.", pct(pressure), pct(after))
-                case (false, false): L(format: "Faire ces tours sur Sonnet ramènerait la projection de la session de %@ à environ %@.", pct(pressure), pct(after))
+                case (true, true): L(format: "Running half of those turns on Sonnet would bring the weekly projection from %@ down to about %@.", pct(pressure), pct(after))
+                case (true, false): L(format: "Running half of those turns on Sonnet would bring the session projection from %@ down to about %@.", pct(pressure), pct(after))
+                case (false, true): L(format: "Running those turns on Sonnet would bring the weekly projection from %@ down to about %@.", pct(pressure), pct(after))
+                case (false, false): L(format: "Running those turns on Sonnet would bring the session projection from %@ down to about %@.", pct(pressure), pct(after))
                 }
-                out.append(QuotaAdvice(kind: .switchToSonnet, headline: L("Passe le travail courant sur Sonnet."),
-                                       detail: L(format: "%@ a fait %@ de la consommation de ce profil sur %lld jours.", names, pct(premiumShare * 100), mix.days)
+                out.append(QuotaAdvice(kind: .switchToSonnet, headline: L("Move routine work to Sonnet."),
+                                       detail: L(format: "%@ accounted for %@ of this profile's usage over the last %lld days.", names, pct(premiumShare * 100), mix.days)
                                            + " " + sentence,
                                        impact: pressure - after))
             }
-            // Réflexion en effort élevé : la moitié en est supposée économisée en gardant cet effort aux problèmes
-            // difficiles, medium restant l'effort par défaut.
+            // High-effort thinking: half of it is assumed saved by keeping that effort for hard problems,
+            // with medium remaining the default effort.
             let highThinking = mix.highEfforts.reduce(0) { $0 + $1.thinkingCost }
             if highThinking / total >= highThinkingShare {
                 let lowered = pressure * (1 - thinkingSaved * highThinking / total)
                 let levels = mix.highEfforts.map(\.effort).joined(separator: "/")
                 let effect = weeklyBound
-                    ? L(format: "La garder pour les problèmes difficiles ramènerait la projection hebdomadaire de %@ à environ %@.", pct(pressure), pct(lowered))
-                    : L(format: "La garder pour les problèmes difficiles ramènerait la projection de la session de %@ à environ %@.", pct(pressure), pct(lowered))
-                out.append(QuotaAdvice(kind: .lowerEffort, headline: L("Baisse l'effort par défaut à medium."),
-                                       detail: L(format: "La réflexion en effort %@ a fait %@ de la consommation sur %lld jours.", levels, pct(highThinking / total * 100), mix.days)
+                    ? L(format: "Keeping it for hard problems would bring the weekly projection from %@ down to about %@.", pct(pressure), pct(lowered))
+                    : L(format: "Keeping it for hard problems would bring the session projection from %@ down to about %@.", pct(pressure), pct(lowered))
+                out.append(QuotaAdvice(kind: .lowerEffort, headline: L("Lower the default effort to medium."),
+                                       detail: L(format: "Thinking at %@ effort accounted for %@ of the usage over the last %lld days.", levels, pct(highThinking / total * 100), mix.days)
                                            + " " + effect,
                                        impact: pressure - lowered))
             }
             if out.isEmpty {
                 let lean = mix.models.filter { !["opus", "fable", "mythos"].contains($0.family) }.reduce(0) { $0 + $1.cost } / total
-                // L'effort n'est dit économe que s'il est connu : un Claude Code ancien ne le note pas.
+                // Effort is only called economical if it is known: an old Claude Code does not record it.
                 let effortKnown = !mix.efforts.isEmpty
-                out.append(QuotaAdvice(kind: .lean, headline: effortKnown ? L("Modèles et effort sont déjà économes.") : L("Les modèles sont déjà économes."),
+                out.append(QuotaAdvice(kind: .lean, headline: effortKnown ? L("Your models and effort are already economical.") : L("Your models are already economical."),
                                        detail: (effortKnown
-                                           ? L(format: "%@ de la consommation des %lld derniers jours est hors Opus et Fable, avec peu de réflexion en effort élevé.", pct(lean * 100), mix.days)
-                                           : L(format: "%@ de la consommation des %lld derniers jours est hors Opus et Fable.", pct(lean * 100), mix.days))
-                                           + " " + L(format: "Projetée à %@, la limite ne tiendra qu'à un rythme plus lent.", pct(pressure)),
+                                           ? L(format: "%@ of the last %lld days' usage is outside Opus and Fable, with little high-effort thinking.", pct(lean * 100), mix.days)
+                                           : L(format: "%@ of the last %lld days' usage is outside Opus and Fable.", pct(lean * 100), mix.days))
+                                           + " " + L(format: "Projected at %@, the limit will only hold at a slower pace.", pct(pressure)),
                                        impact: 0))
             }
         }
@@ -349,21 +349,21 @@ public enum QuotaAdvisor {
             for s in scoped {
                 guard let p = projection(s), p >= 100 else { continue }
                 let name = s.window.replacingOccurrences(of: "seven_day:", with: "")
-                out.append(QuotaAdvice(kind: .leaveScopedModel, headline: L(format: "Quitte %@ avant son plafond.", name),
-                                       detail: L(format: "%@ est parti pour %@ de sa propre limite hebdomadaire avant %@.", name, pct(p),
+                out.append(QuotaAdvice(kind: .leaveScopedModel, headline: L(format: "Move off %@ before it hits its cap.", name),
+                                       detail: L(format: "%@ is on track for %@ of its own weekly limit before %@.", name, pct(p),
                                                  QuotaText.edge(s.reset, isStart: false, forecast: s))
-                                           + " " + L("Passe sur un autre modèle pour la fin de la semaine."),
+                                           + " " + L("Switch to another model for the rest of the week."),
                                        impact: p - 100))
             }
         }
 
-        // De la marge, et un travail surtout fait hors Opus et Fable, ou surtout en effort low ou medium.
+        // Headroom, and work mostly done outside Opus and Fable, or mostly at low or medium effort.
         if let weekly, let weeklyProjection, weeklyProjection <= 60, pressure == nil,
            weekly.reset.timeIntervalSince(now) >= 2 * 86_400, let mix, mix.totalCost > 0,
            mix.premiumCost / mix.totalCost < 0.2 || mix.lowEffortCost / mix.totalCost > 0.8 {
-            out.append(QuotaAdvice(kind: .headroom, headline: L("Tu as de la marge pour du travail plus lourd."),
-                                   detail: L(format: "La limite hebdomadaire est partie pour %@ à la réinitialisation.", pct(weeklyProjection))
-                                       + " " + L(format: "Opus ou un effort plus élevé sur les tâches difficiles tiennent dans les %@ restants.", pct(100 - weeklyProjection)),
+            out.append(QuotaAdvice(kind: .headroom, headline: L("You have room for heavier work."),
+                                   detail: L(format: "The weekly limit is on track for %@ at reset.", pct(weeklyProjection))
+                                       + " " + L(format: "Opus or higher effort on hard tasks fits in the remaining %@.", pct(100 - weeklyProjection)),
                                    impact: 0))
         }
         return Array(out.sorted { $0.impact > $1.impact }.prefix(3))

@@ -1,22 +1,22 @@
 import Foundation
 import GRDB
 
-/// Hooks de Claude Code vers le démon (`agco hook <événement>`). Le registre `sessions/<pid>.json` dit déjà qu'une session attend (écart 94), mais il n'est relu que
-/// toutes les 5 s et ne dit ni la fin d'un tour, ni les tâches de fond, ni le blocage par le quota. Les hooks le
-/// disent au moment où ça arrive. Ils ne remplacent pas le registre : ils le complètent, et le registre l'emporte
-/// dès qu'il a changé après eux.
+/// Claude Code hooks to the daemon (`agco hook <événement>`). The `sessions/<pid>.json` registry already says a session is waiting (gap 94), but it is only re-read
+/// every 5 s and says nothing about the end of a turn, background tasks or being blocked by the quota. The hooks
+/// say it as it happens. They do not replace the registry: they complement it, and the registry wins
+/// as soon as it has changed after them.
 public enum AgentHooks {
-    /// Événements suivis, dans l'ordre du bloc installé.
+    /// Events tracked, in the order of the installed block.
     public static let events = ["SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "Notification", "Stop", "StopFailure"]
-    /// Outils qui posent une question à l'utilisateur : en mode bypass, aucune Notification `permission_prompt`
-    /// n'arrive, et leur PreToolUse est le seul signal que la session attend.
+    /// Tools that ask the user a question: in bypass mode, no `permission_prompt` Notification
+    /// arrives, and their PreToolUse is the only signal that the session is waiting.
     public static let questionTools = ["AskUserQuestion", "ExitPlanMode"]
-    /// Délai d'un appel au démon depuis un hook : au-delà, le hook abandonne en silence.
+    /// Timeout for a call to the daemon from a hook: beyond it, the hook gives up silently.
     public static let callTimeout: TimeInterval = 0.3
 }
 
-/// Ce qu'un hook transmet au démon : les champs utiles de l'entrée du hook, rien de plus. Le texte du prompt
-/// et les arguments des outils restent dans le processus du hook.
+/// What a hook passes to the daemon: the useful fields of the hook input, nothing more. The prompt text
+/// and the tool arguments stay in the hook process.
 public struct HookEvent: Codable, Sendable, Equatable {
     public var event: String
     public var sessionID: String
@@ -26,11 +26,11 @@ public struct HookEvent: Codable, Sendable, Equatable {
     public var notificationType: String?
     public var message: String?
     public var title: String?
-    /// Stop : texte de la dernière réponse, coupé à 400 caractères (pour la notification de fin de tour).
+    /// Stop: text of the last reply, cut at 400 characters (for the end-of-turn notification).
     public var lastMessage: String?
-    /// Stop : tâches de fond encore en cours (`background_tasks`), une ligne courte par tâche.
+    /// Stop: background tasks still running (`background_tasks`), one short line per task.
     public var backgroundTasks: [String]?
-    /// Stop : réveils programmés de la session (`session_crons`).
+    /// Stop: the session's scheduled wake-ups (`session_crons`).
     public var sessionCrons: Int?
     /// StopFailure : `rate_limit`, `server_error`, `authentication_failed`…
     public var error: String?
@@ -48,8 +48,8 @@ public struct HookEvent: Codable, Sendable, Equatable {
 
     public init(event: String, sessionID: String) { self.event = event; self.sessionID = sessionID }
 
-    /// Lit l'entrée JSON d'un hook (stdin). `event` vient de la ligne de commande ; `hook_event_name` l'emporte
-    /// s'il est présent. nil : entrée illisible ou sans `session_id`.
+    /// Reads a hook's JSON input (stdin). `event` comes from the command line; `hook_event_name` wins
+    /// if present. nil: unreadable input or no `session_id`.
     public static func parse(event: String, input: Data) -> HookEvent? {
         guard let o = (try? JSONSerialization.jsonObject(with: input)) as? [String: Any],
               let sid = o["session_id"] as? String, !sid.isEmpty else { return nil }
@@ -66,9 +66,9 @@ public struct HookEvent: Codable, Sendable, Equatable {
         e.lastMessage = str("last_assistant_message")
         if let tasks = o["background_tasks"] as? [[String: Any]] {
             e.backgroundTasks = tasks.prefix(20).map { t in
-                let kind = (t["type"] as? String) ?? "tâche"
+                let kind = (t["type"] as? String) ?? L("task")
                 let what = (t["description"] as? String) ?? (t["command"] as? String) ?? (t["name"] as? String) ?? ""
-                return oneLine(what.isEmpty ? kind : "\(kind) : \(what)", max: 120)
+                return oneLine(what.isEmpty ? kind : L(format: "%@: %@", kind, what), max: 120)
             }
         }
         if let crons = o["session_crons"] as? [Any] { e.sessionCrons = crons.count }
@@ -80,25 +80,25 @@ public struct HookEvent: Codable, Sendable, Equatable {
     }
 }
 
-/// Ce que les hooks ont appris d'une session (table `session_hooks`). Les instants sont en ms.
+/// What the hooks have learned about a session (`session_hooks` table). Instants are in ms.
 public struct HookState: Codable, Sendable, Hashable, FetchableRecord, PersistableRecord {
     public static let databaseTableName = "session_hooks"
     public var sessionID: String
     public var configDir: String?
     public var pid: Int64?
-    /// Même valeur que `waitingFor` du registre : `permission prompt`, `input needed`, `dialog open`.
+    /// Same value as the registry's `waitingFor`: `permission prompt`, `input needed`, `dialog open`.
     public var waitingFor: String?
     public var waitingAt: Int64?
     public var promptAt: Int64?
     public var stopAt: Int64?
-    /// Tâches de fond annoncées par le dernier Stop (0 s'il n'y en avait pas).
+    /// Background tasks announced by the last Stop (0 if there were none).
     public var backgroundTasks: Int = 0
     public var backgroundDesc: String?
     public var lastMessage: String?
-    /// Échec du dernier tour (StopFailure) : `rate_limit`… ; effacé par le prompt suivant.
+    /// Failure of the last turn (StopFailure): `rate_limit`…; cleared by the next prompt.
     public var failure: String?
     public var failureAt: Int64?
-    /// Dernier passage connu de l'onglet au premier plan (vu par le démon, ou un prompt tapé dedans).
+    /// Last known time the tab came to the foreground (seen by the daemon, or a prompt typed in it).
     public var focusedAt: Int64?
     public var updatedAt: Int64 = 0
 
@@ -110,7 +110,7 @@ public struct HookState: Codable, Sendable, Hashable, FetchableRecord, Persistab
 
     public init(sessionID: String) { self.sessionID = sessionID }
 
-    /// Ce qu'un événement change à l'état, et ce qu'il signale (pour la notification).
+    /// What an event changes in the state, and what it signals (for the notification).
     public enum Outcome: Equatable, Sendable {
         case none
         case waiting(String)
@@ -121,7 +121,7 @@ public struct HookState: Codable, Sendable, Hashable, FetchableRecord, Persistab
         case started(String)
     }
 
-    /// Applique un événement. Fonction pure : la persistance et les notifications sont à l'appelant.
+    /// Applies an event. Pure function: persistence and notifications are up to the caller.
     @discardableResult
     public mutating func apply(_ e: HookEvent, now: Int64) -> Outcome {
         updatedAt = now
@@ -130,8 +130,8 @@ public struct HookState: Codable, Sendable, Hashable, FetchableRecord, Persistab
             switch e.notificationType {
             case "permission_prompt": return wait("permission prompt", now)
             case "elicitation_dialog": return wait("dialog open", now)
-            // Le rappel d'inactivité (60 s sans réponse après un tour) ne fait pas une attente : sinon toute session
-            // finie passerait dans le bandeau « attendent ta réponse » au bout d'une minute.
+            // The idle reminder (60 s without a reply after a turn) does not make it a wait: otherwise every finished
+            // session would move into the « attendent ta réponse » banner after a minute.
             case "idle_prompt": return .idleReminder
             default: return .none
             }
@@ -143,7 +143,7 @@ public struct HookState: Codable, Sendable, Hashable, FetchableRecord, Persistab
         case "UserPromptSubmit":
             _ = clearWaiting()
             promptAt = now
-            // Le prompt a été tapé dans l'onglet : il était au premier plan.
+            // The prompt was typed in the tab: it was in the foreground.
             focusedAt = now
             failure = nil; failureAt = nil
             return .cleared
@@ -182,28 +182,28 @@ public struct HookState: Codable, Sendable, Hashable, FetchableRecord, Persistab
         return was
     }
 
-    /// Le dernier tour s'est arrêté en laissant des tâches de fond qui le réveilleront : la session n'est pas
-    /// finie, l'hibernation ne l'endort pas. Un prompt plus récent que ce Stop annule le signal.
+    /// The last turn stopped leaving background tasks that will wake it up: the session is not
+    /// finished, hibernation does not put it to sleep. A prompt more recent than this Stop cancels the signal.
     public var hasBackgroundWork: Bool {
         guard let stopAt, backgroundTasks > 0 else { return false }
         return (promptAt ?? 0) <= stopAt
     }
 
-    /// Bloquée par le quota : le dernier tour a échoué sur `rate_limit` et rien n'a été tapé depuis.
+    /// Blocked by the quota: the last turn failed on `rate_limit` and nothing has been typed since.
     public var blockedByQuota: Bool { failure == "rate_limit" }
 
-    /// Non lue : un tour s'est fini après le dernier passage de l'onglet au premier plan.
+    /// Unread: a turn finished after the tab last came to the foreground.
     public var unread: Bool {
         guard let stopAt else { return false }
         return stopAt > max(focusedAt ?? 0, promptAt ?? 0)
     }
 }
 
-/// Recoupement du registre et des hooks.
+/// Cross-checking the registry and the hooks.
 public enum HookOverlay {
-    /// Attente à afficher : celle du registre quand il dit `waiting` ; sinon celle des hooks, tant que le
-    /// registre n'a pas changé d'état après elle (une permission accordée remet `busy`, plus récent : l'attente
-    /// des hooks tombe d'elle-même, même si le PostToolUse s'est perdu).
+    /// Wait to display: the registry's when it says `waiting`; otherwise the hooks', as long as the
+    /// registry has not changed state after it (a granted permission sets `busy` again, more recently: the hooks'
+    /// wait drops away on its own, even if the PostToolUse was lost).
     public static func waiting(status: String?, waitingFor: String?, statusUpdatedAt: Int64?, hook: HookState?) -> (what: String, since: Int64?)? {
         if status == "waiting" { return (waitingFor ?? "input needed", statusUpdatedAt) }
         guard let h = hook, let w = h.waitingFor, let at = h.waitingAt else { return nil }

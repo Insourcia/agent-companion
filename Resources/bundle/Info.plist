@@ -5,8 +5,8 @@
   <key>CFBundleIdentifier</key><string>app.agentcompanion</string>
   <key>CFBundleName</key><string>Agent Companion</string>
   <key>CFBundleDisplayName</key><string>Agent Companion</string>
-  <key>CFBundleDevelopmentRegion</key><string>fr</string>
-  <key>CFBundleLocalizations</key><array><string>fr</string><string>en</string></array>
+  <key>CFBundleDevelopmentRegion</key><string>en</string>
+  <key>CFBundleLocalizations</key><array><string>en</string><string>fr</string></array>
   <key>CFBundleAllowMixedLocalizations</key><false/>
   <key>CFBundleExecutable</key><string>AgentCompanion</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
@@ -20,14 +20,14 @@
   <key>CFBundleURLTypes</key>
   <array>
     <dict>
-      <key>CFBundleURLName</key><string>Invitation dans une équipe</string>
+      <key>CFBundleURLName</key><string>Team invitation</string>
       <key>CFBundleURLSchemes</key><array><string>agentcompanion</string></array>
     </dict>
   </array>
   <key>NSAppleEventsUsageDescription</key>
-  <string>Agent Companion pilote iTerm2 pour aller à l'onglet d'une session, en ouvrir un pour la reprendre et restaurer vos onglets après un redémarrage.</string>
+  <string>Agent Companion drives iTerm2 to go to a session's tab, open one to resume it and restore your tabs after a restart.</string>
   <key>NSLocalNetworkUsageDescription</key>
-  <string>Agent Companion cherche les Mac de votre équipe sur le réseau local pour les joindre en direct, sans passer par un relais.</string>
+  <string>Agent Companion looks for your team's Macs on the local network to reach them directly, without a relay.</string>
   <key>NSBonjourServices</key>
   <array><string>_agco-node._udp</string></array>
 </dict>

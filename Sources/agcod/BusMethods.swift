@@ -3,12 +3,12 @@ import AgtCore
 import Foundation
 import GRDB
 
-/// Méthodes `bus.*` du démon (spec §8) et notifications des messages adressés à ce poste.
+/// Daemon `bus.*` methods (spec §8) and notifications for messages addressed to this machine.
 extension Services {
     nonisolated(unsafe) static var bus: BusService!
 
-    /// Équipes de l'espace dont le bus est coupé (réglage `bus.espace.off`).
-    static let espaceOffKey = "bus.espace.off"
+    /// Space teams whose bus is turned off (`bus.space.off` setting).
+    static let spaceOffKey = "bus.space.off"
 
     static func startBus(_ d: Daemon) {
         let helpers = URL(fileURLWithPath: Bundle.main.executablePath ?? CommandLine.arguments[0]).resolvingSymlinksInPath().deletingLastPathComponent()
@@ -17,14 +17,14 @@ extension Services {
         svc.enabledBuses = { Set(d.setting("bus.enabled", as: [String].self) ?? []) }
         svc.localEnabled = { d.setting("bus.local.enabled", as: Bool.self) ?? false }
         svc.localPort = { d.setting("bus.local.port", as: Int.self) ?? 4250 }
-        let hub = EspaceBuses(d)
-        espaceBuses = hub
-        svc.espaceConfigs = { hub.configs() }
-        svc.espaceChannel = { hub.channel(for: $0) }
-        svc.espaceOff = { Set(d.setting(espaceOffKey, as: [String].self) ?? []) }
+        let hub = SpaceBuses(d)
+        spaceBuses = hub
+        svc.spaceConfigs = { hub.configs() }
+        svc.spaceChannel = { hub.channel(for: $0) }
+        svc.spaceOff = { Set(d.setting(spaceOffKey, as: [String].self) ?? []) }
         svc.onChange = { d.server.notifyChanged($0) }
         svc.onIncoming = { c, thread, env, ts, ref in
-            // Message de salle entre collègues : traité à part, sans notification ordinaire ni réponse automatique.
+            // Room message between teammates: handled separately, with no regular notification or auto-reply.
             let room = roomIncoming(d, c, thread, env, sentAt: ts)
             publishBusMessage(c, thread: thread, env, room: room)
             if room { return }
@@ -36,25 +36,25 @@ extension Services {
         registerBusMethods(d, svc)
         registerAutoReplyMethods(d, svc)
         startTeam(d, bus: svc)
-        registerEspaceMethods(d, natsPath: svc.natsPath)
+        registerSpaceMethods(d, natsPath: svc.natsPath)
         registerKitMethods(d, natsPath: svc.natsPath)
-        registerEnvoiMethods(d, svc)
+        registerSendMethods(d, svc)
         registerRoomRemoteMethods(d, svc)
         hub.afterRefresh = { checkKitUpdates(d, natsPath: svc.natsPath) }
         hub.start()
-        let arrivals = EspaceArrivals(d)
-        espaceArrivals = arrivals
+        let arrivals = SpaceArrivals(d)
+        spaceArrivals = arrivals
         arrivals.start()
     }
 
-    /// Message direct de l'espace d'équipe, remis à la session ouverte qui tient son fil : celle qui l'a réservé, ou
-    /// celle de ce Mac qui y a écrit (étiquette de session de l'expéditeur). Le hook UserPromptSubmit le lui donne au
-    /// tour suivant (`RoomInbox`, source « bus »). Pas de session sûre (fil nouveau, session fermée) : rien n'est
-    /// deviné ici, le premier tour d'une session du bon périmètre le réservera (`BusDelivery.claim`, hook
-    /// UserPromptSubmit). Une session en réponse automatique n'en reçoit pas : elle répondrait deux
-    /// fois. L'ancien bus a ses propres scripts de remise : seul l'espace passe par ici.
+    /// Direct message from the team space, delivered to the open session that holds its thread: the one that claimed
+    /// it, or the one on this Mac that wrote to it (the sender's session label). The UserPromptSubmit hook hands it
+    /// over on the next turn (`RoomInbox`, source "bus"). No reliable session (new thread, closed session): nothing
+    /// is guessed here, the first turn of a session in the right scope will claim it (`BusDelivery.claim`,
+    /// UserPromptSubmit hook). A session in auto-reply mode does not get it: it would reply
+    /// twice. The legacy bus has its own delivery scripts: only the space goes through here.
     static func deliverToSession(_ d: Daemon, _ c: BusConfig, _ thread: String, _ env: BusEnvelope, sentAt: Int64, ref: String) {
-        guard c.espace != nil, env.recipient == c.identity else { return }
+        guard c.space != nil, env.recipient == c.identity else { return }
         let posted = try? d.db.write { db -> Bool in
             guard let sid = try BusDelivery.session(db, bus: c.name, identity: c.identity, thread: thread),
                   try BusAutoReply.mode(db, session: sid) == .off,
@@ -81,17 +81,17 @@ extension Services {
         d.server.notifyChanged(["settings"])
     }
 
-    /// Session à ouvrir pour un fil, choisie comme `agco bus where` (`BusWhere`) : la première ouverte parmi les traces
-    /// sûres (réservation, réception, réponse), sinon la première d'entre elles, sinon une session du dépôt du
-    /// correspondant, ouverte de préférence.
+    /// Session to open for a thread, chosen like `agco bus where` (`BusWhere`): the first open one among the reliable
+    /// traces (claim, receipt, reply), otherwise the first of them, otherwise a session in the correspondent's
+    /// repository, preferably an open one.
     static func resolveThreadSession(_ d: Daemon, _ c: BusConfig, _ thread: String) throws -> String {
         try d.db.read { db in
             let cands = try BusWhere.candidates(db, bus: c.name, identity: c.identity, thread: thread)
             let proven = cands.filter(\.proven)
             if let s = proven.first(where: \.live) ?? proven.first { return s.session }
             if let s = cands.first(where: \.live) ?? cands.first { return s.session }
-            throw AgtError.notFound("aucune session rattachée au fil #\(thread) : aucune réservation, aucune réception, aucune réponse, "
-                + "aucun projet du dépôt du correspondant (agco bus where \(thread) pour le brief)")
+            throw AgtError.notFound(L(format: "no session attached to thread #%@: no claim, no receipt, no reply, no project from the correspondent's repository (agco bus where %@ for the brief)",
+                                         thread, thread))
         }
     }
 
@@ -109,7 +109,7 @@ extension Services {
         s.register("bus.status") { _ in
             let st = svc.currentStates()
             let team = svc.teamConfigs()
-            let espace = svc.espaceConfigs()
+            let space = svc.spaceConfigs()
             return [
                 "buses": .array(st.map { b in
                     var o: [String: JSONValue] = ["bus": .string(b.bus), "local": .bool(b.local), "enabled": .bool(b.enabled),
@@ -119,9 +119,9 @@ extension Services {
                         o["scripts"] = .bool(svc.script("agent-bus-say.sh", for: c) != nil)
                         o["label"] = .string(c.label)
                     }
-                    if let c = espace.first(where: { $0.name == b.bus }), let e = c.espace {
+                    if let c = space.first(where: { $0.name == b.bus }), let e = c.space {
                         o["label"] = .string(c.label)
-                        o["espace"] = ["serveur": .string(e.server), "equipe": .string(e.team), "nom": .string(e.teamName)]
+                        o["space"] = ["server": .string(e.server), "team": .string(e.team), "name": .string(e.teamName)]
                     }
                     return .object(o)
                 }),
@@ -132,16 +132,16 @@ extension Services {
             ]
         }
         s.register("bus.enable") { p in
-            guard let name = p?["bus"]?.stringValue, let on = p?["enabled"]?.boolValue else { throw AgtError.invalid("bus et enabled attendus") }
+            guard let name = p?["bus"]?.stringValue, let on = p?["enabled"]?.boolValue else { throw AgtError.invalid(L("bus and enabled expected")) }
             if name == "local" {
                 try setSetting(d, "bus.local.enabled", .bool(on))
                 if let port = p?["port"]?.intValue { try setSetting(d, "bus.local.port", .int(port)) }
-            } else if svc.espaceConfigs().contains(where: { $0.name == name }) {
-                var off = Set(d.setting(espaceOffKey, as: [String].self) ?? [])
+            } else if svc.spaceConfigs().contains(where: { $0.name == name }) {
+                var off = Set(d.setting(spaceOffKey, as: [String].self) ?? [])
                 if on { off.remove(name) } else { off.insert(name) }
-                try setSetting(d, espaceOffKey, .array(off.sorted().map { .string($0) }))
+                try setSetting(d, spaceOffKey, .array(off.sorted().map { .string($0) }))
             } else {
-                guard svc.teamConfigs().contains(where: { $0.name == name }) else { throw AgtError.notFound("bus \(name) absent de \(svc.teamHome.path)/buses") }
+                guard svc.teamConfigs().contains(where: { $0.name == name }) else { throw AgtError.notFound(L(format: "bus %@ missing from %@/buses", name, svc.teamHome.path)) }
                 var set = Set(d.setting("bus.enabled", as: [String].self) ?? [])
                 if on { set.insert(name) } else { set.remove(name) }
                 try setSetting(d, "bus.enabled", .array(set.sorted().map { .string($0) }))
@@ -150,7 +150,7 @@ extension Services {
             return ["ok": true, "bus": .string(name), "enabled": .bool(on)]
         }
         s.register("bus.read") { p in
-            guard let name = p?["bus"]?.stringValue else { throw AgtError.invalid("bus attendu") }
+            guard let name = p?["bus"]?.stringValue else { throw AgtError.invalid(L("bus expected")) }
             let c = try svc.config(name)
             try d.db.write { try BusStore.markRead($0, bus: c, thread: p?["thread"]?.stringValue) }
             d.server.notifyChanged(["bus_threads"])
@@ -158,18 +158,18 @@ extension Services {
         }
         s.register("bus.detach") { p in
             guard let name = p?["bus"]?.stringValue, let stream = p?["stream"]?.stringValue, let seq = p?["seq"]?.intValue
-            else { throw AgtError.invalid("bus, stream et seq attendus") }
+            else { throw AgtError.invalid(L("bus, stream and seq expected")) }
             let c = try svc.config(name)
             let to = try d.db.write { try BusStore.detach($0, bus: c, stream: stream, seq: Int64(seq)) }
             d.server.notifyChanged(["bus_messages", "bus_threads"])
             return ["thread": .string(to)]
         }
         s.register("bus.resolve") { p in
-            guard let name = p?["bus"]?.stringValue, let thread = p?["thread"]?.stringValue else { throw AgtError.invalid("bus et thread attendus") }
+            guard let name = p?["bus"]?.stringValue, let thread = p?["thread"]?.stringValue else { throw AgtError.invalid(L("bus and thread expected")) }
             return ["session": .string(try resolveThreadSession(d, try svc.config(name), thread))]
         }
         s.register("bus.go") { p in
-            guard let name = p?["bus"]?.stringValue, let thread = p?["thread"]?.stringValue else { throw AgtError.invalid("bus et thread attendus") }
+            guard let name = p?["bus"]?.stringValue, let thread = p?["thread"]?.stringValue else { throw AgtError.invalid(L("bus and thread expected")) }
             let c = try svc.config(name)
             let id = try resolveThreadSession(d, c, thread)
             let r = try lifecycle.open(id, ask: p?["ask"]?.boolValue ?? false, localOK: p?["local_ok"]?.boolValue ?? false)
@@ -180,10 +180,10 @@ extension Services {
             if let cmd = r.command { o["command"] = .string(cmd) }
             return .object(o)
         }
-        /// Brouillon de réponse à un fil, rédigé par la session rattachée au fil (« Demander à cette session… »).
-        /// Rien n'est envoyé : le brouillon, masqué comme un diagnostic, revient à l'app.
+        /// Draft reply to a thread, written by the session attached to the thread ("Ask this session…").
+        /// Nothing is sent: the draft, redacted like a diagnostic, goes back to the app.
         s.register("bus.draft") { p in
-            guard let name = p?["bus"]?.stringValue, let thread = p?["thread"]?.stringValue else { throw AgtError.invalid("bus et thread attendus") }
+            guard let name = p?["bus"]?.stringValue, let thread = p?["thread"]?.stringValue else { throw AgtError.invalid(L("bus and thread expected")) }
             let c = try svc.config(name)
             let id = try p?["session"]?.stringValue.map { try d.resolveSession($0) } ?? resolveThreadSession(d, c, thread)
             let rows = try d.db.read { db in
@@ -192,7 +192,7 @@ extension Services {
             }
             let msgs = rows.map { (sender: ($0["sender"] as String?) ?? "?", text: ($0["text"] as String?) ?? "") }
             guard let last = msgs.last(where: { BusEnvelope.parse("2000-01-01 \($0.sender)>x: .")?.senderName != c.identity }) else {
-                throw AgtError.invalid("aucun message reçu dans ce fil")
+                throw AgtError.invalid(L("no message received in this thread"))
             }
             let remote = BusEnvelope.parse("2000-01-01 \(last.sender)>x: .")?.senderName ?? last.sender
             let question = SessionAsk.busDraftQuestion(thread: msgs, me: c.identity, remote: remote)
@@ -204,18 +204,18 @@ extension Services {
         }
 
         s.register("bus.send") { p in
-            guard let name = p?["bus"]?.stringValue, let to = p?["to"]?.stringValue, !to.isEmpty else { throw AgtError.invalid("bus et to attendus") }
+            guard let name = p?["bus"]?.stringValue, let to = p?["to"]?.stringValue, !to.isEmpty else { throw AgtError.invalid(L("bus and to expected")) }
             var text = p?["text"]?.stringValue ?? ""
             let file = p?["file"]?.stringValue
-            guard !text.isEmpty || file != nil else { throw AgtError.invalid("message vide") }
-            // `--info` : n'appelle aucune réponse, ne réveille personne (`RoomInbox.infoMarker`, comme `say.sh --info`).
+            guard !text.isEmpty || file != nil else { throw AgtError.invalid(L("empty message")) }
+            // `--info`: asks for no reply, wakes no one (`RoomInbox.infoMarker`, like `say.sh --info`).
             if p?["info"]?.boolValue == true, !text.hasPrefix(RoomInbox.infoMarker) {
                 text = text.isEmpty ? RoomInbox.infoMarker : "\(RoomInbox.infoMarker) \(text)"
             }
             let c = try svc.config(name)
             let thread = p?["thread"]?.stringValue
             var sid = try p?["session"]?.stringValue.map { try d.resolveSession($0) }
-            // Session où tourne `agco` : pas encore indexée si elle vient de démarrer, d'où l'échec toléré.
+            // Session running `agco`: not indexed yet if it just started, hence the tolerated failure.
             if sid == nil, let current = p?["current_session"]?.stringValue { sid = try? d.resolveSession(current) }
             if sid == nil, let thread {
                 sid = try? resolveThreadSession(d, c, thread)

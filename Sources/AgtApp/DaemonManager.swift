@@ -2,10 +2,13 @@ import AgtCore
 import Foundation
 import ServiceManagement
 
-/// Enregistrement du démon au login (spec §12) : `SMAppService.agent`, avec repli sur un LaunchAgent
-/// chargé par `launchctl bootstrap` si macOS refuse.
+/// Registers the daemon at login (spec §12): `SMAppService.agent`, falling back to a LaunchAgent
+/// loaded by `launchctl bootstrap` if macOS refuses.
 enum DaemonManager {
-    enum Mode: String { case smAppService = "SMAppService", launchctl = "launchctl", none = "aucun" }
+    enum Mode: String {
+        case smAppService = "SMAppService", launchctl = "launchctl", none = "aucun"
+        var label: String { self == .none ? L("none") : rawValue }
+    }
 
     static var bundledDaemon: URL? {
         let u = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/agcod")
@@ -19,17 +22,17 @@ enum DaemonManager {
 
     static var service: SMAppService { SMAppService.agent(plistName: AgtIdentity.daemonPlistName) }
 
-    /// Copie de l'app mise à la corbeille pendant qu'elle tournait (réinstallation). Elle ne doit jamais enregistrer
-    /// le démon : launchd le rattacherait à ce paquet, et dès que la corbeille est vidée ou que LaunchServices oublie
-    /// la copie, le démon ne démarre plus (« Missing container for matching BTMItem », vécu le 2026-11-22).
+    /// Copy of the app moved to the Trash while it was running (reinstall). It must never register
+    /// the daemon: launchd would attach it to this bundle, and as soon as the Trash is emptied or LaunchServices forgets
+    /// the copy, the daemon no longer starts ("Missing container for matching BTMItem", seen on 2026-11-22).
     static var bundleIsStale: Bool { Bundle.main.bundlePath.contains("/.Trash/") }
-    static let staleMessage = "cette copie de l'app a été remplacée : quitter puis rouvrir Agent Companion"
+    static var staleMessage: String { L("this copy of the app was replaced: quit, then reopen Agent Companion") }
 
-    /// En mode repli, désactive l'enregistrement SMAppService resté actif : sinon launchd chargerait à la connexion
-    /// un second service au même label. Rien à faire quand le job chargé sous ce label vient du plist de repli :
-    /// SMAppService le dit alors « actif », et s'en désinscrire déchargerait le démon de repli lui-même (vécu le
-    /// 2026-11-24 au premier lancement sous `app.agentcompanion` : démon arrêté une seconde après son démarrage).
-    /// La désinscription décharge le label en différé : le repli n'est rechargé qu'une fois le label libre.
+    /// In fallback mode, disables the SMAppService registration left active: otherwise launchd would load at login
+    /// a second service under the same label. Nothing to do when the job loaded under that label comes from the fallback
+    /// plist: SMAppService then reports it "enabled", and unregistering would unload the fallback daemon itself (seen on
+    /// 2026-11-24 on the first launch under `app.agentcompanion`: daemon stopped a second after starting).
+    /// Unregistering unloads the label lazily: the fallback is reloaded only once the label is free.
     static func retireServiceForFallback() {
         if let loaded = loadedJobPath(), samePath(loaded, fallbackPlist.path) { return }
         let s = service
@@ -41,7 +44,7 @@ enum DaemonManager {
         launchctl(["bootstrap", "gui/\(getuid())", fallbackPlist.path])
     }
 
-    /// Plist du job chargé sous le label du démon (ligne `path =` de `launchctl print`), nil s'il n'est pas chargé.
+    /// Plist of the job loaded under the daemon label (`path =` line of `launchctl print`), nil if it is not loaded.
     static func loadedJobPath() -> String? {
         let (status, out) = launchctlOutput(["print", "gui/\(getuid())/\(AgtIdentity.daemonLabel)"])
         guard status == 0 else { return nil }
@@ -55,8 +58,8 @@ enum DaemonManager {
         URL(fileURLWithPath: a).resolvingSymlinksInPath().path == URL(fileURLWithPath: b).resolvingSymlinksInPath().path
     }
 
-    /// Attend que le label du démon ne soit plus chargé, 10 s au plus : launchd le garde jusqu'à la sortie du
-    /// processus, et un `bootstrap` envoyé avant échoue sans rien relancer.
+    /// Waits until the daemon label is no longer loaded, 10 s at most: launchd keeps it until the process
+    /// exits, and a `bootstrap` sent before that fails without restarting anything.
     static func waitUntilUnloaded(timeout: TimeInterval = 10) {
         let deadline = Date().addingTimeInterval(timeout)
         while launchctl(["print", "gui/\(getuid())/\(AgtIdentity.daemonLabel)"]) == 0 && Date() < deadline {
@@ -64,26 +67,26 @@ enum DaemonManager {
         }
     }
 
-    /// macOS attend l'accord de l'utilisateur (Réglages Système › Général › Ouverture) pour lancer le démon.
-    /// Sans objet en mode repli launchctl, qui ne passe pas par cet accord.
+    /// macOS waits for the user's approval (System Settings › General › Login Items) to launch the daemon.
+    /// Not applicable in launchctl fallback mode, which does not go through that approval.
     static var needsApproval: Bool {
         !FileManager.default.fileExists(atPath: fallbackPlist.path) && service.status == .requiresApproval
     }
 
     static func statusLabel(_ s: SMAppService.Status) -> String {
         switch s {
-        case .notRegistered: return L("non enregistré")
-        case .enabled: return L("actif")
-        case .requiresApproval: return L("à autoriser")
-        case .notFound: return L("introuvable")
-        @unknown default: return L("inconnu")
+        case .notRegistered: return L("not registered")
+        case .enabled: return L("running")
+        case .requiresApproval: return L("needs approval")
+        case .notFound: return L("not found")
+        @unknown default: return L("unknown")
         }
     }
 
-    /// Enregistre le démon s'il ne l'est pas. Rend le mode retenu et un éventuel message.
+    /// Registers the daemon if it is not registered. Returns the mode used and an optional message.
     @discardableResult
     static func ensureRegistered() -> (Mode, String?) {
-        guard bundledDaemon != nil else { return (.none, "démon absent du paquet (lancement hors .app)") }
+        guard bundledDaemon != nil else { return (.none, L("daemon missing from the bundle (launched outside the .app)")) }
         guard !bundleIsStale else { return (.none, staleMessage) }
         if FileManager.default.fileExists(atPath: fallbackPlist.path) {
             retireServiceForFallback()
@@ -94,17 +97,17 @@ enum DaemonManager {
         case .enabled:
             return (.smAppService, nil)
         case .requiresApproval:
-            return (.smAppService, "à autoriser dans Réglages Système › Général › Ouverture")
+            return (.smAppService, L("to allow in System Settings › General › Login Items"))
         default:
             do {
                 try s.register()
                 switch s.status {
                 case .enabled: return (.smAppService, nil)
-                case .requiresApproval: return (.smAppService, "à autoriser dans Réglages Système › Général › Ouverture")
-                default: return installFallback(reason: "SMAppService : statut \(statusLabel(s.status)) après register")
+                case .requiresApproval: return (.smAppService, L("to allow in System Settings › General › Login Items"))
+                default: return installFallback(reason: L(format: "SMAppService: status %@ after register", statusLabel(s.status)))
                 }
             } catch {
-                return installFallback(reason: "SMAppService a refusé : \(error.localizedDescription)")
+                return installFallback(reason: L(format: "SMAppService refused: %@", error.localizedDescription))
             }
         }
     }
@@ -123,15 +126,15 @@ enum DaemonManager {
             let data = try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
             try data.write(to: fallbackPlist)
             launchctl(["bootstrap", "gui/\(getuid())", fallbackPlist.path])
-            return (.launchctl, "repli launchctl (\(reason))")
+            return (.launchctl, L(format: "launchctl fallback (%@)", reason))
         } catch {
-            return (.none, "repli impossible : \(error.localizedDescription)")
+            return (.none, L(format: "fallback failed: %@", error.localizedDescription))
         }
     }
 
-    /// Désenregistre puis réenregistre le démon (SMAppService), ou recharge le LaunchAgent de repli.
+    /// Unregisters then re-registers the daemon (SMAppService), or reloads the fallback LaunchAgent.
     static func reregister() -> String {
-        guard !bundleIsStale else { return "échec \(staleMessage)" }
+        guard !bundleIsStale else { return L(format: "failed %@", staleMessage) }
         if FileManager.default.fileExists(atPath: fallbackPlist.path) {
             retireServiceForFallback()
             launchctl(["bootout", "gui/\(getuid())/\(AgtIdentity.daemonLabel)"])
@@ -149,12 +152,12 @@ enum DaemonManager {
         return summary(mode, msg)
     }
 
-    /// Réponse de `--reregister-daemon` : sans le préfixe `ok`, `Launcher` sort en erreur.
+    /// Response of `--reregister-daemon`: without the `ok` prefix, `Launcher` exits with an error.
     static func summary(_ mode: Mode, _ msg: String?) -> String {
-        mode == .none ? "échec \(msg ?? "")" : "ok \(mode.rawValue)" + (msg.map { " — \($0)" } ?? "")
+        mode == .none ? L(format: "failed %@", msg ?? "") : "ok \(mode.rawValue)" + (msg.map { " — \($0)" } ?? "")
     }
 
-    /// Relance le démon (bouton « Relancer le démon »).
+    /// Restarts the daemon ("Relancer le démon" button).
     static func restart() {
         if launchctl(["kickstart", "-k", "gui/\(getuid())/\(AgtIdentity.daemonLabel)"]) != 0 {
             _ = ensureRegistered()
@@ -171,7 +174,7 @@ enum DaemonManager {
         do { try p.run(); p.waitUntilExit(); return p.terminationStatus } catch { return -1 }
     }
 
-    /// `launchctl` dont on lit la sortie standard (`print`).
+    /// `launchctl` whose standard output is read (`print`).
     static func launchctlOutput(_ args: [String]) -> (status: Int32, out: String) {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/bin/launchctl")

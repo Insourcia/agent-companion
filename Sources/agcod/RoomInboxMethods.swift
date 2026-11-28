@@ -4,8 +4,8 @@ import AgtTools
 import Foundation
 import GRDB
 
-/// Messages de salle remis au tour suivant (`RoomInbox`) : dépôt (`agco salle poster`), lecture, accusé de
-/// réception du hook UserPromptSubmit.
+/// Room messages delivered on the next turn (`RoomInbox`): posting (`agco room post`), reading, acknowledgement
+/// from the UserPromptSubmit hook.
 extension Services {
     static func registerRoomInboxMethods(_ d: Daemon) {
         let s = d.server
@@ -18,16 +18,16 @@ extension Services {
         s.register("rooms.inbox.post") { p in
             guard let roomID = p?["room"]?.stringValue, let raw = p?["session"]?.stringValue,
                   let text = p?["text"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty else {
-                throw AgtError.invalid("room, session et text attendus")
+                throw AgtError.invalid(L("room, session and text expected"))
             }
             let sid = try d.resolveSession(raw)
-            guard let room = try d.db.read({ try Rooms.find($0, id: roomID) }) else { throw AgtError.notFound("salle \(roomID) inconnue") }
-            guard room.stoppedAt == nil else { throw AgtError.refused("salle « \(room.subject) » fermée") }
+            guard let room = try d.db.read({ try Rooms.find($0, id: roomID) }) else { throw AgtError.notFound(L(format: "unknown room %@", roomID)) }
+            guard room.stoppedAt == nil else { throw AgtError.refused(L(format: "room “%@” closed", room.subject)) }
             guard room.participants.contains(where: { $0.sessionID == sid }) else {
-                throw AgtError.invalid("cette session ne participe pas à la salle « \(room.subject) »")
+                throw AgtError.invalid(L(format: "this session is not taking part in room “%@”", room.subject))
             }
-            // Sans le hook UserPromptSubmit dans le profil de la session, le message ne serait jamais remis : la
-            // salle passe alors par la messagerie de Claude Code (SendMessage), comme avant.
+            // Without the UserPromptSubmit hook in the session's profile, the message would never be delivered: the
+            // room then goes through Claude Code messaging (SendMessage), as before.
             let dir = try Services.live?.live(sessionID: sid)?.configDir ?? d.db.read { db in
                 try String.fetchOne(db, sql: """
                     SELECT p.config_dir FROM session_copies c JOIN profiles p ON p.id=c.profile_id
@@ -35,27 +35,27 @@ extension Services {
                     """, arguments: [sid])
             } ?? room.configDir
             guard !HookInstaller.missing(configDir: dir).contains("UserPromptSubmit") else {
-                throw AgtError.refused("hook UserPromptSubmit absent de \(dir) : écris-lui par SendMessage (ou agco hook install --profile \(dir))")
+                throw AgtError.refused(L(format: "UserPromptSubmit hook missing from %@: write to it with SendMessage (or agco hook install --profile %@)", dir, dir))
             }
             let author = p?["author"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 } ?? room.animatorName
             let id = try d.db.write { try RoomInbox.post($0, room: room.id, session: sid, author: author, text: text) }
             d.server.notifyChanged(["room_inbox"])
             return ["ok": true, "id": .int(id), "session": .string(sid)]
         }
-        // Écoute d'une session inactive (`agco bus listen`) : ce que le hook UserPromptSubmit lui donnerait au
-        // prochain tour, réservations de l'espace comprises, à accuser ensuite par `rooms.inbox.ack`. Une session pas
-        // encore indexée est acceptée sous son identifiant complet : ses messages l'attendent déjà dans la file.
-        // Veille (`agco hook rewake`, `wake`) : sans réservation (un premier message attend un tour de l'utilisateur,
-        // comme dans l'ancien bus), seulement ce qui est déjà à la session (fil tenu, salle), jamais pour des
-        // messages `[info]` seuls, et précédé du garde-fou du réveil automatique.
+        // Listening by an idle session (`agco bus listen`): what the UserPromptSubmit hook would give it on the next
+        // turn, space claims included, to be acknowledged afterwards through `rooms.inbox.ack`. A session not yet
+        // indexed is accepted under its full identifier: its messages are already waiting for it in the queue.
+        // Watch (`agco hook rewake`, `wake`): with no claim (a first message waits for a user turn, as in the legacy
+        // bus), only what already belongs to the session (held thread, room), never for `[info]` messages alone,
+        // and preceded by the auto-wake safeguard.
         s.register("rooms.inbox.take") { p in
-            guard let raw = p?["session"]?.stringValue, !raw.isEmpty else { throw AgtError.invalid("session attendue") }
+            guard let raw = p?["session"]?.stringValue, !raw.isEmpty else { throw AgtError.invalid(L("session expected")) }
             let sid: String
             if let id = try? d.resolveSession(raw) { sid = id }
             else if raw.range(of: "^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$", options: .regularExpression) != nil { sid = raw }
-            else { throw AgtError.notFound("session \(raw) inconnue") }
+            else { throw AgtError.notFound(L(format: "unknown session %@", raw)) }
             let wake = p?["wake"]?.boolValue == true
-            if !wake { claimEspaceMessages(d, session: sid, cwd: p?["cwd"]?.stringValue) }
+            if !wake { claimSpaceMessages(d, session: sid, cwd: p?["cwd"]?.stringValue) }
             let pending = try d.db.read { try RoomInbox.pending($0, session: sid) }
             guard let ctx = wake ? RoomInbox.wakeContext(pending) : RoomInbox.context(pending) else {
                 return ["session": .string(sid)]
@@ -63,7 +63,7 @@ extension Services {
             return ["session": .string(sid), "output": .string(ctx.text), "ids": .array(ctx.ids.map { .int($0) })]
         }
         s.register("rooms.inbox") { p in
-            guard let raw = p?["session"]?.stringValue else { throw AgtError.invalid("session attendue") }
+            guard let raw = p?["session"]?.stringValue else { throw AgtError.invalid(L("session expected")) }
             let sid = try d.resolveSession(raw)
             return try JSONValue.from(try d.db.read { try RoomInbox.pending($0, session: sid) })
         }

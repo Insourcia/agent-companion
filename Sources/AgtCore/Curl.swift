@@ -1,8 +1,8 @@
 import Foundation
 
-/// Requêtes HTTP par `/usr/bin/curl` (écart 24 : URLSession n'atteint aucun hôte sur le Mac de développement).
-/// Les en-têtes, donc les jetons, passent par l'entrée standard (`-K -`), jamais par la ligne de commande ;
-/// le corps passe par un fichier 600 effacé aussitôt après l'appel.
+/// HTTP requests through `/usr/bin/curl` (gap 24: URLSession reaches no host on the development Mac).
+/// Headers, and therefore tokens, go through standard input (`-K -`), never through the command line;
+/// the body goes through a 600 file deleted right after the call.
 public enum Curl {
     public struct Response: Sendable {
         public var status: Int
@@ -24,7 +24,7 @@ public enum Curl {
             try fm.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
             let f = dir.appendingPathComponent(UUID().uuidString + ".body")
             guard fm.createFile(atPath: f.path, contents: body, attributes: [.posixPermissions: 0o600]) else {
-                throw NetworkError(message: "corps de requête impossible à écrire")
+                throw NetworkError(message: L("request body could not be written"))
             }
             file = f
         }
@@ -52,11 +52,11 @@ public enum Curl {
         g.wait()
         if p.terminationStatus != 0 {
             let e = String(decoding: errData, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-            let what = p.terminationStatus == 28 ? "délai dépassé (\(Int(timeout)) s)" : (e.isEmpty ? "curl \(p.terminationStatus)" : String(e.prefix(160)))
-            throw NetworkError(message: "réseau : \(what)")
+            let what = p.terminationStatus == 28 ? L(format: "timed out (%lld s)", Int(timeout)) : (e.isEmpty ? "curl \(p.terminationStatus)" : String(e.prefix(160)))
+            throw NetworkError(message: L(format: "network: %@", what))
         }
-        // Dernière ligne : le code HTTP ajouté par -w.
-        guard let nl = data.lastIndex(of: 0x0A) else { throw NetworkError(message: "réponse sans code HTTP") }
+        // Last line: the HTTP code added by -w.
+        guard let nl = data.lastIndex(of: 0x0A) else { throw NetworkError(message: L("response without an HTTP code")) }
         let status = Int(String(decoding: data[data.index(after: nl)...], as: UTF8.self)) ?? 0
         data = data[..<nl]
         return Response(status: status, data: Data(data))

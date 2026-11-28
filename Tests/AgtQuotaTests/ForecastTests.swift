@@ -4,11 +4,11 @@ import Foundation
 import GRDB
 import Testing
 
-/// Logique portée d'Agent Burn : projection, rythme, verdict, courbe, tarifs, offre et conseils. Valeurs inventées.
+/// Logic ported from Agent Burn: projection, pace, verdict, curve, pricing, plan and advice. Made-up values.
 @Suite struct ForecastTests {
     let reset = Date(timeIntervalSince1970: 1_800_000_000)
 
-    /// Une semaine ouverte depuis `elapsed` (de 0 à 1), avec `used` pour cent consommés.
+    /// A week open since `elapsed` (from 0 to 1), with `used` percent consumed.
     func week(used: Double, elapsed: Double, window: String = "seven_day") -> QuotaForecast {
         let d = QuotaForecast.duration(of: window)
         return QuotaForecast(window: window, used: used, observedAt: reset.addingTimeInterval(-d * (1 - elapsed)), reset: reset)
@@ -35,14 +35,14 @@ import Testing
         let session = QuotaForecast(window: "five_hour", used: 90, observedAt: now, reset: reset)
         let v = QuotaVerdicts.verdict(session: session, weekly: week(used: 10, elapsed: 0.5), now: now)
         #expect(v?.atRisk == true)
-        #expect(v?.headline.hasPrefix("La session s'épuise vers") == true)
-        #expect(v?.detail.hasPrefix("Ralentis à 10 %/h") == true, "10 % restants pour 1 h")
+        #expect(v?.headline.hasPrefix("The session runs out around") == true)
+        #expect(v?.detail.hasPrefix("Slow down to 10%/h") == true, "10 % restants pour 1 h")
 
         let calm = QuotaVerdicts.verdict(session: nil, weekly: week(used: 10, elapsed: 0.5), now: now)
-        #expect(calm == QuotaVerdict(atRisk: false, headline: "Dans les temps.", detail: "À ce rythme, la limite tient jusqu'à sa réinitialisation."))
+        #expect(calm == QuotaVerdict(atRisk: false, headline: "On track.", detail: "At this pace, the limit lasts until it resets."))
 
         let empty = QuotaVerdicts.verdict(session: nil, weekly: week(used: 100, elapsed: 0.9), now: now)
-        #expect(empty?.headline == "Limite hebdomadaire atteinte.")
+        #expect(empty?.headline == "Weekly limit reached.")
         #expect(QuotaVerdicts.verdict(session: nil, weekly: nil, now: now) == nil)
     }
 
@@ -51,8 +51,8 @@ import Testing
         let ms = { (d: Date) in Int64(d.timeIntervalSince1970 * 1000) }
         let r = ms(f.reset)
         let readings = [
-            QuotaReading(readAt: ms(f.start.addingTimeInterval(-86_400)), utilization: 95, resetsAt: r - 7 * 86_400_000),  // cycle précédent
-            QuotaReading(readAt: ms(f.start.addingTimeInterval(86_400)), utilization: 10, resetsAt: r + 400),             // bruit de l'endpoint sur la réinitialisation
+            QuotaReading(readAt: ms(f.start.addingTimeInterval(-86_400)), utilization: 95, resetsAt: r - 7 * 86_400_000),  // previous cycle
+            QuotaReading(readAt: ms(f.start.addingTimeInterval(86_400)), utilization: 10, resetsAt: r + 400),             // endpoint noise on the reset
             QuotaReading(readAt: ms(f.start.addingTimeInterval(2 * 86_400)), utilization: 20, resetsAt: r),
             QuotaReading(readAt: ms(f.observedAt), utilization: 40, resetsAt: r),
         ]
@@ -60,7 +60,7 @@ import Testing
         #expect(s.map(\.remaining) == [100, 90, 80, 60])
         #expect(s.first?.date == f.start)
 
-        // Une remontée (réinitialisation ou correction) efface ce qui précède.
+        // A rise (reset or correction) clears what came before.
         let up = QuotaCurve.cycle([QuotaSample(date: f.start, remaining: 50), QuotaSample(date: f.observedAt, remaining: 90)])
         #expect(up.map(\.remaining) == [90])
 
@@ -69,11 +69,11 @@ import Testing
     @Test func theCurveFollowsChangesAndStaysFlatDuringAPause() {
         let t0 = Date(timeIntervalSince1970: 1_795_000_000)
         func at(_ minutes: Double, _ v: Double) -> QuotaSample { QuotaSample(date: t0.addingTimeInterval(minutes * 60), remaining: v) }
-        // En pleine activité : un point par changement, les relevés identiques disparaissent.
+        // During heavy activity: one point per change, identical readings disappear.
         #expect(QuotaCurve.smoothed([at(0, 100), at(5, 100), at(10, 99), at(15, 99), at(20, 98)]) == [at(0, 100), at(10, 99), at(20, 98)])
-        // Après une nuit sans consommation : la courbe reste plate jusqu'au dernier relevé avant la reprise.
+        // After a night without usage: the curve stays flat until the last reading before usage resumes.
         #expect(QuotaCurve.smoothed([at(0, 80), at(60, 80), at(480, 80), at(485, 79)]) == [at(0, 80), at(480, 80), at(485, 79)])
-        // Le dernier relevé reste, même inchangé : la courbe va jusqu'à maintenant.
+        // The last reading stays, even unchanged: the curve runs up to now.
         #expect(QuotaCurve.smoothed([at(0, 70), at(10, 69), at(40, 69)]) == [at(0, 70), at(10, 69), at(40, 69)])
     }
 
@@ -89,21 +89,21 @@ import Testing
         #expect(cross.date > samples[1].date && cross.date < samples[2].date)
     }
 
-    @Test func textsAreFrench() {
-        #expect(QuotaText.percent(96.5) == "96,5 %")
-        #expect(QuotaText.percent(90) == "90 %")
+    @Test func textsAreEnglishWithoutTable() {
+        #expect(QuotaText.percent(96.5) == "96.5%")
+        #expect(QuotaText.percent(90) == "90%")
         #expect(QuotaText.duration(2 * 3_600 + 22 * 60) == "2 h 22")
         #expect(QuotaText.duration(45 * 60) == "45 min")
-        #expect(QuotaText.duration(28 * 3_600) == "1 j 4 h")
-        #expect(QuotaText.pace(10) == "+10 pts d'avance")
-        #expect(QuotaText.pace(-18.25) == "−18,2 pts de retard" || QuotaText.pace(-18.25) == "−18,3 pts de retard")
-        #expect(QuotaText.pace(0.01) == "Au rythme")
+        #expect(QuotaText.duration(28 * 3_600) == "1 d 4 h")
+        #expect(QuotaText.pace(10) == "+10 pts ahead")
+        #expect(QuotaText.pace(-18.25) == "−18.2 pts behind" || QuotaText.pace(-18.25) == "−18.3 pts behind")
+        #expect(QuotaText.pace(0.01) == "On pace")
     }
 
     @Test func pricingSplitsCacheWritesByLifetime() throws {
         let opus = try #require(ApiPricing.price("claude-opus-5-5"))
         #expect(opus.input == 4 && opus.output == 20 && opus.cacheRead == 0.20 && opus.cacheWrite5m == 5 && opus.cacheWrite1h == 8)
-        // 1 M de chaque : 4 + 20 + 5 + 8 + 0,20 dollars.
+        // 1 M of each: 4 + 20 + 5 + 8 + 0.20 dollars.
         let c = ApiPricing.cost(opus, input: 1_000_000, output: 1_000_000, cacheWrite5m: 1_000_000, cacheWrite1h: 1_000_000, cacheRead: 1_000_000)
         #expect(abs(c - 37.2) < 1e-9)
         #expect(ApiPricing.price("claude-haiku-5-5", promptTokens: 200_000)?.input == 0.50)
@@ -119,7 +119,7 @@ import Testing
         #expect(ClaudePlan.fromTier("claude_pro") == ClaudePlan(name: "Pro", pricePerMonth: 20))
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("agco-plan-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        // Un compte Pro : le palier `default_claude_ai` ne nomme pas d'offre, le type d'organisation si.
+        // A Pro account: the `default_claude_ai` tier does not name a plan, the organization type does.
         try #"{"oauthAccount":{"organizationRateLimitTier":"default_claude_ai","organizationType":"claude_pro"}}"#
             .write(to: dir.appendingPathComponent(".claude.json"), atomically: true, encoding: .utf8)
         #expect(ClaudePlan.detect(configDir: dir.path)?.name == "Pro")
@@ -134,32 +134,32 @@ import Testing
                         efforts: efforts)
     }
 
-    /// Repris des essais d'Agent Burn Custom (6c85e2e) : au-dessus du rythme, une réflexion en effort élevé qui pèse
-    /// lourd fait conseiller medium par défaut, avec l'effet estimé sur la projection.
+    /// Taken from Agent Burn Custom's tests (6c85e2e): above pace, heavy thinking at high effort
+    /// makes the default advice medium, with the estimated effect on the projection.
     @Test func adviceLowersTheEffortWhenHighEffortThinkingDrivesTheProjection() {
         let w = week(used: 80, elapsed: 0.5)
         let efforts: [UsageMix.EffortLine] = [.init(effort: "low", cost: 40, thinkingCost: 1, turns: 50),
                                              .init(effort: "max", cost: 60, thinkingCost: 40, turns: 5)]
-        // 5 % d'Opus : sous le seuil du conseil Sonnet, seul l'effort joue.
+        // 5 % Opus: below the Sonnet advice threshold, only effort matters.
         let a = QuotaAdvisor.advice(weekly: w, session: nil, scoped: [], mix: mix(opus: 5, sonnet: 95, efforts: efforts), now: w.observedAt)
         #expect(a.map(\.kind) == [.lowerEffort])
-        // 160 % projetés ; la moitié des 40 % de réflexion économisée : 160 × (1 − 0,5 × 0,4) = 128 %.
-        #expect(a.first?.detail.contains("en effort max a fait 40 %") == true)
-        #expect(a.first?.detail.contains("de 160 % à environ 128 %") == true)
+        // 160 % projected; half of the 40 % of thinking saved: 160 × (1 − 0.5 × 0.4) = 128 %.
+        #expect(a.first?.detail.contains("Thinking at max effort accounted for 40%") == true)
+        #expect(a.first?.detail.contains("from 160% down to about 128%") == true)
 
-        // Peu de réflexion en effort élevé : rien à baisser, et le conseil économe le dit.
+        // Little thinking at high effort: nothing to lower, and the frugal advice says so.
         let light: [UsageMix.EffortLine] = [.init(effort: "medium", cost: 90, thinkingCost: 5, turns: 80),
                                             .init(effort: "high", cost: 10, thinkingCost: 4, turns: 3)]
         let lean = QuotaAdvisor.advice(weekly: w, session: nil, scoped: [], mix: mix(opus: 1, sonnet: 99, efforts: light), now: w.observedAt)
         #expect(lean.map(\.kind) == [.lean])
-        #expect(lean.first?.headline == "Modèles et effort sont déjà économes.")
+        #expect(lean.first?.headline == "Your models and effort are already economical.")
         let unknown = QuotaAdvisor.advice(weekly: w, session: nil, scoped: [], mix: mix(opus: 1, sonnet: 99), now: w.observedAt)
-        #expect(unknown.first?.headline == "Les modèles sont déjà économes.", "sans effort noté, rien n'est dit de l'effort")
+        #expect(unknown.first?.headline == "Your models are already economical.", "sans effort noté, rien n'est dit de l'effort")
     }
 
     @Test func headroomAlsoCountsWorkDoneAtLowEffort() {
         let w = week(used: 20, elapsed: 0.5)
-        // Beaucoup d'Opus, mais en effort low ou medium : la marge reste à prendre.
+        // Lots of Opus, but at low or medium effort: the margin is still there to take.
         let low: [UsageMix.EffortLine] = [.init(effort: "medium", cost: 85, thinkingCost: 3, turns: 60),
                                           .init(effort: "high", cost: 15, thinkingCost: 6, turns: 4)]
         let a = QuotaAdvisor.advice(weekly: w, session: nil, scoped: [], mix: mix(opus: 50, sonnet: 50, efforts: low), now: w.observedAt)
@@ -177,8 +177,8 @@ import Testing
             try db.execute(sql: "INSERT INTO profiles(id, config_dir, label) VALUES(1, '/tmp/p1', 'p1')")
             try db.execute(sql: "INSERT INTO sessions(id) VALUES('s')")
             try db.execute(sql: "INSERT INTO session_copies(id, session_id, profile_id, transcript_path, is_subagent) VALUES(1, 's', 1, '/tmp/s.jsonl', 0)")
-            // Opus 5.5 : 20 $ le million en sortie. 1 M de sortie dont 0,5 M de réflexion en xhigh, 1 M sans réflexion
-            // en medium, 1 M d'un Claude Code qui ne notait pas l'effort.
+            // Opus 5.5: $20 per million output. 1 M of output with 0.5 M of thinking at xhigh, 1 M without thinking
+            // at medium, 1 M from a Claude Code that did not record effort.
             try db.execute(sql: """
                 INSERT INTO messages(uuid, session_id, type, ts, model, tokens_in, tokens_out, copy_id, cache_write, cache_write_1h, cache_read, effort, thinking_tokens)
                 VALUES('a', 's', 'assistant', ?, 'claude-opus-5-5', 0, 1000000, 1, 0, 0, 0, 'xhigh', 500000),
@@ -198,8 +198,8 @@ import Testing
         let w = week(used: 80, elapsed: 0.5)
         let a = QuotaAdvisor.advice(weekly: w, session: nil, scoped: [], mix: mix(opus: 90, sonnet: 10), now: w.observedAt)
         #expect(a.first?.kind == .switchToSonnet)
-        // 160 % projetés ; la moitié des tours Opus sur Sonnet retire 0,5 × 45 / 100 de la pression.
-        #expect(a.first?.detail.contains("de 160 % à environ 124 %") == true)
+        // 160 % projected; moving half of the Opus turns to Sonnet removes 0.5 × 45 / 100 of the pressure.
+        #expect(a.first?.detail.contains("from 160% down to about 124%") == true)
 
         let lean = QuotaAdvisor.advice(weekly: w, session: nil, scoped: [], mix: mix(opus: 1, sonnet: 99), now: w.observedAt)
         #expect(lean.map(\.kind) == [.lean])
@@ -210,7 +210,7 @@ import Testing
         let fable = week(used: 70, elapsed: 0.5, window: "seven_day:Fable")
         let a = QuotaAdvisor.advice(weekly: w, session: nil, scoped: [fable], mix: mix(opus: 1, sonnet: 99), now: w.observedAt)
         #expect(a.map(\.kind).contains(.leaveScopedModel))
-        #expect(a.first { $0.kind == .leaveScopedModel }?.headline == "Quitte Fable avant son plafond.")
+        #expect(a.first { $0.kind == .leaveScopedModel }?.headline == "Move off Fable before it hits its cap.")
         #expect(a.map(\.kind).contains(.headroom), "40 % projetés, plus de deux jours avant la réinitialisation, peu d'Opus")
     }
 
@@ -223,7 +223,7 @@ import Testing
             try db.execute(sql: "INSERT INTO profiles(id, config_dir, label) VALUES(1, '/tmp/p1', 'p1')")
             try db.execute(sql: "INSERT INTO sessions(id) VALUES('s')")
             try db.execute(sql: "INSERT INTO session_copies(id, session_id, profile_id, transcript_path, is_subagent) VALUES(1, 's', 1, '/tmp/s.jsonl', 0)")
-            // 1 M d'entrée simple, 1 M écrit pour 1 h, 1 M lu, 1 M en sortie sur Opus 5.5 : 4 + 8 + 0,20 + 20 = 32,20 $.
+            // 1 M of plain input, 1 M written for 1 h, 1 M read, 1 M of output on Opus 5.5: 4 + 8 + 0.20 + 20 = $32.20.
             try db.execute(sql: """
                 INSERT INTO messages(uuid, session_id, type, ts, model, tokens_in, tokens_out, copy_id, cache_write, cache_write_1h, cache_read)
                 VALUES('a', 's', 'assistant', ?, 'claude-opus-5-5', 3000000, 1000000, 1, 1000000, 1000000, 1000000),

@@ -31,7 +31,7 @@ final class WebhookSettingsModel: ObservableObject {
 
     func set(_ model: AppModel, _ params: [String: JSONValue]) {
         Task {
-            if let r = await model.act("integrations.webhook.set", params, onRefused: { self.result = L(format: "Refusé : %@", $0) }) {
+            if let r = await model.act("integrations.webhook.set", params, onRefused: { self.result = L(format: "Refused: %@", $0) }) {
                 result = nil
                 apply(r)
             }
@@ -40,20 +40,20 @@ final class WebhookSettingsModel: ObservableObject {
 
     func test(_ model: AppModel) {
         testing = true
-        result = L("Envoi…")
+        result = L("Sending…")
         Task {
-            let r = await model.act("integrations.webhook.test", [:], onRefused: { self.result = L(format: "Refusé : %@", $0) })
+            let r = await model.act("integrations.webhook.test", [:], onRefused: { self.result = L(format: "Refused: %@", $0) })
             testing = false
             guard let r else { return }
             let detail = r["detail"]?.stringValue ?? ""
-            result = r["ok"]?.boolValue == true ? L(format: "Événement de test reçu (%@).", detail) : L(format: "Échec : %@", detail)
+            result = r["ok"]?.boolValue == true ? L(format: "Test event received (%@).", detail) : L(format: "Failed: %@", detail)
             load(model)
         }
     }
 
     func copySecret(_ model: AppModel) {
         Task {
-            guard let r = await model.act("integrations.webhook.secret", [:], onRefused: { self.result = L(format: "Refusé : %@", $0) }),
+            guard let r = await model.act("integrations.webhook.secret", [:], onRefused: { self.result = L(format: "Refused: %@", $0) }),
                   let s = r["secret"]?.stringValue else { return }
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString(s, forType: .string)
@@ -71,14 +71,14 @@ struct WebhookSettingsSection: View {
 
     static func label(_ type: String) -> String {
         switch type {
-        case "session.started": L("Session démarrée")
-        case "session.state_changed": L("Changement d'état d'une session")
-        case "session.waiting_input": L("Session qui attend une réponse")
-        case "session.ended": L("Session terminée ou endormie")
-        case "quota.threshold_crossed": L("Seuil de quota franchi")
-        case "quota.reset": L("Quota réinitialisé")
-        case "bus.message_received": L("Message reçu sur le bus (sans son texte)")
-        case "task.failed": L("Tâche LLM en échec")
+        case "session.started": L("Session started")
+        case "session.state_changed": L("Session state changed")
+        case "session.waiting_input": L("Session waiting for an answer")
+        case "session.ended": L("Session ended or put to sleep")
+        case "quota.threshold_crossed": L("Quota threshold crossed")
+        case "quota.reset": L("Quota reset")
+        case "bus.message_received": L("Message received on the bus (without its text)")
+        case "task.failed": L("LLM task failed")
         default: type
         }
     }
@@ -88,23 +88,23 @@ struct WebhookSettingsSection: View {
         let enabled = c["enabled"]?.boolValue ?? false
         let types = Set(c["types"]?.stringArray ?? [])
         Section {
-            Text("Envoie les événements de l'app (session en attente, quota, échec d'une tâche) en JSON signé à une adresse : Home Assistant, n8n, Node-RED, Zapier… Jamais de texte de prompt, de message ni de transcript.")
+            Text("Sends the app's events (session waiting, quota, failed task) as signed JSON to a URL: Home Assistant, n8n, Node-RED, Zapier… Never any prompt text, message or transcript.")
                 .font(Typo.secondary).foregroundStyle(.secondary)
-            Toggle("Activer", isOn: Binding(get: { enabled }, set: { on in
+            Toggle("Enable", isOn: Binding(get: { enabled }, set: { on in
                 var p: [String: JSONValue] = ["enabled": .bool(on)]
                 if on { p["url"] = .string(m.url) }
                 m.set(model, p)
             }))
             HStack {
-                TextField("Adresse", text: $m.url, prompt: Text(verbatim: "https://example.com/hook"))
+                TextField("URL", text: $m.url, prompt: Text(verbatim: "https://example.com/hook"))
                     .onSubmit { m.set(model, ["url": .string(m.url)]) }
-                Button("Enregistrer") { m.set(model, ["url": .string(m.url)]) }
+                Button("Save") { m.set(model, ["url": .string(m.url)]) }
                     .disabled(m.url == (c["url"]?.stringValue ?? ""))
             }
-            Text("http:// seulement vers ce Mac ou le réseau local (http://homeassistant.local:8123/api/webhook/…), https:// ailleurs.")
+            Text("http:// only to this Mac or the local network (http://homeassistant.local:8123/api/webhook/…), https:// anywhere else.")
                 .font(Typo.secondary).foregroundStyle(.secondary)
             VStack(alignment: .leading, spacing: 4) {
-                Text("Événements envoyés").font(Typo.body.weight(.semibold))
+                Text("Events sent").font(Typo.body.weight(.semibold))
                 let available = c["available_types"]?.stringArray ?? []
                 ForEach(available, id: \.self) { t in
                     Toggle(isOn: Binding(get: { Self.matches(t, types) }, set: { on in
@@ -122,18 +122,18 @@ struct WebhookSettingsSection: View {
                 }
             }
             HStack {
-                TextField("Seuils de quota en pourcentage", text: $m.thresholds, prompt: Text(verbatim: "50, 75, 90, 100"))
+                TextField("Quota thresholds in percent", text: $m.thresholds, prompt: Text(verbatim: "50, 75, 90, 100"))
                     .onSubmit { saveThresholds() }
-                Button("Enregistrer") { saveThresholds() }
+                Button("Save") { saveThresholds() }
             }
-            Picker("Contenu", selection: Binding(get: { c["privacy"]?.stringValue ?? "metadata" }, set: { m.set(model, ["privacy": .string($0)]) })) {
-                Text("Métadonnées : identifiants, projet, états, chiffres").tag("metadata")
-                Text("Métadonnées et titres des sessions").tag("titles")
+            Picker("Content", selection: Binding(get: { c["privacy"]?.stringValue ?? "metadata" }, set: { m.set(model, ["privacy": .string($0)]) })) {
+                Text("Metadata: ids, project, states, numbers").tag("metadata")
+                Text("Metadata and session titles").tag("titles")
             }
             HStack {
-                Button(m.copied ? L("Secret copié") : L("Copier le secret de signature")) { m.copySecret(model) }
+                Button(m.copied ? L("Secret copied") : L("Copy signing secret")) { m.copySecret(model) }
                     .disabled(c["has_secret"]?.boolValue != true)
-                Button("Envoyer un événement de test") { m.test(model) }
+                Button("Send test event") { m.test(model) }
                     .disabled(m.testing || (c["url"]?.stringValue ?? "").isEmpty)
             }
             if let r = m.result { Text(r).font(Typo.secondary).foregroundStyle(.secondary).textSelection(.enabled) }
@@ -157,11 +157,11 @@ struct WebhookSettingsSection: View {
     }
 
     static func statusLine(_ s: JSONValue) -> String {
-        guard let at = s["last_attempt_at"]?.stringValue else { return L("Aucun envoi depuis le démarrage du démon.") }
+        guard let at = s["last_attempt_at"]?.stringValue else { return L("Nothing sent since the daemon started.") }
         let when = ISO8601DateFormatter.withFractions.date(from: at).map { Format.date(Int64($0.timeIntervalSince1970 * 1000)) } ?? at
-        let counts = L(format: "%lld envoyés, %lld en échec", s["delivered"]?.intValue ?? 0, s["failed"]?.intValue ?? 0)
-        if let e = s["last_error"]?.stringValue { return L(format: "Dernier envoi %@ : échec (%@). %@.", when, e, counts) }
-        return L(format: "Dernier envoi %@ : reçu (HTTP %lld). %@.", when, s["last_http_status"]?.intValue ?? 0, counts)
+        let counts = L(format: "%lld delivered, %lld failed", s["delivered"]?.intValue ?? 0, s["failed"]?.intValue ?? 0)
+        if let e = s["last_error"]?.stringValue { return L(format: "Last delivery %@: failed (%@). %@.", when, e, counts) }
+        return L(format: "Last delivery %@: received (HTTP %lld). %@.", when, s["last_http_status"]?.intValue ?? 0, counts)
     }
 }
 

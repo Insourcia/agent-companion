@@ -4,7 +4,7 @@ import Foundation
 import GRDB
 import Testing
 
-/// Corps synthétiques : forme de `/api/oauth/usage` et de l'entrée de la statusline, valeurs inventées.
+/// Synthetic bodies: shape of `/api/oauth/usage` and of the statusline input, made-up values.
 @Suite struct QuotaTests {
     let endpointBody = """
     {"five_hour":{"utilization":82.0,"resets_at":"2026-11-21T12:39:59.603015+00:00"},
@@ -40,7 +40,7 @@ import Testing
     }
 
     @Test func keychainServiceNamesFollowClaudeCode() {
-        // Valeurs relevées dans le code d'Agent Burn (tests de profile.rs).
+        // Values taken from Agent Burn's code (profile.rs tests).
         #expect(ClaudeKeychain.services(configDir: "/home/alice/.claude-work") == ["Claude Code-credentials-f0fc2950"])
         #expect(ClaudeKeychain.suffix("/home/alice/.claude") == "6952bbe3")
     }
@@ -54,9 +54,9 @@ import Testing
         svc.fetcher = { tok in sent.append(tok); return .failure(.network("hôte injoignable")) }
         let r = svc.refresh(force: true)
         #expect(sent == ["jeton-p1"], "un jeton expiré ne part jamais")
-        #expect((r[2] ?? nil)?.contains("expiré") == true)
-        #expect((r[1] ?? nil)?.contains("réseau") == true)
-        // Repli : la statusline du profil 1 apporte un relevé.
+        #expect((r[2] ?? nil)?.contains("expired") == true)
+        #expect((r[1] ?? nil)?.contains("network") == true)
+        // Fallback: profile 1's statusline provides a reading.
         let payload = #"{"rate_limits":{"five_hour":{"used_percentage":30,"resets_at":1795178400}}}"#
         #expect(try svc.ingestStatusline(configDir: "/tmp/p1", payload: Data(payload.utf8)))
         #expect(try svc.ingestStatusline(configDir: "/tmp/p1", payload: Data(payload.utf8)) == false, "une fois par minute au plus")
@@ -77,7 +77,7 @@ import Testing
         let cur = try db.read { try QuotaQueries.current($0) }
         #expect(cur.allSatisfy { $0.source == "endpoint" })
         let advice = QuotaQueries.advice(cur, labels: [1: "p1", 2: "p2"])
-        #expect(advice[1]?.contains("p2 garde 80 % sur 5 h, 70 % sur la semaine") == true)
+        #expect(advice[1]?.contains("p2 still has 80 % over 5 h, 70 % over the week") == true)
         #expect(advice[2] == nil)
     }
 
@@ -92,7 +92,7 @@ import Testing
         #expect(StatuslineHook.installed(support, configDir: profile.path))
         let script = try String(contentsOf: StatuslineHook.scriptURL(support, configDir: profile.path), encoding: .utf8)
         #expect(script.contains("statusline-report"))
-        // Réinstaller ne perd pas la commande d'origine.
+        // Reinstalling does not lose the original command.
         try StatuslineHook.install(support, configDir: profile.path, agtPath: "/bin/echo")
         try StatuslineHook.uninstall(support, configDir: profile.path)
         let back = try JSONSerialization.jsonObject(with: Data(contentsOf: profile.appendingPathComponent("settings.json"))) as? [String: Any]

@@ -1,15 +1,15 @@
 import Foundation
 
-/// Fonction `claude` du shell (spec multi-comptes, étape 4) : avant de lancer Claude Code, elle demande à l'app quel
-/// profil utiliser (`agco profiles pick`) et pose `CLAUDE_CONFIG_DIR`. Un `CLAUDE_CONFIG_DIR` déjà posé est respecté.
-/// Si l'app ne répond pas, `claude` part comme avant : la fonction ne bloque jamais le lancement.
+/// Shell `claude` function (multi-account spec, step 4): before launching Claude Code, it asks the app which
+/// profile to use (`agco profiles pick`) and sets `CLAUDE_CONFIG_DIR`. A `CLAUDE_CONFIG_DIR` already set is respected.
+/// If the app does not answer, `claude` starts as before: the function never blocks the launch.
 ///
-/// Installée seulement sur demande, entre deux marqueurs du fichier de démarrage du shell, et retirée d'un coup.
+/// Installed only on request, between two markers in the shell startup file, and removed in one go.
 public enum ShellHook {
     public static let begin = "# >>> Agent Companion : choix du profil Claude >>>"
     public static let end = "# <<< Agent Companion : choix du profil Claude <<<"
 
-    /// `~/.zshrc` pour zsh (défaut de macOS), `~/.bashrc` pour bash.
+    /// `~/.zshrc` for zsh (macOS default), `~/.bashrc` for bash.
     public static func rcFile(home: String, shell: String? = ProcessInfo.processInfo.environment["SHELL"]) -> String {
         (home as NSString).appendingPathComponent((shell ?? "").hasSuffix("bash") ? ".bashrc" : ".zshrc")
     }
@@ -41,8 +41,8 @@ public enum ShellHook {
         """
     }
 
-    /// Une fonction ou un alias `claude` déjà défini dans le fichier, hors de notre bloc : le bloc, ajouté
-    /// en fin de fichier, le remplacerait sans le dire. Rend la ligne trouvée.
+    /// A `claude` function or alias already defined in the file, outside our block: the block, appended
+    /// at the end of the file, would silently override it. Returns the line found.
     public static func conflict(rc: String) -> String? {
         guard let text = try? String(contentsOfFile: rc, encoding: .utf8) else { return nil }
         let pattern = #"^\s*(function\s+claude\b|claude\s*\(\s*\)|alias\s+claude=)"#
@@ -55,7 +55,7 @@ public enum ShellHook {
         (try? String(contentsOfFile: rc, encoding: .utf8))?.contains(begin) ?? false
     }
 
-    /// Ajoute (ou remplace) le bloc en fin de fichier. Rend vrai si le fichier a changé.
+    /// Appends (or replaces) the block at the end of the file. Returns true if the file changed.
     @discardableResult
     public static func install(rc: String, agco: String, force: Bool = false) throws -> Bool {
         if !force, let line = conflict(rc: rc) { throw Conflict(line: line, rc: rc) }
@@ -68,7 +68,7 @@ public enum ShellHook {
         return true
     }
 
-    /// Retire le bloc ; le reste du fichier ne bouge pas. Rend vrai si le fichier a changé.
+    /// Removes the block; the rest of the file is untouched. Returns true if the file changed.
     @discardableResult
     public static func uninstall(rc: String) throws -> Bool {
         guard let old = try? String(contentsOfFile: rc, encoding: .utf8), old.contains(begin) else { return false }
@@ -76,7 +76,7 @@ public enum ShellHook {
         return true
     }
 
-    /// Le texte sans le bloc (ni la ligne vide qui le précède).
+    /// The text without the block (nor the blank line before it).
     static func strip(_ text: String) -> String {
         guard let b = text.range(of: begin), let e = text.range(of: end, range: b.upperBound..<text.endIndex) else { return text }
         var head = String(text[..<b.lowerBound])
@@ -89,7 +89,8 @@ public enum ShellHook {
     public struct Conflict: Error, CustomStringConvertible {
         public let line: String, rc: String
         public var description: String {
-            "\((rc as NSString).lastPathComponent) définit déjà sa propre commande claude (« \(line) »). La fonction de l'app la remplacerait : rien n'a été ajouté."
+            L(format: "%@ already defines its own claude command (“%@”). The app's function would replace it: nothing was added.",
+              (rc as NSString).lastPathComponent, line)
         }
     }
 }

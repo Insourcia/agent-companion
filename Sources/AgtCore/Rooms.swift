@@ -1,44 +1,44 @@
 import Foundation
 import GRDB
 
-/// Salle : discussion entre des sessions vivantes du même profil, menée par une session animatrice que l'app
-/// lance dans un nouvel onglet. L'animatrice écrit aux participantes avec la messagerie de Claude Code
-/// (`SendMessage`), qui réveille une session inactive ; chaque participante répond à son adresse. Testé le
-/// 23/11 : une participante agit sur ce qu'on lui demande, dans
-/// la limite de ses permissions. La consigne de l'animatrice vient donc de l'utilisateur, qui la relit avant
-/// l'ouverture, et elle borne le nombre de tours.
+/// Room: a discussion between live sessions of the same profile, led by a facilitator session that the app
+/// launches in a new tab. The facilitator writes to the participants with Claude Code's messaging
+/// (`SendMessage`), which wakes an idle session; each participant replies to its address. Tested on
+/// 11/23: a participant acts on what it is asked, within
+/// the limits of its permissions. The facilitator's instructions therefore come from the user, who reviews them before
+/// opening, and they cap the number of rounds.
 public struct Room: Codable, Sendable, Hashable, Identifiable {
     public struct Participant: Codable, Sendable, Hashable {
         public var sessionID: String
         public var name: String
-        /// Adresse `uds:<socket>` : elle survit aux renommages (le hook de titre renomme à chaque tour).
+        /// `uds:<socket>` address: it survives renames (the title hook renames on every turn).
         public var address: String
         public var cwd: String?
 
-        /// Mode de permissions de la session à l'ouverture (`default`, `acceptEdits`, `plan`, `bypassPermissions`…),
-        /// lu dans son transcript. Nil : inconnu, ou salle ouverte avant cette version.
+        /// Permission mode of the session at opening (`default`, `acceptEdits`, `plan`, `bypassPermissions`…),
+        /// read from its transcript. Nil: unknown, or room opened before this version.
         public var permissionMode: String?
 
         public init(sessionID: String, name: String, address: String, cwd: String?, permissionMode: String? = nil) {
             self.sessionID = sessionID; self.name = name; self.address = address; self.cwd = cwd; self.permissionMode = permissionMode
         }
 
-        /// Participante endormie, arrêtée ou sans messagerie : l'animatrice l'interroge par `agco demander`
-        /// (adresse `ask:<id>`), sans la réveiller.
+        /// Participant that is asleep, stopped or without messaging: the facilitator questions it with `agco ask`
+        /// (address `ask:<id>`), without waking it.
         public var answersByAsk: Bool { address.hasPrefix("ask:") }
         public static func askAddress(_ sessionID: String) -> String { "ask:\(sessionID)" }
 
-        /// Session d'un collègue de l'espace (`RoomRemote`) : adresse `collegue:<bus>:<identité>`. Elle n'a pas
-        /// d'identifiant de session ici : le collègue choisit sa session en acceptant.
+        /// Session of a colleague from the space (`RoomRemote`): address `collegue:<bus>:<identity>`. It has no
+        /// session identifier here: the colleague picks their session when accepting.
         public static func remote(bus: String, handle: String) -> Participant {
-            Participant(sessionID: "", name: "\(handle) (collègue)", address: "collegue:\(bus):\(handle)", cwd: nil)
+            Participant(sessionID: "", name: L(format: "%@ (colleague)", handle), address: "collegue:\(bus):\(handle)", cwd: nil)
         }
         public var remote: (bus: String, handle: String)? {
             let parts = address.split(separator: ":", maxSplits: 2).map(String.init)
             guard parts.count == 3, parts[0] == "collegue" else { return nil }
             return (parts[1], parts[2])
         }
-        /// Interrogée par une commande (`agco demander`) plutôt que par la messagerie.
+        /// Questioned through a command (`agco ask`) rather than through messaging.
         public var answersByCommand: Bool { answersByAsk || remote != nil }
     }
 
@@ -50,11 +50,11 @@ public struct Room: Codable, Sendable, Hashable, Identifiable {
     public var participants: [Participant]
     public var maxRounds: Int
     public var createdAt: Int64
-    /// Budget de la salle au tarif API, participantes comprises. nil : pas de budget (salle d'avant la v12).
+    /// Room budget at API rates, participants included. nil: no budget (room from before v12).
     public var maxUSD: Double?
     public var warnedAt: Int64?
     public var stoppedAt: Int64?
-    /// « budget » : le démon a endormi l'animatrice en atteignant le budget.
+    /// "budget": the daemon put the facilitator to sleep when the budget was reached.
     public var stopReason: String?
 
     public init(id: String, subject: String, animatorSessionID: String, configDir: String, cwd: String,
@@ -65,18 +65,18 @@ public struct Room: Codable, Sendable, Hashable, Identifiable {
         self.maxUSD = maxUSD; self.warnedAt = warnedAt; self.stoppedAt = stoppedAt; self.stopReason = stopReason
     }
 
-    /// Nom de la session animatrice : le début du sujet. Le sujet entier est dans la consigne.
-    public var animatorName: String { "Salle · \(Rooms.shortSubject(subject))" }
+    /// Name of the facilitator session: the beginning of the topic. The full topic is in the instructions.
+    public var animatorName: String { L(format: "Room · %@", Rooms.shortSubject(subject)) }
 }
 
-/// Une ligne du fil d'une salle, relue dans le transcript de l'animatrice.
+/// A line of a room's thread, read back from the facilitator's transcript.
 public struct RoomMessage: Codable, Sendable, Hashable {
     public enum Kind: String, Codable, Sendable {
-        case consigne       // la consigne de départ, écrite par l'app et relue par l'utilisateur
-        case envoi          // l'animatrice écrit à une participante
-        case reception      // une participante répond
-        case animatrice     // ce que l'animatrice dit dans son onglet (synthèse, relances)
-        case utilisateur    // l'utilisateur intervient dans l'onglet de l'animatrice
+        case brief = "consigne"       // the opening instructions, written by the app and reviewed by the user
+        case send = "envoi"          // the facilitator writes to a participant
+        case reception      // a participant replies
+        case animator = "animatrice"     // what the facilitator says in its tab (summary, follow-ups)
+        case user = "utilisateur"    // the user steps in, in the facilitator's tab
     }
     public var kind: Kind
     public var from: String
@@ -88,13 +88,13 @@ public struct RoomMessage: Codable, Sendable, Hashable {
 public enum Rooms {
     public static let maxParticipants = 6
     public static let roundsRange = 1...10
-    /// `maxRounds` à 0 : pas de limite de tours, l'animatrice conclut quand les positions ont convergé.
+    /// `maxRounds` at 0: no round limit, the facilitator concludes when the positions have converged.
     public static let unlimitedRounds = 0
     public static func validRounds(_ n: Int) -> Bool { n == unlimitedRounds || roundsRange.contains(n) }
 
-    /// Dossier où s'ouvre l'animatrice, dont elle charge les consignes (CLAUDE.md, skills, réglages) : celui que
-    /// l'utilisateur a choisi s'il existe, sinon celui de la première participante dont le dossier existe encore,
-    /// sinon le dossier personnel. Un choix qui n'est pas un dossier est une erreur, pas un repli silencieux.
+    /// Folder where the facilitator opens, whose instructions it loads (CLAUDE.md, skills, settings): the one the
+    /// user chose if it exists, otherwise that of the first participant whose folder still exists,
+    /// otherwise the home folder. A choice that is not a folder is an error, not a silent fallback.
     public static func animatorDirectory(chosen: String?, participants: [Room.Participant],
                                          home: String = NSHomeDirectory()) throws -> String {
         let fm = FileManager.default
@@ -102,42 +102,42 @@ public enum Rooms {
             let path = URL(fileURLWithPath: (chosen as NSString).expandingTildeInPath).standardizedFileURL.path
             var isDir: ObjCBool = false
             guard fm.fileExists(atPath: path, isDirectory: &isDir), isDir.boolValue else {
-                throw AgtError.invalid("dossier de l'animatrice introuvable : \(chosen)")
+                throw AgtError.invalid(L(format: "host folder not found: %@", chosen))
             }
             return path
         }
         return participants.compactMap(\.cwd).first(where: { fm.fileExists(atPath: $0) }) ?? home
     }
-    /// « 3 tours au plus », ou « sans limite de tours ».
+    /// "3 tours au plus" (at most 3 rounds), or "sans limite de tours" (no round limit).
     public static func roundsLabel(_ n: Int) -> String {
-        n == unlimitedRounds ? L("sans limite de tours") : n > 1 ? L(format: "%lld tours au plus", Int64(n)) : L("1 tour au plus")
+        n == unlimitedRounds ? L("no round limit") : n > 1 ? L(format: "at most %lld rounds", Int64(n)) : L("at most 1 round")
     }
     public static let budgetRange = 0.1...50.0
     public static let defaultBudget = 2.0
-    /// Budget proposé : mesuré le 23/11, une session coûte environ 0,40 $ à son premier tour dans la salle
-    /// (elle relit tout son contexte, et une session réveillée le réécrit en cache), puis moins aux tours
-    /// suivants (lecture du cache). On compte 0,50 $ par session, animatrice comprise, au premier tour, puis
-    /// 0,25 $ par tour, arrondi au demi-dollar supérieur.
+    /// Suggested budget: measured on 11/23, a session costs about $0.40 on its first round in the room
+    /// (it rereads its whole context, and a woken session rewrites it to the cache), then less on the following
+    /// rounds (cache reads). We count $0.50 per session, facilitator included, for the first round, then
+    /// $0.25 per round, rounded up to the next half dollar.
     public static func suggestedBudget(participants: Int, rounds: Int) -> Double {
         let sessions = Double(participants + 1)
         let raw = 0.5 * sessions + 0.25 * sessions * Double(max(rounds - 1, 0))
         return min(max((raw * 2).rounded(.up) / 2, budgetRange.lowerBound), budgetRange.upperBound)
     }
-    /// Part du budget à laquelle l'utilisateur est prévenu.
+    /// Share of the budget at which the user is warned.
     public static let warnShare = 0.8
 
-    /// Consigne de l'animatrice. Elle nomme chaque participante par son nom et son adresse, fixe le nombre de
-    /// tours et demande une synthèse.
+    /// The facilitator's instructions. They name each participant by name and address, set the number of
+    /// rounds and ask for a summary.
     public static func prompt(subject: String, participants: [Room.Participant], maxRounds: Int, maxUSD: Double? = nil) -> String {
         let budget = maxUSD.map { b in
             "\n6. Budget : \(String(format: "%.2f", b)) $ au tarif API pour toute la salle, participantes comprises. L'app suit le coût et arrête la salle à ce montant, sans synthèse. Écris des messages courts, et passe à la synthèse sans attendre le dernier tour dès que les positions ont convergé."
         } ?? ""
         let list = participants.map { p -> String in
             if let r = p.remote {
-                return "- « \(p.name) » : session d'un collègue, sur son Mac, à interroger par Bash avec `agco demander @\(r.handle) '<message>'`"
+                return "- « \(p.name) » : session d'un collègue, sur son Mac, à interroger par Bash avec `agco ask @\(r.handle) '<message>'`"
             }
             return (p.answersByAsk
-                ? "- « \(p.name) » : endormie, à interroger par Bash avec `agco demander \(p.sessionID) '<message>'`"
+                ? "- « \(p.name) » : endormie, à interroger par Bash avec `agco ask \(p.sessionID) '<message>'`"
                 : "- « \(p.name) » : adresse `\(p.address)`")
                 + (p.cwd.map { ", dossier \($0)" } ?? "")
         }.joined(separator: "\n")
@@ -172,31 +172,31 @@ public enum Rooms {
     }
 
 
-    /// Dernier mode de permissions écrit dans un transcript (champ `permissionMode` des messages de l'utilisateur),
-    /// lu dans son dernier Mo.
+    /// Last permission mode written in a transcript (`permissionMode` field of the user's messages),
+    /// read from its last MB.
     public static func permissionMode(transcript path: String) -> String? {
         guard let h = FileHandle(forReadingAtPath: path) else { return nil }
         defer { try? h.close() }
         let size = (try? h.seekToEnd()) ?? 0
         try? h.seek(toOffset: size > 1_000_000 ? size - 1_000_000 : 0)
         let tail = String(decoding: h.readDataToEndOfFile(), as: UTF8.self)
-        // `.backwards` est sans effet sur une expression régulière : on prend la dernière correspondance.
+        // `.backwards` has no effect on a regular expression: the last match is taken.
         let re = try! NSRegularExpression(pattern: #""permissionMode":"([A-Za-z]+)""#)
         guard let m = re.matches(in: tail, range: NSRange(tail.startIndex..., in: tail)).last,
               let r = Range(m.range(at: 1), in: tail) else { return nil }
         return String(tail[r])
     }
 
-    /// Mode de l'animatrice : celui des participantes qui écrivent par la messagerie. Une session dans un autre
-    /// mode que l'expéditrice garde ses messages en attente de l'accord de son utilisateur (vu le 23/11).
+    /// The facilitator's mode: that of the participants who write through messaging. A session in a different
+    /// mode from the sender keeps its messages pending its user's approval (seen on 11/23).
     public static func animatorMode(_ participants: [Room.Participant]) -> String? {
         participants.first { !$0.answersByCommand && $0.permissionMode != nil }?.permissionMode
     }
 
-    /// Outil autorisé d'office à l'animatrice quand une participante répond par `agco demander`.
-    public static let askTool = "Bash(agco demander:*)"
+    /// Tool allowed by default for the facilitator when a participant replies through `agco ask`.
+    public static let askTool = "Bash(agco ask:*)"
 
-    /// Début d'un sujet, sur une ligne : le nom d'une session se lit dans un titre d'onglet.
+    /// Beginning of a topic, on one line: a session's name is read in a tab title.
     public static func shortSubject(_ subject: String, max: Int = 60) -> String {
         let line = subject.split(whereSeparator: \.isWhitespace).joined(separator: " ")
         guard line.count > max else { return line }
@@ -205,27 +205,27 @@ public enum Rooms {
         return (words.count >= max / 2 ? words : cut) + "…"
     }
 
-    /// Écrit la consigne dans un fichier privé, que la commande de lancement lit. Rend son chemin.
+    /// Writes the instructions to a private file, which the launch command reads. Returns its path.
     public static func writePrompt(_ text: String, roomID: String, in dir: URL = FileManager.default.temporaryDirectory) throws -> String {
         let f = dir.appendingPathComponent("agco-salle-\(roomID).txt")
         guard FileManager.default.createFile(atPath: f.path, contents: Data(text.utf8), attributes: [.posixPermissions: 0o600]) else {
-            throw AgtError.refused("consigne de la salle : impossible d'écrire \(f.path)")
+            throw AgtError.refused(L(format: "room instructions: cannot write %@", f.path))
         }
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: f.path)
         return f.path
     }
 
-    /// Commande qui lance l'animatrice. La consigne n'y voyage pas : elle est lue dans `promptFile`. Une commande
-    /// tapée dans un onglet qui s'ouvre arrive avant que le shell ne lise son entrée, et le terminal coupe alors
-    /// toute ligne à 1024 octets, retour à la ligne compris : la commande restait à l'invite, tronquée et jamais
-    /// lancée (vu le 26/11 avec un sujet de 480 caractères, présent deux fois dans la ligne).
+    /// Command that launches the facilitator. The instructions do not travel in it: they are read from `promptFile`. A command
+    /// typed into a tab that is opening arrives before the shell reads its input, and the terminal then cuts
+    /// every line at 1024 bytes, newline included: the command stayed at the prompt, truncated and never
+    /// run (seen on 11/26 with a 480-character topic, present twice in the line).
     public static func launchCommand(_ r: Room, promptFile: String) -> String {
         var allow = r.participants.contains(where: \.answersByCommand) ? " --allowedTools \(shellQuoted(askTool))" : ""
-        // Toujours explicite, `default` compris : le profil peut fixer un autre mode par défaut (vu le 23/11 :
-        // animatrice en bypass par les réglages, participante en default, message retenu).
+        // Always explicit, `default` included: the profile may set another default mode (seen on 11/23:
+        // facilitator in bypass through the settings, participant in default, message held back).
         if let mode = animatorMode(r.participants) { allow += " --permission-mode \(shellQuoted(mode))" }
-        // `--allowedTools` prend plusieurs valeurs : placé juste avant la consigne, il l'avalerait comme un outil.
-        // « -- » : une consigne relue peut commencer par un tiret.
+        // `--allowedTools` takes several values: placed right before the instructions, it would swallow them as a tool.
+        // "--": reviewed instructions may start with a dash.
         return "cd \(shellQuoted(r.cwd)) && CLAUDE_CONFIG_DIR=\(shellQuoted(r.configDir)) claude\(allow) --session-id \(r.animatorSessionID) -n \(shellQuoted(r.animatorName)) -- \"$(cat \(shellQuoted(promptFile)))\""
     }
 
@@ -252,8 +252,8 @@ public enum Rooms {
         try list(db).first { $0.id == id || $0.animatorSessionID == id }
     }
 
-    /// Transcript de l'animatrice : `<profil>/projects/<dossier>/<id>.jsonl`, le dossier étant encodé par
-    /// Claude Code. On le cherche plutôt que de refaire l'encodage.
+    /// The facilitator's transcript: `<profile>/projects/<folder>/<id>.jsonl`, the folder being encoded by
+    /// Claude Code. We search for it rather than redoing the encoding.
     public static func transcript(_ r: Room) -> String? {
         let projects = (r.configDir as NSString).appendingPathComponent("projects")
         let fm = FileManager.default
@@ -264,7 +264,7 @@ public enum Rooms {
         return nil
     }
 
-    /// Fil de la salle, dans l'ordre du transcript de l'animatrice.
+    /// The room's thread, in the order of the facilitator's transcript.
     public static func thread(_ r: Room) -> [RoomMessage] {
         guard let path = transcript(r), let raw = try? String(contentsOfFile: path, encoding: .utf8) else { return [] }
         return thread(jsonl: raw, room: r)
@@ -274,14 +274,14 @@ public enum Rooms {
         let byAddress = Dictionary(r.participants.map { ($0.address, $0.name) }, uniquingKeysWith: { a, _ in a })
         var out: [RoomMessage] = []
         var sawPrompt = false
-        // `agco demander` en cours : id de l'appel Bash → nom de la participante interrogée.
+        // `agco ask` in progress: Bash call id → name of the participant questioned.
         var asks: [String: String] = [:]
         for line in jsonl.split(separator: "\n") {
             guard let o = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any],
                   let type = o["type"] as? String else { continue }
             let ts = o["timestamp"] as? String
-            // Message reçu pendant que l'animatrice travaillait : remis en pièce jointe (`queued_command`), pas en
-            // ligne utilisateur (vu le 23/11, salle d06efe28). Les lignes `queue-operation` ne sont que la file.
+            // Message received while the facilitator was working: delivered as an attachment (`queued_command`), not as a
+            // user line (seen on 11/23, room d06efe28). `queue-operation` lines are just the queue.
             if type == "attachment", let a = o["attachment"] as? [String: Any], a["type"] as? String == "queued_command",
                let prompt = a["prompt"] as? String, let m = crossSession(prompt) {
                 out.append(RoomMessage(kind: .reception, from: byAddress[m.from] ?? m.name ?? m.from, to: nil, text: m.body, ts: ts))
@@ -300,9 +300,9 @@ public enum Rooms {
                         out.append(RoomMessage(kind: .reception, from: byAddress[m.from] ?? m.name ?? m.from, to: nil, text: m.body, ts: ts))
                     } else if !sawPrompt {
                         sawPrompt = true
-                        out.append(RoomMessage(kind: .consigne, from: "toi", to: nil, text: text, ts: ts))
+                        out.append(RoomMessage(kind: .brief, from: L("you"), to: nil, text: text, ts: ts))
                     } else if !text.hasPrefix("<") {
-                        out.append(RoomMessage(kind: .utilisateur, from: "toi", to: nil, text: text, ts: ts))
+                        out.append(RoomMessage(kind: .user, from: L("you"), to: nil, text: text, ts: ts))
                     }
                 }
             case "assistant":
@@ -311,15 +311,15 @@ public enum Rooms {
                     if c["type"] as? String == "tool_use", c["name"] as? String == "SendMessage",
                        let input = c["input"] as? [String: Any], let to = input["to"] as? String,
                        let body = input["message"] as? String, !body.isEmpty {
-                        out.append(RoomMessage(kind: .envoi, from: "animatrice", to: byAddress[to] ?? to, text: body, ts: ts))
+                        out.append(RoomMessage(kind: .send, from: L("host"), to: byAddress[to] ?? to, text: body, ts: ts))
                     } else if c["type"] as? String == "tool_use", c["name"] as? String == "Bash",
                               let cmd = (c["input"] as? [String: Any])?["command"] as? String,
                               let ask = askCommand(cmd, participants: r.participants) {
                         if let useID = c["id"] as? String { asks[useID] = ask.name }
-                        out.append(RoomMessage(kind: .envoi, from: "animatrice", to: ask.name, text: ask.message, ts: ts))
+                        out.append(RoomMessage(kind: .send, from: L("host"), to: ask.name, text: ask.message, ts: ts))
                     } else if c["type"] as? String == "text", let t = c["text"] as? String,
                               !t.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                        out.append(RoomMessage(kind: .animatrice, from: "animatrice", to: nil, text: t, ts: ts))
+                        out.append(RoomMessage(kind: .animator, from: L("host"), to: nil, text: t, ts: ts))
                     }
                 }
             default: continue
@@ -328,7 +328,7 @@ public enum Rooms {
         return out
     }
 
-    /// Résultats d'outils d'une ligne utilisateur : (id de l'appel, texte).
+    /// Tool results of a user line: (call id, text).
     static func toolResults(_ content: Any?) -> [(String, String)] {
         guard let a = content as? [[String: Any]] else { return [] }
         return a.compactMap { c in
@@ -338,17 +338,18 @@ public enum Rooms {
         }
     }
 
-    /// Réponse de `agco demander`, sans sa dernière ligne (« — 0,32 $ au tarif API, 5 s »).
+    /// Answer of `agco ask`, without its last line ("— 0,32 $ au tarif API, 5 s").
     static func askAnswer(_ out: String) -> String {
         var lines = out.trimmingCharacters(in: .whitespacesAndNewlines).components(separatedBy: "\n")
         if lines.last?.hasPrefix("— ") == true { lines.removeLast() }
         return lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    /// `agco demander <id> '<message>'` adressé à une participante de la salle : (nom, message).
+    /// `agco ask <id> '<message>'` addressed to a participant of the room: (name, message). Transcripts of rooms
+    /// opened by an earlier version say `agco demander`, still accepted.
     public static func askCommand(_ cmd: String, participants: [Room.Participant]) -> (name: String, message: String)? {
         let words = shellWords(cmd)
-        guard let i = words.firstIndex(of: "demander"), i > 0, words[i - 1].hasSuffix("agco"), words.count > i + 2 else { return nil }
+        guard let i = words.firstIndex(where: { $0 == "ask" || $0 == "demander" }), i > 0, words[i - 1].hasSuffix("agco"), words.count > i + 2 else { return nil }
         let ref = words[i + 1]
         let p: Room.Participant?
         if ref.hasPrefix("@") {
@@ -361,7 +362,7 @@ public enum Rooms {
         return (p.name, message)
     }
 
-    /// Découpage d'une commande shell simple : guillemets simples et doubles, antislash.
+    /// Splitting of a simple shell command: single and double quotes, backslash.
     static func shellWords(_ s: String) -> [String] {
         var words: [String] = [], cur = "", inWord = false
         var quote: Character?
@@ -390,8 +391,8 @@ public enum Rooms {
         return a.compactMap { $0["type"] as? String == "text" ? $0["text"] as? String : nil }
     }
 
-    /// `<cross-session-message from="uds:…" from-name="…" …>texte</cross-session-message>`, précédé d'une
-    /// phrase d'annonce de Claude Code.
+    /// `<cross-session-message from="uds:…" from-name="…" …>text</cross-session-message>`, preceded by an
+    /// announcement sentence from Claude Code.
     public static func crossSession(_ text: String) -> (from: String, name: String?, body: String)? {
         guard let open = text.range(of: "<cross-session-message"),
               let close = text.range(of: ">", range: open.upperBound..<text.endIndex) else { return nil }

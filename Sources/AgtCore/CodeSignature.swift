@@ -2,7 +2,7 @@ import Foundation
 import Security
 
 public enum CodeSignature {
-    /// Nom commun du certificat qui signe le processus courant ; « ad hoc » ou nil si non signé.
+    /// Common name of the certificate signing the current process; "ad hoc" or nil if unsigned.
     public static func currentSigner() -> String? {
         var code: SecCode?
         guard SecCodeCopySelf([], &code) == errSecSuccess, let code else { return nil }
@@ -14,7 +14,7 @@ public enum CodeSignature {
         if let certs = dict[kSecCodeInfoCertificates as String] as? [SecCertificate], let leaf = certs.first {
             var cn: CFString?
             SecCertificateCopyCommonName(leaf, &cn)
-            return (cn as String?) ?? "certificat sans nom"
+            return (cn as String?) ?? L("unnamed certificate")
         }
         if dict[kSecCodeInfoIdentifier as String] != nil { return "ad hoc" }
         return nil

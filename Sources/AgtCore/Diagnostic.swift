@@ -1,14 +1,14 @@
 import Foundation
 import GRDB
 
-/// Rapport de diagnostic exportable (feuille de route B7) : de quoi comprendre un problème sans accès à la
-/// machine. Jamais de transcript ; les chemins sont ramenés à `~`, les e-mails et ce qui a la forme d'un secret
-/// connu sont masqués (par motifs : un secret d'une forme inconnue passerait, le rapport le dit), et les réglages des destinations et du moteur LLM ne montrent que s'ils
-/// sont remplis. L'utilisateur peut tout relire avant de l'envoyer : c'est un fichier texte.
+/// Exportable diagnostic report (roadmap B7): enough to understand a problem without access to the
+/// machine. Never a transcript; paths are reduced to `~`, e-mails and anything shaped like a known secret
+/// are masked (by pattern: a secret of an unknown shape would get through, the report says so), and the destination and LLM engine settings only show whether they
+/// are filled in. The user can review everything before sending it: it is a text file.
 public enum Diagnostic {
-    /// Masque ce qui ne doit pas sortir de la machine : chemins ramenés à `~`, secrets reconnus (`namedSecretPatterns`),
-    /// puis e-mails (après les secrets : le mot de passe d'une URL `https://moi:mdp@hôte` n'est pas une adresse).
-    /// Le texte de session passe d'abord par `Outbound.clean`, qui retire aussi les blocs privés et système.
+    /// Masks what must not leave the machine: paths reduced to `~`, recognized secrets (`namedSecretPatterns`),
+    /// then e-mails (after the secrets: the password in a `https://moi:mdp@hôte` URL is not an address).
+    /// Session text first goes through `Outbound.clean`, which also removes private and system blocks.
     public static func redact(_ text: String, home: String = NSHomeDirectory()) -> String {
         var s = home.isEmpty ? text : text.replacingOccurrences(of: home, with: "~")
         for p in namedSecretPatterns {
@@ -23,10 +23,10 @@ public enum Diagnostic {
 
     static let emailRegex = try! NSRegularExpression(pattern: #"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}"#)
 
-    /// Motifs nommés des secrets reconnus, masqués en `<secret>`. Liste reprise de claude-mem
-    /// (`src/utils/redaction.ts`, Apache-2.0, voir THIRD_PARTY_NOTICES.md), réécrite pour `NSRegularExpression`
-    /// (pas de lookbehind non borné : le préfixe gardé passe par un groupe). Le premier motif qui prend une plage
-    /// la masque ; les motifs génériques (clé = valeur) passent en dernier.
+    /// Named patterns of recognized secrets, masked as `<secret>`. List taken from claude-mem
+    /// (`src/utils/redaction.ts`, Apache-2.0, see THIRD_PARTY_NOTICES.md), rewritten for `NSRegularExpression`
+    /// (no unbounded lookbehind: the kept prefix goes through a group). The first pattern that takes a range
+    /// masks it; generic patterns (key = value) come last.
     public static let namedSecretPatterns: [(name: String, regex: NSRegularExpression, template: String)] = {
         let list: [(String, String, String)] = [
             ("private_key_pem", #"(?s)-----BEGIN (?:RSA |DSA |EC |OPENSSH |PGP |ENCRYPTED )?PRIVATE KEY(?: BLOCK)?-----.*?-----END (?:RSA |DSA |EC |OPENSSH |PGP |ENCRYPTED )?PRIVATE KEY(?: BLOCK)?-----"#, "<secret>"),
@@ -69,23 +69,23 @@ public enum Diagnostic {
             ("atlassian_token", #"\bATATT3[A-Za-z0-9_=-]{186}"#, "<secret>"),
             ("slack_webhook", #"(hooks\.slack\.com/(?:services|workflows|triggers)/T[A-Z0-9]+/[A-Z0-9]+/(?:[0-9]+/)?)[A-Za-z0-9]{20,}"#, "$1<secret>"),
             ("discord_webhook", #"(discord(?:app)?\.com/api/(?:v\d+/)?webhooks/[0-9]{17,20}/)[A-Za-z0-9_-]{60,}"#, "$1<secret>"),
-            // Génériques, d'avant ce jeu de motifs : préfixes courts et « clé = valeur ».
+            // Generic ones, predating this pattern set: short prefixes and "key = value".
             ("legacy_prefixes", #"\b(sk-[A-Za-z0-9_-]{8,}|ntn_[A-Za-z0-9]{8,}|secret_[A-Za-z0-9]{8,}|xox[a-z]-[A-Za-z0-9-]{8,}|gh[pousr]_[A-Za-z0-9]{8,}|glpat-[A-Za-z0-9_-]{8,})"#, "<secret>"),
             ("generic_keyed", #"(?i)(bearer|basic|token|api[_-]?key|password|passwd|secret|client_secret|access[_-]?key)(["'\s:=]+)[^\s"',<]{8,}"#, "$1$2<secret>"),
         ]
         return list.map { (name: $0.0, regex: try! NSRegularExpression(pattern: $0.1), template: $0.2) }
     }()
 
-    /// Réglage montré tel quel, ou seulement « rempli » : destinations et moteur LLM (identifiants, chemins, clés),
-    /// et toute valeur longue (bilan d'hibernation avec les titres des sessions, résultats d'auto-test).
+    /// Setting shown as is, or only as "filled in": destinations and LLM engine (identifiers, paths, keys),
+    /// and any long value (hibernation summary with session titles, self-test results).
     static func settingLine(_ key: String, _ value: String) -> String {
         let opaque = (key.hasPrefix("dest.") || key.hasPrefix("llm.")) && !key.hasSuffix(".enabled")
-        if opaque { return "\(key) = (rempli)" }
-        if value.count > 120 { return "\(key) = (rempli, \(value.count) caractères)" }
+        if opaque { return "\(key) = " + L("(filled in)") }
+        if value.count > 120 { return "\(key) = " + L(format: "(filled in, %lld characters)", value.count) }
         return "\(key) = \(redact(value))"
     }
 
-    /// Dernières lignes d'un journal, masquées.
+    /// Last lines of a log, masked.
     public static func tail(_ url: URL, lines n: Int) -> [String] {
         guard let h = try? FileHandle(forReadingFrom: url) else { return [] }
         defer { try? h.close() }
@@ -95,10 +95,10 @@ public enum Diagnostic {
         return text.split(separator: "\n", omittingEmptySubsequences: true).suffix(n).map { redact(String($0)) }
     }
 
-    /// Partie tirée de la base : profils, quotas, comptes, volumes, lignes non lues, réglages.
+    /// Part drawn from the database: profiles, quotas, accounts, volumes, unread rows, settings.
     public static func database(_ db: Database, now: Int64 = nowMs()) throws -> [String] {
         var out: [String] = []
-        out.append("## Profils")
+        out.append(L("## Profiles"))
         for r in try Row.fetchAll(db, sql: """
             SELECT p.id, p.config_dir, p.label, p.enabled, p.account_uuid IS NOT NULL AS connected,
               (SELECT count(*) FROM profiles o WHERE o.id != p.id AND o.account_uuid = p.account_uuid) AS twins,
@@ -107,26 +107,27 @@ public enum Diagnostic {
               (SELECT max(read_at) FROM quota_readings q WHERE q.profile_id = p.id AND q.source = 'endpoint') AS last_ep
             FROM profiles p ORDER BY p.id
             """) {
-            let age = { (ms: Int64?) in ms.map { "il y a \(max(0, (now - $0) / 60_000)) min" } ?? "jamais" }
-            out.append("- \(redact(r["label"] as String? ?? "?")) · \(redact(r["config_dir"])) · \((r["enabled"] as Int) == 1 ? "suivi" : "ignoré")"
-                + " · \((r["connected"] as Int) == 1 ? "compte connecté" : "aucun compte")"
-                + ((r["twins"] as Int) > 0 ? " · même compte qu'un autre dossier" : "")
-                + ((r["accounts_seen"] as Int) > 1 ? " · \(r["accounts_seen"] as Int) comptes vus" : "")
-                + " · statusline : \(age(r["last_sl"])) · relevé direct : \(age(r["last_ep"]))")
+            let age = { (ms: Int64?) in ms.map { L(format: "%lld min ago", max(0, (now - $0) / 60_000)) } ?? L("never") }
+            out.append("- \(redact(r["label"] as String? ?? "?")) · \(redact(r["config_dir"])) · \((r["enabled"] as Int) == 1 ? L("tracked") : L("not tracked"))"
+                + " · \((r["connected"] as Int) == 1 ? L("account signed in") : L("no account"))"
+                + ((r["twins"] as Int) > 0 ? " · " + L("same account as another folder") : "")
+                + ((r["accounts_seen"] as Int) > 1 ? " · " + L(format: "%lld accounts seen", r["accounts_seen"] as Int) : "")
+                + " · " + L(format: "statusline: %@ · direct reading: %@", age(r["last_sl"]), age(r["last_ep"])))
         }
         out.append("")
-        out.append("## Base")
-        for (label, sql) in [("sessions", "SELECT count(*) FROM sessions WHERE deleted_at IS NULL"),
-                             ("copies de transcript", "SELECT count(*) FROM session_copies"),
-                             ("messages", "SELECT count(*) FROM messages"),
-                             ("sessions vivantes", "SELECT count(*) FROM live_processes"),
-                             ("sessions endormies", "SELECT count(*) FROM sleep_states")] {
-            out.append("- \(label) : \((try? Int.fetchOne(db, sql: sql)) ?? nil ?? 0)")
+        out.append(L("## Database"))
+        for (label, sql) in [(L("sessions"), "SELECT count(*) FROM sessions WHERE deleted_at IS NULL"),
+                             (L("transcript copies"), "SELECT count(*) FROM session_copies"),
+                             (L("messages"), "SELECT count(*) FROM messages"),
+                             (L("live sessions"), "SELECT count(*) FROM live_processes"),
+                             (L("sleeping sessions"), "SELECT count(*) FROM sleep_states")] {
+            out.append(L(format: "- %@: %lld", label, (try? Int.fetchOne(db, sql: sql)) ?? nil ?? 0))
         }
         let errors = try Row.fetchAll(db, sql: "SELECT reason, count(*) AS n FROM ingest_errors GROUP BY reason ORDER BY n DESC LIMIT 15")
-        out.append("- lignes de transcript non lues : \(errors.isEmpty ? "aucune" : errors.map { "\(redact($0["reason"] ?? "?")) (\($0["n"] as Int))" }.joined(separator: ", "))")
+        out.append(errors.isEmpty ? L("- unread transcript lines: none")
+            : L(format: "- unread transcript lines: %@", errors.map { "\(redact($0["reason"] ?? "?")) (\($0["n"] as Int))" }.joined(separator: ", ")))
         out.append("")
-        out.append("## Réglages")
+        out.append(L("## Settings"))
         for r in try Row.fetchAll(db, sql: "SELECT key, value FROM settings ORDER BY key") {
             out.append("- " + settingLine(r["key"], r["value"] ?? ""))
         }

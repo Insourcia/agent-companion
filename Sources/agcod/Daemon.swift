@@ -2,14 +2,14 @@ import AgtCore
 import Foundation
 import GRDB
 
-/// État partagé du démon.
+/// Shared daemon state.
 final class Daemon: @unchecked Sendable {
     let paths: AgtPaths
     let db: DatabasePool
     let server: SocketServer
     let startedAt = nowMs()
     let signer = CodeSignature.currentSigner()
-    /// Lu une fois : un paquet remplacé par une mise à jour ne change pas le binaire qui tourne.
+    /// Read once: a bundle replaced by an update does not change the running binary.
     let app = AgtIdentity.enclosingApp(of: Bundle.main.executableURL)
     var ingestStatus: () -> IngestStatus? = { nil }
 

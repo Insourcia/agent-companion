@@ -20,7 +20,7 @@ import Testing
     }
 
     @Test func destinationAndLLMSettingsOnlyShowThatTheyAreSet() {
-        #expect(Diagnostic.settingLine("dest.notion.database_id", "\"abc123\"") == "dest.notion.database_id = (rempli)")
+        #expect(Diagnostic.settingLine("dest.notion.database_id", "\"abc123\"") == "dest.notion.database_id = (filled in)")
         #expect(Diagnostic.settingLine("dest.notion.enabled", "true") == "dest.notion.enabled = true")
         #expect(Diagnostic.settingLine("hibernation.idle_hours", "24") == "hibernation.idle_hours = 24")
         let lastRun = #"{"candidates":[{"title":"Projet secret du client","session_id":"x"}],"note":""# + String(repeating: "x", count: 120) + #""}"#
@@ -35,7 +35,7 @@ import Testing
             try db.execute(sql: "INSERT INTO settings(key, value) VALUES('dest.obsidian.vault', '\"/Users/x/Vault\"'), ('quota.direct.enabled', 'false')")
         }
         let text = try p.read { try Diagnostic.database($0, now: 0) }.joined(separator: "\n")
-        #expect(text.contains("claude · /p/.claude · suivi · compte connecté"))
+        #expect(text.contains("claude · /p/.claude · tracked · account signed in"))
         #expect(!text.contains("moi@ex.fr") && !text.contains("/Users/x/Vault"))
         #expect(text.contains("quota.direct.enabled = false"))
     }

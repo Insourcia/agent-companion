@@ -1,9 +1,9 @@
 import SwiftUI
 
-/// Boutons qui replient et rouvrent la fiche et les infos session, dans les zones elles-mêmes plutôt que dans la
-/// barre d'outils. Chaque zone se replie depuis son en-tête ; le bouton qui rouvre une zone repliée se met au bord
-/// de la dernière zone visible avant elle. La liste ne se replie jamais : il reste toujours un endroit d'où rouvrir.
-/// Une zone garde la même icône pour se replier et se rouvrir, comme le bouton de barre latérale de macOS.
+/// Buttons that collapse and reopen the detail pane and the session info, inside the panes themselves rather than in
+/// the toolbar. Each pane collapses from its header; the button that reopens a collapsed pane sits at the edge of
+/// the last visible pane before it. The list never collapses: there is always a place to reopen from.
+/// A pane keeps the same icon to collapse and to reopen, like the macOS sidebar button.
 struct PaneButton: View {
     @Environment(\.theme) private var theme
     let symbol: String
@@ -22,13 +22,13 @@ struct PaneButton: View {
     static let inspectorSymbol = "sidebar.right"
 
     static func detail(_ model: AppModel) -> PaneButton {
-        PaneButton(symbol: detailSymbol, label: model.showDetail ? "Replier la fiche (⌥⌘F)" : "Afficher la fiche (⌥⌘F)") {
+        PaneButton(symbol: detailSymbol, label: model.showDetail ? "Collapse overview (⌥⌘F)" : "Show overview (⌥⌘F)") {
             model.showDetail.toggle()
         }
     }
 
     static func inspector(_ model: AppModel) -> PaneButton {
-        PaneButton(symbol: inspectorSymbol, label: model.showInspector ? "Masquer les infos session (⌥⌘I)" : "Afficher les infos session (⌥⌘I)") {
+        PaneButton(symbol: inspectorSymbol, label: model.showInspector ? "Hide session info (⌥⌘I)" : "Show session info (⌥⌘I)") {
             model.showInspector.toggle()
         }
     }

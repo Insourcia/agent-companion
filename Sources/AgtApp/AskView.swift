@@ -2,9 +2,9 @@ import AgtCore
 import GRDB
 import SwiftUI
 
-/// « Demander à cette session… » : une question à une session sans la réveiller ni écrire dans son
-/// transcript (`SessionAsk`, par une copie qui se souvient des échanges pendant une heure). Les réponses restent
-/// dans la fiche de la session.
+/// "Demander à cette session…": a question to a session without waking it up or writing to its
+/// transcript (`SessionAsk`, through a copy that remembers the exchanges for an hour). The answers stay
+/// in the session's sheet.
 struct AskTarget: Identifiable {
     let id = UUID()
     var session: SessionSummary
@@ -21,7 +21,7 @@ struct AskExchange: Identifiable, Equatable {
 extension AppModel {
     func askSession(_ s: SessionSummary) { askTarget = AskTarget(session: s) }
 
-    /// Questions déjà posées à la session, les plus anciennes d'abord.
+    /// Questions already asked to the session, oldest first.
     func loadAskHistory(_ id: String) async -> [AskExchange] {
         guard let db = openDB() else { return [] }
         let rows = (try? await db.read { try Queries.analyses($0, session: id, kind: "question", limit: 20) }) ?? []
@@ -47,8 +47,8 @@ struct AskSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text("Demander à « \(target.session.title) »").font(Typo.viewTitle).lineLimit(1)
-            Text("La session répond depuis son contexte, sans outil. Elle n'est pas réveillée et rien n'est écrit dans sa conversation.")
+            Text("Ask “\(target.session.title)”").font(Typo.viewTitle).lineLimit(1)
+            Text("The session answers from its context, without tools. It is not woken up and nothing is written to its conversation.")
                 .font(Typo.secondary).foregroundStyle(theme.muted).fixedSize(horizontal: false, vertical: true)
             if let estimate {
                 Text(estimate).font(Typo.secondary).foregroundStyle(theme.muted).fixedSize(horizontal: false, vertical: true)
@@ -69,21 +69,21 @@ struct AskSheet: View {
                 }
             }
 
-            TextField("Ta question", text: $question, axis: .vertical)
+            TextField("Your question", text: $question, axis: .vertical)
                 .lineLimit(2...6).textFieldStyle(.roundedBorder)
                 .disabled(busy)
             if busy {
                 HStack(spacing: 6) {
                     ProgressView().controlSize(.small)
-                    Text("La session relit son contexte…").font(Typo.secondary).foregroundStyle(theme.muted)
+                    Text("The session is rereading its context…").font(Typo.secondary).foregroundStyle(theme.muted)
                 }
             }
             if let error { Text(error).font(Typo.secondary).foregroundStyle(theme.bad).fixedSize(horizontal: false, vertical: true) }
 
             HStack {
                 Spacer()
-                Button("Fermer") { dismiss() }.keyboardShortcut(.cancelAction)
-                Button("Demander") { ask() }
+                Button("Close") { dismiss() }.keyboardShortcut(.cancelAction)
+                Button("Ask") { ask() }
                     .keyboardShortcut(.return, modifiers: .command)
                     .disabled(busy || question.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
             }
@@ -95,9 +95,9 @@ struct AskSheet: View {
             if let e = try? await model.client.call("sessions.ask.estimate", ["id": .string(target.session.id)]) {
                 let k = (e["context_tokens"]?.intValue ?? 0) / 1000
                 let usd = e["estimate_usd"]?.doubleValue.map { usdText($0) }
-                estimate = L(format: "Contexte : %lld k jetons.", k) + " " + (e["warm"]?.boolValue == true
-                    ? L("La session a déjà été interrogée il y a moins d'une heure : elle relit son cache, la question coûte quelques centimes.")
-                    : (usd.map { L(format: "Première question : %@ au plus au tarif API ; les suivantes, dans l'heure, relisent le cache pour quelques centimes.", $0) } ?? ""))
+                estimate = L(format: "Context: %lld k tokens.", k) + " " + (e["warm"]?.boolValue == true
+                    ? L("The session was already asked less than an hour ago: it rereads its cache, so the question costs a few cents.")
+                    : (usd.map { L(format: "First question: at most %@ at API prices; follow-ups within the hour reread the cache for a few cents.", $0) } ?? ""))
             }
         }
     }
@@ -107,7 +107,7 @@ struct AskSheet: View {
             Text(e.question).font(Typo.body.weight(.semibold)).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
             Text(LocalizedStringKey(e.answer)).font(Typo.body).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
             if let c = e.costUSD {
-                Text(L(format: "%@ au tarif API", usdText(c))).font(Typo.monoSmall).foregroundStyle(theme.muted)
+                Text(L(format: "%@ at API prices", usdText(c))).font(Typo.monoSmall).foregroundStyle(theme.muted)
             }
         }
     }

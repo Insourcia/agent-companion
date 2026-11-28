@@ -3,18 +3,18 @@ import Foundation
 import GRDB
 import Testing
 
-/// Espace d'équipe : règles par espace de noms, description et présence dans le seau, clés réservées, membres,
-/// entretien de `_espace` par écriture conditionnelle. Le seau est simulé (`FakeKV`).
+/// Team space: per-namespace rules, description and presence in the bucket, reserved keys, members,
+/// maintenance of `_espace` through conditional writes. The bucket is simulated (`FakeKV`).
 @Suite struct TeamSpaceTests {
-    /// Seau en mémoire : une valeur par clé, révision = séquence du flux, date d'écriture = `clock`.
+    /// In-memory bucket: one value per key, revision = stream sequence, write date = `clock`.
     final class FakeKV: TeamKVStore {
         var entries: [String: TeamKVEntry] = [:]
         var seq: UInt64 = 0
         var clock: Int64 = 0
         var writes = 0
-        /// Écriture d'un autre membre juste avant la nôtre : la course que l'écriture conditionnelle doit trancher.
+        /// Another member's write just before ours: the race the conditional write must settle.
         var beforeWrite: ((FakeKV) -> Void)?
-        /// Faux : ce Mac n'a pas le droit d'écrire la description (membre non admin d'une équipe de l'espace).
+        /// False: this Mac is not allowed to write the description (non-admin member of a space team).
         var writesSpace = true
 
         func set(_ key: String, _ value: Data) {
@@ -46,7 +46,7 @@ import Testing
         return s
     }
 
-    // MARK: Règles
+    // MARK: Rules
 
     @Test func namespaceRulesMatchOnSegmentBoundaries() {
         #expect(TeamRules.matches("gitlab.com/acme/app", rule: "gitlab.com/acme"))
@@ -83,7 +83,7 @@ import Testing
         #expect(p.first { $0.rule == "gitlab.com/acme/data" }?.repos.count == 2)
     }
 
-    // MARK: Description et présence
+    // MARK: Description and presence
 
     @Test func spaceConfigRoundTripsWithSnakeCaseKeys() throws {
         let s = space()
@@ -113,12 +113,12 @@ import Testing
         #expect(TeamPresence.shouldPublish(p, published: (p.identityHash, 5, now - TeamPresence.refreshMs), now: now))
         var renamed = p; renamed.name = "Nina J."
         #expect(TeamPresence.shouldPublish(renamed, published: (p.identityHash, 5, now - 60_000), now: now))
-        // Nombre de cartes changé : au plus une fois par demi-heure.
+        // Card count changed: at most once per half hour.
         #expect(!TeamPresence.shouldPublish(p, published: (p.identityHash, 4, now - 60_000), now: now))
         #expect(TeamPresence.shouldPublish(p, published: (p.identityHash, 4, now - TeamPresence.cardsChangeMs), now: now))
     }
 
-    // MARK: Clés réservées et membres
+    // MARK: Reserved keys and members
 
     @Test func reservedKeysAreNeverCardsAndOwnKeysAreOnlyMine() {
         #expect(TeamKeys.isReserved("_espace") && TeamKeys.isReserved("_membre.victor") && TeamKeys.isReserved("_verif.nina"))
@@ -129,7 +129,7 @@ import Testing
         #expect(!TeamKeys.isOwn("_espace", identity: "nina"))
         #expect(!TeamKeys.isOwn("_membre.victor", identity: "nina") && !TeamKeys.isOwn("victor.s1", identity: "nina"))
         #expect(!TeamKeys.isOwn("ninaj.s1", identity: "nina"))
-        // Une identité ne produit jamais une clé réservée : sinon ses cartes seraient ignorées de tous.
+        // An identity never produces a reserved key: otherwise its cards would be ignored by everyone.
         #expect(TeamCard.keyPart("Élodie") == "elodie")
         #expect(!TeamCard.keyPart("_bot").hasPrefix("_") && !TeamCard.keyPart("#équipe").hasPrefix("_"))
         #expect(!TeamCard.key(person: "_x", session: "s").hasPrefix("_"))
@@ -148,13 +148,13 @@ import Testing
                                 me: "Nina")
         #expect(m.map(\.person) == ["nina", "lea", "victor"])
         #expect(m[0].me && m[0].cards == 2 && m[0].lastSeen == 10 * Self.hour)
-        // Le nombre de cartes vient des clés, la dernière trace de la carte la plus récente, arrondie à 5 min.
+        // The card count comes from the keys, the last trace from the most recent card, rounded to 5 min.
         #expect(m[2].cards == 1 && m[2].lastSeen == 5 * Self.hour && m[2].version == "0.2.2")
-        // Une version d'avant les espaces publie des cartes sans présence : membre quand même.
+        // A version from before spaces publishes cards without presence: still a member.
         #expect(m[1].name == "Lea" && m[1].cards == 1 && m[1].version == nil && !m[1].me)
     }
 
-    // MARK: Entretien de `_espace`
+    // MARK: Maintenance of `_espace`
 
     @Test func freshDescriptionIsLeftAloneAndOldOneIsRewrittenIdentically() throws {
         let kv = FakeKV()
@@ -179,40 +179,40 @@ import Testing
         kv.set(TeamKeys.space, original)
         kv.clock = 30 * Self.hour
         let edited = try space("Acme", repos: ["gitlab.com/acme", "github.com/acme"], edition: 2).encoded()
-        // Victor modifie l'espace entre la lecture et la réécriture de Nina : la réécriture est refusée.
+        // Victor modifies the space between Nina's read and rewrite: the rewrite is rejected.
         kv.beforeWrite = { $0.set(TeamKeys.space, edited) }
         let r = try TeamSpaceKeeper.maintain(kv, cached: original, now: kv.clock)
         #expect(r.action == .lostRace)
         #expect(kv.entries[TeamKeys.space]?.value == edited)
         #expect(r.space?.edition == 2)
-        // Plus tard, sa copie encore ancienne ne remplace pas la modification.
+        // Later, her still-stale copy does not replace the modification.
         let again = try TeamSpaceKeeper.maintain(kv, cached: original, now: kv.clock + 60_000)
         #expect(again.action == .none && kv.entries[TeamKeys.space]?.value == edited)
     }
 
-    /// Sans le droit d'écrire la description, un Mac la lit et ne la réécrit ni ne la recrée : aux admins de l'entretenir.
+    /// Without the right to write the description, a Mac reads it and neither rewrites nor recreates it: admins maintain it.
     @Test func aMacThatMayNotWriteTheDescriptionOnlyReadsIt() throws {
         let kv = FakeKV()
         kv.writesSpace = false
         let bytes = try space().encoded()
-        // Expirée du seau : pas recréée depuis la copie locale.
+        // Expired from the bucket: not recreated from the local copy.
         #expect(try TeamSpaceKeeper.maintain(kv, cached: bytes, now: 0) == .init(entry: nil, space: nil, action: .none))
-        // Vieille de plus de 24 h, ou plus ancienne que la copie locale : lue telle quelle.
+        // Older than 24 h, or older than the local copy: read as is.
         kv.set(TeamKeys.space, bytes)
         let newer = try space(edition: 3).encoded()
         let r = try TeamSpaceKeeper.maintain(kv, cached: newer, now: kv.clock + 30 * Self.hour)
         #expect(r.action == .none && r.space == TeamSpace.decode(bytes) && kv.writes == 0)
     }
 
-    /// Règles ajoutées à l'espace par un autre : en attente tant que ce Mac ne les a pas acceptées.
+    /// Rules added to the space by someone else: pending until this Mac has accepted them.
     @Test func rulesAddedByAnotherWaitForAcceptance() {
         let accepted = ["gitlab.com/acme", "github.com/Acme/site"]
         let s = TeamSpaceAccepted.split(["gitlab.com/acme/app", "github.com/acme/site", "github.com/nina", "gitlab.com/acme-perso"],
                                         accepted: accepted)
-        // Une règle plus étroite qu'une règle acceptée est suivie ; la casse ne compte pas ; un préfixe de nom ne couvre rien.
+        // A rule narrower than an accepted rule is followed; case does not matter; a name prefix covers nothing.
         #expect(s.followed == ["gitlab.com/acme/app", "github.com/acme/site"])
         #expect(s.pending == ["github.com/nina", "gitlab.com/acme-perso"])
-        // Élargir une règle acceptée (du dépôt au groupe) demande un nouvel accord.
+        // Widening an accepted rule (from the repo to the group) requires a new agreement.
         #expect(TeamSpaceAccepted.split(["github.com/acme"], accepted: accepted).pending == ["github.com/acme"])
         let none = TeamSpaceAccepted.split([], accepted: accepted)
         #expect(none.followed.isEmpty && none.pending.isEmpty)
@@ -227,7 +227,7 @@ import Testing
         let r = try TeamSpaceKeeper.maintain(kv, cached: bytes, now: 0)
         #expect(r.action == .recreated && kv.entries[TeamKeys.space]?.value == bytes)
 
-        // Deux membres reviennent en même temps : un seul recrée, l'autre garde sa version.
+        // Two members come back at the same time: only one recreates, the other keeps its version.
         let other = FakeKV()
         let theirs = try space(edition: 2).encoded()
         other.beforeWrite = { $0.set(TeamKeys.space, theirs) }
@@ -241,7 +241,7 @@ import Testing
         let mine = try space(repos: ["gitlab.com/acme", "github.com/acme"], edition: 3).encoded()
         let r = try TeamSpaceKeeper.maintain(kv, cached: mine, now: 0)
         #expect(r.action == .restored && kv.entries[TeamKeys.space]?.value == mine)
-        // Un autre espace (créé ailleurs) n'est jamais remplacé, même d'une édition supérieure.
+        // Another space (created elsewhere) is never replaced, even by a higher edition.
         let foreign = FakeKV()
         let theirs = try space(at: 9_999).encoded()
         foreign.set(TeamKeys.space, theirs)
@@ -259,7 +259,7 @@ import Testing
         #expect(kv.entries[TeamKeys.space]?.value == future)
     }
 
-    /// Ce que le démon envoie (`team.space`) est ce que l'app décode, clés en snake_case comprises.
+    /// What the daemon sends (`team.space`) is what the app decodes, snake_case keys included.
     @Test func spaceViewRoundTripsThroughTheDaemonProtocol() throws {
         var v = TeamSpaceView(state: "pret", bucket: "agco-equipe",
                               me: .init(enabled: true, name: "Nina", status: "actif", published: 5,
@@ -317,8 +317,8 @@ import Testing
         #expect(repo.relative("/Users/alice/Acme/app/CLAUDE.md") == "CLAUDE.md")
         #expect(repo.relative("/Users/alice/Acme/application/x.ts") == nil)
 
-        // La branche de la carte : celle du worktree modifié en dernier, pas le HEAD du dépôt nu que Claude Code a noté.
-        let i = TeamCardInput(session: "4621dd8b", title: "Contexte de l'assistant IA", titleOrigin: .claude, state: .vivante,
+        // The card's branch: that of the most recently modified worktree, not the bare repo's HEAD Claude Code noted.
+        let i = TeamCardInput(session: "4621dd8b", title: "Contexte de l'assistant IA", titleOrigin: .claude, state: .live,
                               lastMessageAt: 1, sleptAt: nil, gitBranch: "main", firstPrompt: nil, summary: nil, tags: nil,
                               files: ["/private/tmp/scratchpad/x.png",
                                       "/Users/alice/Acme/app/feat-assistant-page-context/apps/web/src/lib/ai-chat/page-context.ts"],
@@ -326,14 +326,14 @@ import Testing
         let c = TeamCards.build(i, repo: repo, person: "alice", name: "Alice", now: 0, home: "/Users/alice")
         #expect(c.branch == "feat/assistant-page-context")
         #expect(c.files == ["apps/web/src/lib/ai-chat/page-context.ts"])
-        // Fichier à la racine du dépôt principal : la branche notée par Claude Code reste.
+        // File at the root of the main repo: the branch noted by Claude Code stays.
         let plain = TeamRepoInfo(root: "/r", remote: "gitlab.com/x/y", branch: "dev", worktrees: [TeamWorktree(path: "/r", branch: "dev")])
         var j = i; j.files = ["/r/a.py"]; j.gitBranch = "feat/y"
         #expect(TeamCards.build(j, repo: plain, person: "a", name: "", now: 0).branch == "feat/y")
     }
 
     @Test func liveProcessDirectoryComesFirstThenTheOthers() {
-        let i = TeamCardInput(session: "s", title: nil, titleOrigin: .aucun, state: .vivante, lastMessageAt: nil, sleptAt: nil,
+        let i = TeamCardInput(session: "s", title: nil, titleOrigin: .missing, state: .live, lastMessageAt: nil, sleptAt: nil,
                               gitBranch: nil, firstPrompt: nil, summary: nil, tags: nil, files: [], cwd: "/vivant",
                               fallbackCwds: ["/session", "/vivant", "", "/projet"])
         #expect(i.cwds == ["/vivant", "/session", "/projet"])

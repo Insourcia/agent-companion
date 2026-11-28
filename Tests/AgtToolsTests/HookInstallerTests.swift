@@ -3,7 +3,7 @@
 import Foundation
 import Testing
 
-/// Bloc `hooks` d'Agent Companion : fusion clé par clé dans `settings.json`, sur des fichiers temporaires.
+/// Agent Companion's `hooks` block: key-by-key merge into `settings.json`, on temporary files.
 struct HookInstallerTests {
     let agco = "/Applications/Agent Companion.app/Contents/MacOS/agco"
 
@@ -47,7 +47,7 @@ struct HookInstallerTests {
         #expect(((stop[0]["hooks"] as! [[String: Any]])[0]["command"] as? String) == "~/.claude/hooks/say-done.sh")
         let ours = (stop[1]["hooks"] as! [[String: Any]])[0]
         #expect(ours["async"] as? Bool == true && ours["timeout"] as? Int == 5)
-        // La veille : un hook asyncRewake à part, relancé à chaque fin de tour et au démarrage.
+        // The watch: a separate asyncRewake hook, rerun at the end of each turn and at startup.
         let watch = (stop[2]["hooks"] as! [[String: Any]])[0]
         #expect(watch["command"] as? String == HookInstaller.command(agco: agco, event: "rewake"))
         #expect(watch["asyncRewake"] as? Bool == true && watch["async"] == nil)
@@ -58,11 +58,11 @@ struct HookInstallerTests {
         #expect(changes.map(\.event).contains("Stop (rewake)"))
         let pre = hooks["PreToolUse"] as! [[String: Any]]
         #expect(pre.count == 2 && pre[1]["matcher"] as? String == "AskUserQuestion|ExitPlanMode")
-        // UserPromptSubmit écrit sur stdout : il tourne au premier plan.
+        // UserPromptSubmit writes to stdout: it runs in the foreground.
         let ups = ((hooks["UserPromptSubmit"] as! [[String: Any]])[0]["hooks"] as! [[String: Any]])[0]
         #expect(ups["async"] == nil)
 
-        // Deuxième passage : rien ne change.
+        // Second pass: nothing changes.
         let (again, changes2) = HookInstaller.merge(merged, agco: agco)
         #expect(changes2.allSatisfy { $0.status == .present })
         #expect(NSDictionary(dictionary: again).isEqual(to: merged))
@@ -83,10 +83,10 @@ struct HookInstallerTests {
         let p = try HookInstaller.preview(configDir: dir.path, agco: agco)
         #expect(!p.upToDate && p.fingerprint != nil)
         #expect(p.block.contains("\"UserPromptSubmit\""))
-        // Aperçu : le fichier n'a pas bougé.
+        // Preview: the file has not moved.
         #expect(HookInstaller.missing(configDir: dir.path).count == HookInstaller.specs.count)
 
-        // Fichier modifié entre l'aperçu et l'écriture : refus.
+        // File modified between the preview and the write: refused.
         try Data(#"{"theme":"light"}"#.utf8).write(to: dir.appendingPathComponent("settings.json"))
         #expect(throws: ToolsFailure.self) { try HookInstaller.install(configDir: dir.path, agco: agco, expected: p.fingerprint) }
 
@@ -100,7 +100,7 @@ struct HookInstallerTests {
     }
 
     @Test func aProfileInstalledBeforeTheWatcherOnlyLacksIt() throws {
-        // Profil installé avant la veille : les six hooks ordinaires, rien d'autre.
+        // Profile installed before the watch: the six ordinary hooks, nothing else.
         var hooks: [String: Any] = [:]
         for s in HookInstaller.specs where !s.rewake {
             hooks[s.event] = [["hooks": [["type": "command", "command": HookInstaller.command(agco: agco, event: s.event)]]]]

@@ -3,16 +3,16 @@ import Foundation
 import GRDB
 import Testing
 
-/// Salles entre collègues : repères des messages, découpage des réponses, états des invitations des deux côtés.
+/// Rooms between colleagues: message markers, reply chunking, invitation states on both sides.
 @Suite struct RoomRemoteTests {
     static let invite = "0123456789abcdef"
 
     @Test func markersRoundTripAndForgeriesAreRejected() throws {
-        let m = RoomRemote.Marker(invite: Self.invite, verb: .reponse, request: "a1b2c3d4", part: 2, parts: 3)
+        let m = RoomRemote.Marker(invite: Self.invite, verb: .response, request: "a1b2c3d4", part: 2, parts: 3)
         let text = RoomRemote.format("Réponse\nsur deux lignes", m)
         let back = try #require(RoomRemote.parse(text))
         #expect(back.marker == m && back.body == "Réponse\nsur deux lignes")
-        // Le repère doit finir le message, avec un identifiant bien formé et un morceau dans les bornes.
+        // The marker must end the message, with a well-formed identifier and a chunk within bounds.
         #expect(RoomRemote.parse("salle:\(Self.invite):question:a1b2c3d4 puis du texte") == nil)
         #expect(RoomRemote.parse("x · salle:0123:question") == nil)
         #expect(RoomRemote.parse("x · salle:\(Self.invite):inconnu") == nil)
@@ -30,11 +30,11 @@ import Testing
         let parts = RoomRemote.parts(long)
         #expect(parts.count > 1 && parts.allSatisfy { $0.count <= RoomRemote.partSize })
         #expect(parts.joined(separator: "\n\n").filter { !$0.isWhitespace } == long.filter { !$0.isWhitespace })
-        let marked = RoomRemote.format(parts[0], .init(invite: Self.invite, verb: .reponse, request: "a1b2c3d4", part: 1, parts: parts.count))
+        let marked = RoomRemote.format(parts[0], .init(invite: Self.invite, verb: .response, request: "a1b2c3d4", part: 1, parts: parts.count))
         #expect(marked.count < 4000)
-        // Au-delà du nombre de morceaux permis, la fin est coupée et le dit.
+        // Beyond the allowed number of chunks, the end is cut off and says so.
         let huge = RoomRemote.parts(String(repeating: "x", count: RoomRemote.partSize * (RoomRemote.maxParts + 3)))
-        #expect(huge.count == RoomRemote.maxParts && huge.last!.hasSuffix("trop longue pour la salle]"))
+        #expect(huge.count == RoomRemote.maxParts && huge.last!.hasSuffix("too long for the room]"))
     }
 
     @Test func invitationLifecycleOnBothMacs() throws {
@@ -43,38 +43,38 @@ import Testing
         try AgtSchema.migrator.migrate(guest)
         let t0: Int64 = 1_000_000_000
 
-        try host.write { try RoomRemote.saveInvite($0, .init(id: Self.invite, roomID: "r1", bus: "espace-e", handle: "victor", status: .attente,
+        try host.write { try RoomRemote.saveInvite($0, .init(id: Self.invite, roomID: "r1", bus: "espace-e", handle: "victor", status: .pending,
                                                              sessionTitle: nil, createdAt: t0, answeredAt: nil)) }
         #expect(try guest.write { try RoomRemote.receiveInvitation($0, id: Self.invite, bus: "espace-e", owner: "nina", subject: "S", now: t0) })
         #expect(try !guest.write { try RoomRemote.receiveInvitation($0, id: Self.invite, bus: "espace-e", owner: "nina", subject: "S", now: t0) })
 
-        // Avant l'accord : la question reçoit un refus explicite (l'animatrice n'attend pas pour rien).
+        // Before agreement: the question gets an explicit refusal (the host does not wait for nothing).
         let early = try guest.read { try RoomRemote.decide($0, id: Self.invite, bus: "espace-e", from: "nina", sentAt: t0, now: t0 + 1000) }
         guard case .refuse = early else { Issue.record("attendu : refus, obtenu \(early)"); return }
-        // Un autre membre de l'équipe, ou une question trop vieille : ignorés.
+        // Another team member, or a question that is too old: ignored.
         #expect(try guest.read { try RoomRemote.decide($0, id: Self.invite, bus: "espace-e", from: "bob", sentAt: t0, now: t0 + 1000) } == .ignore)
 
         _ = try guest.write { try RoomRemote.accept($0, id: Self.invite, session: "sess-v", maxUSD: 1.0, now: t0 + 2000) }
         #expect(throws: AgtError.self) { try guest.write { try RoomRemote.accept($0, id: Self.invite, session: "sess-v", maxUSD: 1.0) } }
-        // L'accord n'est retenu chez l'hôte que s'il vient du collègue invité.
-        #expect(try host.write { try RoomRemote.answer($0, invite: Self.invite, bus: "espace-e", from: "bob", verb: .accord, sessionTitle: "x") } == nil)
-        let accepted = try host.write { try RoomRemote.answer($0, invite: Self.invite, bus: "espace-e", from: "victor", verb: .accord, sessionTitle: "API") }
-        #expect(accepted?.status == .acceptee && accepted?.sessionTitle == "API")
+        // The agreement is recorded on the host's side only if it comes from the invited colleague.
+        #expect(try host.write { try RoomRemote.answer($0, invite: Self.invite, bus: "espace-e", from: "bob", verb: .accept, sessionTitle: "x") } == nil)
+        let accepted = try host.write { try RoomRemote.answer($0, invite: Self.invite, bus: "espace-e", from: "victor", verb: .accept, sessionTitle: "API") }
+        #expect(accepted?.status == .accepted && accepted?.sessionTitle == "API")
 
         let ok = try guest.read { try RoomRemote.decide($0, id: Self.invite, bus: "espace-e", from: "nina", sentAt: t0 + 3000, now: t0 + 4000) }
         #expect(ok == .answer(session: "sess-v", maxUSD: 1.0))
         #expect(try guest.read { try RoomRemote.decide($0, id: Self.invite, bus: "espace-e", from: "nina", sentAt: t0, now: t0 + RoomRemote.staleQuestionMs + 1) } == .ignore)
 
-        // Le plafond du collègue borne la salle.
+        // The colleague's cap bounds the room.
         try guest.write { try RoomRemote.charge($0, id: Self.invite, costUSD: 0.97) }
         let capped = try guest.read { try RoomRemote.decide($0, id: Self.invite, bus: "espace-e", from: "nina", sentAt: t0 + 5000, now: t0 + 6000) }
-        guard case .refuse(let why) = capped, why.contains("plafond") else { Issue.record("attendu : plafond, obtenu \(capped)"); return }
+        guard case .refuse(let why) = capped, why.contains("cap") else { Issue.record("attendu : plafond, obtenu \(capped)"); return }
         #expect(try guest.read { try RoomRemote.guest($0, id: Self.invite) }?.questions == 1)
 
-        // Retrait, puis la fermeture de la salle ne change plus rien chez l'invité.
+        // Removal, then closing the room changes nothing more on the invitee's side.
         let (g, verb) = try guest.write { try RoomRemote.decline($0, id: Self.invite) }
-        #expect(g.status == .retiree && verb == .retrait)
-        #expect(try host.write { try RoomRemote.answer($0, invite: Self.invite, bus: "espace-e", from: "victor", verb: .retrait, sessionTitle: nil) }?.status == .retiree)
+        #expect(g.status == .left && verb == .removal)
+        #expect(try host.write { try RoomRemote.answer($0, invite: Self.invite, bus: "espace-e", from: "victor", verb: .removal, sessionTitle: nil) }?.status == .left)
         #expect(try host.write { try RoomRemote.closeInvites($0, room: "r1") }.isEmpty)
         #expect(try !guest.write { try RoomRemote.closeGuest($0, id: Self.invite, from: "nina", bus: "espace-e") })
     }
@@ -94,10 +94,12 @@ import Testing
                      Room.Participant.remote(bus: "espace-e", handle: "victor")]
         #expect(parts[1].remote?.handle == "victor" && parts[1].answersByCommand && !parts[1].answersByAsk)
         let prompt = Rooms.prompt(subject: "Schéma", participants: parts, maxRounds: 2)
-        #expect(prompt.contains("`agco demander @victor '<message>'`") && prompt.contains("délai de 10 minutes") && prompt.contains("collègues"))
+        #expect(prompt.contains("`agco ask @victor '<message>'`") && prompt.contains("délai de 10 minutes") && prompt.contains("collègues"))
         let room = Room(id: "r", subject: "Schéma", animatorSessionID: "anim", configDir: "/c", cwd: "/r", participants: parts, maxRounds: 2, createdAt: 0)
-        #expect(Rooms.launchCommand(room, promptFile: "/tmp/consigne.txt").contains("--allowedTools 'Bash(agco demander:*)'"))
-        #expect(Rooms.askCommand("agco demander @victor 'Ton avis ?'", participants: parts)?.name == "victor (collègue)")
-        #expect(Rooms.askCommand("agco demander @bob 'x'", participants: parts) == nil)
+        #expect(Rooms.launchCommand(room, promptFile: "/tmp/consigne.txt").contains("--allowedTools 'Bash(agco ask:*)'"))
+        #expect(Rooms.askCommand("agco ask @victor 'Ton avis ?'", participants: parts)?.name == "victor (colleague)")
+        #expect(Rooms.askCommand("agco ask @bob 'x'", participants: parts) == nil)
+        // Transcript of a room opened by an earlier version.
+        #expect(Rooms.askCommand("agco demander @victor 'Ton avis ?'", participants: parts)?.name == "victor (colleague)")
     }
 }

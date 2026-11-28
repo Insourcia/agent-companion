@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-// vecteurs.json est produit par l'app (Tests/AgtCoreTests/EspaceVectorsTests.swift), avec des clés jetables : un
+// vecteurs.json est produit par l'app (Tests/AgtCoreTests/SpaceVectorsTests.swift), avec des clés jetables : un
 // registre réel au protocole v2 (création, ajouts, retrait qui ouvre l'époque 2) et les adresses que le registre
 // admet. Le serveur doit en lire exactement ce que l'app en lit.
 type vectors struct {

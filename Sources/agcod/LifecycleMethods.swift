@@ -6,7 +6,7 @@ import AgtQuota
 import Foundation
 import GRDB
 
-/// Jalon 2 : état vivant, cycle de vie, capture iTerm, restauration, move, delete, move-project.
+/// Milestone 2: live state, lifecycle, iTerm capture, restore, move, delete, move-project.
 extension Services {
     nonisolated(unsafe) static var live: LiveService!
     nonisolated(unsafe) static var lifecycle: Lifecycle!
@@ -24,8 +24,8 @@ extension Services {
         live.iterm = iterm
         live.terminal = terminal
         live.onChange = { tables in
-            // Une session vient de s'arrêter : un renommage d'avant la règle « un seul nom » peut maintenant
-            // être écrit dans Claude Code.
+            // A session just stopped: a rename from before the "single name" rule can now
+            // be written to Claude Code.
             let named = (try? d.db.write { try ClaudeName.flushPending($0) }) ?? []
             d.server.notifyChanged(named.isEmpty ? tables : tables + ["sessions", "text_fields"])
         }
@@ -43,7 +43,7 @@ extension Services {
             if d.server.hasSubscribers {
                 d.server.broadcast(AgtEvent(event: "notify", data: .object(data)))
             } else {
-                // Sans app pour l'afficher avec son bouton « Réveiller » : notification simple.
+                // Without the app to show it with its "Réveiller" button: plain notification.
                 let s = "display notification \(Scripts.q(body)) with title \(Scripts.q(title))"
                 DispatchQueue.global().async { _ = try? iterm.run(s) }
             }
@@ -71,7 +71,7 @@ extension Services {
     static func ids(_ p: JSONValue?) throws -> [String] {
         var raw = p?["ids"]?.stringArray ?? []
         if let one = p?["id"]?.stringValue ?? p?["session"]?.stringValue { raw.append(one) }
-        guard !raw.isEmpty else { throw AgtError.invalid("session attendue (id ou ids)") }
+        guard !raw.isEmpty else { throw AgtError.invalid(L("session expected (id or ids)")) }
         return raw
     }
 
@@ -83,18 +83,18 @@ extension Services {
         return r
     }
 
-    /// Coût d'une salle au tarif API : l'animatrice entière, les participantes depuis l'ouverture (leurs autres
-    /// travaux dans l'intervalle y entrent aussi : c'est une borne haute). Clés : noms, « animatrice », « total ».
+    /// Cost of a room at API rates: the whole moderator, the participants since opening (their other work in the
+    /// meantime counts too: this is an upper bound). Keys: names, "animatrice", "total".
     static func roomCost(_ db: Database, _ room: Room) throws -> [String: Double] {
         var c: [String: Double] = [:]
         var total = 0.0
-        if let a = try UsageLedger.sessionCost(db, sessionID: room.animatorSessionID) { c["animatrice"] = a.cost; total += a.cost }
+        if let a = try UsageLedger.sessionCost(db, sessionID: room.animatorSessionID) { c["animator"] = a.cost; total += a.cost }
         let since = Date(timeIntervalSince1970: TimeInterval(room.createdAt))
         for p in room.participants {
-            // Session d'un collègue : son coût est sur son compte, et il le voit chez lui.
+            // A teammate's session: its cost is on their account, and they see it on their side.
             if p.remote != nil { continue }
             if p.answersByAsk {
-                // Réponses par `agco demander` : coût de ses questions (la copie interrogée n'est pas indexée).
+                // Replies through `agco ask`: cost of its questions (the queried copy is not indexed).
                 let x = try Double.fetchOne(db, sql: """
                     SELECT sum(cost_usd) FROM llm_runs WHERE task_type='question' AND session_id=? AND started_at >= ?
                     """, arguments: [p.sessionID, room.createdAt * 1000]) ?? 0
@@ -105,8 +105,8 @@ extension Services {
         return c
     }
 
-    /// Budget des salles : toutes les 20 s, les salles des deux derniers jours encore ouvertes. À 80 % du budget,
-    /// une notification ; au budget, l'animatrice est endormie (la salle s'arrête, l'onglet se reprend).
+    /// Room budget: every 20 s, the rooms from the last two days that are still open. At 80% of the budget, a
+    /// notification; at the budget, the moderator is put to sleep (the room stops, the tab can be resumed).
     static func startRoomGuard(_ d: Daemon, _ lc: Lifecycle) {
         let t = DispatchSource.makeTimerSource(queue: DispatchQueue.global(qos: .utility))
         t.schedule(deadline: .now() + 20, repeating: 20)
@@ -118,17 +118,17 @@ extension Services {
             for r in rooms {
                 guard let max = r.maxUSD, let total = (try? d.db.read { try roomCost($0, r) })?["total"] else { continue }
                 let now = Int64(Date().timeIntervalSince1970)
-                let money = { (v: Double) in L(format: "%.2f $", v) }
+                let money = { (v: Double) in L(format: "$%.2f", v) }
                 if total >= max {
-                    _ = try? lc.stopRoom(r.id, reason: "budget", note: "salle « \(r.subject) » : budget de \(money(max)) atteint")
+                    _ = try? lc.stopRoom(r.id, reason: "budget", note: L(format: "room “%@”: budget of %@ reached", r.subject, money(max)))
                     closeRoomRemote(d, roomID: r.id)
-                    lc.onNotify(L(format: "Salle arrêtée : « %@ »", r.subject),
-                                L(format: "Budget atteint : %@ pour %@. L'animatrice est endormie, sans synthèse.", money(total), money(max)), r.animatorSessionID)
+                    lc.onNotify(L(format: "Room stopped: “%@”", r.subject),
+                                L(format: "Budget reached: %@ of %@. The host session is asleep, with no summary.", money(total), money(max)), r.animatorSessionID)
                     d.server.notifyChanged(["rooms"])
                 } else if total >= max * Rooms.warnShare, r.warnedAt == nil {
                     _ = try? d.db.write { db in try db.execute(sql: "UPDATE rooms SET warned_at=? WHERE id=?", arguments: [now, r.id]) }
-                    lc.onNotify(L(format: "Salle « %@ »", r.subject),
-                                L(format: "%lld %% du budget : %@ sur %@.", Int(Rooms.warnShare * 100), money(total), money(max)), nil)
+                    lc.onNotify(L(format: "Room “%@”", r.subject),
+                                L(format: "%lld%% of the budget: %@ of %@.", Int(Rooms.warnShare * 100), money(total), money(max)), nil)
                     d.server.notifyChanged(["rooms"])
                 }
             }
@@ -147,7 +147,7 @@ extension Services {
         }
         s.register("iterm.status") { p in
             let ask = p?["ask"]?.boolValue ?? false
-            // `app` : iterm ou terminal (défaut : iTerm). `preferred` : terminal des nouveaux onglets.
+            // `app`: iterm or terminal (default: iTerm). `preferred`: terminal for new tabs.
             let kind = p?["app"]?.stringValue.flatMap(TerminalKind.init(rawValue:)) ?? .iterm
             let drv = lifecycle.driver(kind)
             return ["running": .bool(drv.isRunning), "permission": .string(drv.permission(ask: ask).rawValue),
@@ -158,7 +158,7 @@ extension Services {
         s.register("sessions.open") { p in
             let id = try d.resolveSession(try ids(p)[0])
             let r = try lifecycle.open(id, ask: p?["ask"]?.boolValue ?? false, localOK: p?["local_ok"]?.boolValue ?? false)
-            // « Aller à l'onglet » : le tour fini est vu (état « non lu » des hooks).
+            // "Aller à l'onglet": the finished turn is seen (hooks' "unread" state).
             if r.outcome.ran {
                 _ = try? d.db.write { db in
                     try db.execute(sql: "UPDATE session_hooks SET focused_at=? WHERE session_id=?", arguments: [nowMs(), id])
@@ -169,7 +169,7 @@ extension Services {
             if let c = r.command { o["command"] = .string(c) }
             return .object(o)
         }
-        // Salles : discussion entre sessions ouvertes, menée par une session animatrice (Rooms).
+        // Rooms: discussion between open sessions, led by a moderator session (Rooms).
         func budget(_ p: JSONValue?) -> Double? {
             guard let v = p?["max_usd"] else { return Rooms.defaultBudget }
             if case .null = v { return nil }
@@ -192,12 +192,12 @@ extension Services {
                                            ask: p?["ask"]?.boolValue ?? false, localOK: p?["local_ok"]?.boolValue ?? false)
             var o = outcome(r.outcome); o["room"] = try JSONValue.from(r.room); o["command"] = .string(r.command)
             let failed = sendRoomInvitations(d, r.room)
-            if !failed.isEmpty { o["invitations_echouees"] = .array(failed.map { .string($0) }) }
+            if !failed.isEmpty { o["failed_invitations"] = .array(failed.map { .string($0) }) }
             return .object(o)
         }
         s.register("rooms.stop") { p in
-            guard let id = p?["id"]?.stringValue else { throw AgtError.invalid("salle attendue (id)") }
-            let r = try lifecycle.stopRoom(id, reason: "manuel")
+            guard let id = p?["id"]?.stringValue else { throw AgtError.invalid(L("room expected (id)")) }
+            let r = try lifecycle.stopRoom(id, reason: "manual")
             if let room = try d.db.read({ try Rooms.find($0, id: id) }) { closeRoomRemote(d, roomID: room.id) }
             return ["stopped": .bool(true), "slept": .array(r.slept.map { .string($0) })]
         }
@@ -205,8 +205,8 @@ extension Services {
             .array(try d.db.read { try Rooms.list($0) }.map { try JSONValue.from($0) })
         }
         s.register("rooms.thread") { p in
-            guard let id = p?["id"]?.stringValue else { throw AgtError.invalid("salle attendue (id)") }
-            guard let room = try d.db.read({ try Rooms.find($0, id: id) }) else { throw AgtError.notFound("salle \(id) inconnue") }
+            guard let id = p?["id"]?.stringValue else { throw AgtError.invalid(L("room expected (id)")) }
+            guard let room = try d.db.read({ try Rooms.find($0, id: id) }) else { throw AgtError.notFound(L(format: "unknown room %@", id)) }
             let costs = try d.db.read { try roomCost($0, room) }
             let invites = try d.db.read { try RoomRemote.invites($0, room: room.id) }
             return ["room": try JSONValue.from(room), "messages": try JSONValue.from(Rooms.thread(room)),
@@ -270,8 +270,8 @@ extension Services {
             return ["stored": id.map { .int($0) } ?? .null]
         }
         s.register("iterm.store_layout") { p in
-            // Capture faite par le client (CLI dans iTerm) quand le démon n'a pas l'autorisation.
-            guard let out = p?["applescript_output"]?.stringValue else { throw AgtError.invalid("applescript_output attendu") }
+            // Capture made by the client (CLI in iTerm) when the daemon lacks the permission.
+            guard let out = p?["applescript_output"]?.stringValue else { throw AgtError.invalid(L("applescript_output expected")) }
             let l = Snapshots.layout(from: out, live: live.refreshNow(), boot: Snapshots.bootEpoch(), now: Int(Date().timeIntervalSince1970))
             let id = try snapshots.store(l)
             return ["stored": id.map { .int($0) } ?? .null, "panes": .int(Int64(l.panes.count)),
@@ -279,34 +279,34 @@ extension Services {
         }
         s.register("sessions.move") { p in
             let id = try d.resolveSession(try ids(p)[0])
-            guard let to = p?["to"]?.stringValue else { throw AgtError.invalid("profil cible attendu (to)") }
+            guard let to = p?["to"]?.stringValue else { throw AgtError.invalid(L("target profile expected (to)")) }
             return try JSONValue.from(try transfer.move(id, to: to))
         }
         s.register("sessions.delete") { p in
-            guard p?["confirm"]?.boolValue == true else { throw AgtError.invalid("confirmation attendue (confirm: true)") }
+            guard p?["confirm"]?.boolValue == true else { throw AgtError.invalid(L("confirmation expected (confirm: true)")) }
             let id = try d.resolveSession(try ids(p)[0])
             return try JSONValue.from(try transfer.delete(id))
         }
         s.register("projects.move") { p in
-            guard let a = p?["from"]?.stringValue, let b = p?["to"]?.stringValue else { throw AgtError.invalid("from et to attendus") }
+            guard let a = p?["from"]?.stringValue, let b = p?["to"]?.stringValue else { throw AgtError.invalid(L("from and to expected")) }
             return try JSONValue.from(try transfer.moveProject(from: a, to: b, dryRun: p?["dry_run"]?.boolValue ?? false))
         }
-        /// Réglages de la passe, avec ceux que l'appel force pour un essai (seuil, règle, N, réactivité).
+        /// Pass settings, with those the call overrides for a trial (threshold, rule, N, responsiveness).
         func overrides(_ p: JSONValue?) -> Hibernation.Settings {
             var o = hibernation.settings()
-            if let h = p?["idle_hours"]?.doubleValue { o.idleHours = h; o.policy = "heures" }
-            if let pol = p?["policy"]?.stringValue { o.policy = pol }
+            if let h = p?["idle_hours"]?.doubleValue { o.idleHours = h; o.policy = Hibernation.Level.hoursPolicy }
+            if let pol = p?["policy"]?.stringValue { o.policy = Hibernation.Level.policy(pol) }
             if let n = p?["keep_recent"]?.intValue { o.keepRecent = Int(n) }
             if let a = p?["adaptive"]?.boolValue { o.adaptive = a }
-            if let v = p?["sensitivity"]?.stringValue, MemoryPressure.Sensitivity(rawValue: v) != nil { o.sensitivity = v }
+            if let v = p?["sensitivity"]?.stringValue, let sens = MemoryPressure.Sensitivity(parsing: v) { o.sensitivity = sens.rawValue }
             return o
         }
         s.register("hibernation.preview") { p in try JSONValue.from(hibernation.plan(overrides: overrides(p))) }
-        /// Jauge des Réglages : pression lissée, dernier relevé et effet, sans relire les sessions (léger).
+        /// Settings gauge: smoothed pressure, last reading and effect, without rereading the sessions (lightweight).
         s.register("hibernation.pressure") { p in
             let o = overrides(p)
             let (pressure, latest, fx) = hibernation.effect(o)
-            let sens = MemoryPressure.Sensitivity(rawValue: o.sensitivity) ?? .normale
+            let sens = MemoryPressure.Sensitivity(rawValue: o.sensitivity) ?? .normal
             var out: [String: JSONValue] = [
                 "pressure": .double((pressure * 100).rounded() / 100), "macos_level": .int(Int64(latest.level)),
                 "adaptive": .bool(o.adaptive), "sensitivity": .string(sens.rawValue),
@@ -322,7 +322,7 @@ extension Services {
         }
         s.register("hibernation.report") { _ in try JSONValue.from(hibernation.report()) }
         s.register("hibernation.run") { p in
-            // Passe immédiate ; les réglages peuvent être forcés pour un essai (seuils, N).
+            // Immediate pass; the settings can be overridden for a trial (thresholds, N).
             try JSONValue.from(hibernation.tick(overrides: overrides(p)))
         }
     }

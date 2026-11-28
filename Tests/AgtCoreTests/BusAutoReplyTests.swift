@@ -3,7 +3,7 @@ import Foundation
 import GRDB
 import Testing
 
-/// Réponses automatiques du bus : garde-fous, réglage par session, plafond du jour, brouillon en attente.
+/// Bus auto-replies: safeguards, per-session setting, daily cap, pending draft.
 struct BusAutoReplyTests {
     func db() throws -> DatabaseQueue {
         let q = try DatabaseQueue()
@@ -47,7 +47,7 @@ struct BusAutoReplyTests {
             for (sender, cost, at) in [("victor", 0.4, now), ("victor", 0.3, now), ("victor", 5.0, yesterday), ("lea", 1.0, now)] {
                 try db.execute(sql: """
                     INSERT INTO bus_autoreplies(bus_id, thread, sender, session_id, mode, msg_seq, status, cost_usd, created_at)
-                    VALUES('acme', 't1', ?, 's', 'draft', 1, 'brouillon', ?, ?)
+                    VALUES('acme', 't1', ?, 's', 'draft', 1, 'draft', ?, ?)
                     """, arguments: [sender, cost, at])
             }
             #expect(abs(try BusAutoReply.spentToday(db, sender: "victor", now: now) - 0.7) < 1e-9)
@@ -68,7 +68,7 @@ struct BusAutoReplyTests {
             #expect(try BusAutoReply.pendingDraft(db, bus: "b", thread: "t") == nil)
             try add(BusAutoReply.Status.draft, 1)
             #expect(try BusAutoReply.pendingDraft(db, bus: "b", thread: "t")?.text == "Brouillon")
-            try add(BusAutoReply.Status.skipped, 2, draft: nil)   // un refus du garde-fou ne masque pas le brouillon
+            try add(BusAutoReply.Status.skipped, 2, draft: nil)   // a safeguard refusal does not hide the draft
             #expect(try BusAutoReply.pendingDraft(db, bus: "b", thread: "t") != nil)
             try add(BusAutoReply.Status.sent, 3)
             #expect(try BusAutoReply.pendingDraft(db, bus: "b", thread: "t") == nil)

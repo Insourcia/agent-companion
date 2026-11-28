@@ -4,7 +4,7 @@ import Foundation
 import GRDB
 import Testing
 
-/// Projection adaptative : rythme mesuré heure par heure et remise à zéro anticipée. Valeurs inventées, en UTC.
+/// Adaptive projection: pace measured hour by hour and early reset. Made-up values, in UTC.
 @Suite struct RhythmTests {
     let utc = TimeZone(identifier: "UTC")!
     /// Lundi 2027-01-04 00:00 UTC.
@@ -13,7 +13,7 @@ import Testing
     func ms(_ d: Date) -> Int64 { Int64((d.timeIntervalSince1970 * 1000).rounded()) }
     func at(_ hours: Double) -> Date { day0.addingTimeInterval(hours * 3_600) }
 
-    /// Un point par heure de 9 h à 18 h, rien la nuit : deux journées relevées toutes les 30 min.
+    /// One point per hour from 9:00 to 18:00, nothing at night: two days read every 30 min.
     func workingDays(_ days: Int, from used: Double = 0) -> [QuotaReading] {
         var out: [QuotaReading] = []
         var u = used
@@ -31,21 +31,21 @@ import Testing
         #expect(abs(r.perHour[10] - 1) < 1e-9)
         #expect(abs(r.perHour[17] - 1) < 1e-9)
         #expect(r.perHour[3] == 0 && r.perHour[18] == 0 && r.perHour[8] == 0)
-        // Le lendemain : 3 points de 8 h à 12 h, et 2 points atteints à 11 h.
+        // The next day: 3 points from 8:00 to 12:00, and 2 points reached at 11:00.
         #expect(abs(r.use(from: at(56), to: at(60)) - 3) < 1e-9)
         #expect(r.date(reaching: 2, from: at(56), until: at(72)) == at(59))
         #expect(r.date(reaching: 50, from: at(56), until: at(72)) == nil)
-        // Moins d'une journée de relevés : pas de rythme.
+        // Less than a day of readings: no pace.
         #expect(QuotaRhythm.measured(Array(workingDays(2).prefix(40)), now: at(20), timeZone: utc) == nil)
     }
 
     @Test func aResetCountsFromZeroABlockedStretchDoesNotCountAndNoiseCountsOnce() throws {
         var readings: [QuotaReading] = []
-        // Un point par heure de 70 à 100 (30 h), bloqué 3 h à 100, remise à zéro, puis un point par heure.
+        // One point per hour from 70 to 100 (30 h), stuck 3 h at 100, reset, then one point per hour.
         for h in 0...30 { readings.append(QuotaReading(readAt: ms(at(Double(h))), utilization: 70 + Double(h), resetsAt: nil)) }
         for h in 31...33 { readings.append(QuotaReading(readAt: ms(at(Double(h))), utilization: 100, resetsAt: nil)) }
         for h in 34...40 { readings.append(QuotaReading(readAt: ms(at(Double(h))), utilization: Double(h - 34), resetsAt: nil)) }
-        // Bruit : une demi-baisse au milieu d'une heure ne compte pas en plus.
+        // Noise: a half drop in the middle of an hour does not count extra.
         readings.append(QuotaReading(readAt: ms(at(10.5)), utilization: 79.5, resetsAt: nil))
         let r = try #require(QuotaRhythm.measured(readings, now: at(40), timeZone: utc))
         for h in 0..<24 { #expect(abs(r.perHour[h] - 1) < 0.01, "heure \(h) : \(r.perHour[h])") }
@@ -55,35 +55,35 @@ import Testing
         var perHour = Array(repeating: 0.0, count: 24)
         for h in 9..<18 { perHour[h] = 2 }
         let rhythm = QuotaRhythm(perHour: perHour, timeZone: utc)
-        // Lundi 20 h, 50 % utilisés, réinitialisation jeudi 21 h : 18 points par jour ouvré.
+        // Monday 20:00, 50 % used, reset Thursday 21:00: 18 points per working day.
         let f = QuotaForecast(window: "seven_day", used: 50, observedAt: at(20), reset: at(93), rhythm: rhythm)
         let projected: Double = f.projectedUse ?? 0
         #expect(abs(projected - 104) < 1e-9, "50 + 18 × 3")
         #expect(f.runsOut)
-        // 50 restants : 18 mardi, 18 mercredi, les 14 derniers jeudi à 16 h.
+        // 50 left: 18 on Tuesday, 18 on Wednesday, the last 14 on Thursday at 16:00.
         #expect(f.projectedEnd == at(72 + 16))
-        // Tracée en droite du relevé (50 %) à l'épuisement (0 % jeudi 16 h) : 68 h, donc 25 points au bout de 34 h.
+        // Drawn as a straight line from the reading (50 %) to exhaustion (0 % Thursday 16:00): 68 h, so 25 points after 34 h.
         #expect(f.forecastRemaining(at: at(20)) == 50)
         #expect(abs((f.forecastRemaining(at: at(54)) ?? 0) - 25) < 1e-9)
         #expect(f.forecastRemaining(at: at(90)) == 0)
-        // Le démon envoie le rythme en tableau de 24 valeurs.
+        // The daemon sends the pace as an array of 24 values.
         let json = try #require(QuotaForecast(window: "seven_day", utilization: 50, resetsAt: ms(at(93)), readAt: ms(at(20)), rhythm: perHour))
         #expect(json.rhythm?.perHour == perHour)
         #expect(QuotaForecast(window: "seven_day", utilization: 50, resetsAt: ms(at(93)), readAt: ms(at(20)), rhythm: [1, 2])?.rhythm == nil)
     }
 
-    /// Le cas du 24/11 : 100 % utilisés mardi 16:53, remis à zéro à 17:28 sans que la date de réinitialisation (vendredi
-    /// 21:00) bouge, 6 % utilisés trois heures plus tard. La moyenne depuis l'ouverture nominale annonçait ~91 % à la
-    /// réinitialisation.
+    /// The 24/11 case: 100 % used Tuesday 16:53, reset at 17:28 without the reset date (Friday 21:00) moving,
+    /// 6 % used three hours later. The average since the nominal opening predicted ~91 % at the
+    /// reset.
     @Test func anEarlyResetRestartsTheCycleItsSteadyPaceAndItsCurve() throws {
-        let reset = at(7 * 24 + 21)            // lundi suivant 21:00 : la fenêtre s'ouvre lundi 21:00
+        let reset = at(7 * 24 + 21)            // following Monday 21:00: the window opens Monday 21:00
         let r = ms(reset)
         var readings: [QuotaReading] = []
-        for h in stride(from: 21.0, through: 21 + 92, by: 1) {   // de 0 à 92 % en 92 h
+        for h in stride(from: 21.0, through: 21 + 92, by: 1) {   // from 0 to 92 % in 92 h
             readings.append(QuotaReading(readAt: ms(at(h)), utilization: h - 21, resetsAt: r))
         }
-        readings.append(QuotaReading(readAt: ms(at(114)), utilization: 100, resetsAt: r))   // vendredi 18:00, bloqué
-        readings.append(QuotaReading(readAt: ms(at(114.5)), utilization: 0, resetsAt: r))   // remise à zéro anticipée
+        readings.append(QuotaReading(readAt: ms(at(114)), utilization: 100, resetsAt: r))   // Friday 18:00, stuck
+        readings.append(QuotaReading(readAt: ms(at(114.5)), utilization: 0, resetsAt: r))   // early reset
         readings.append(QuotaReading(readAt: ms(at(117.5)), utilization: 6, resetsAt: r))
         let plain = QuotaForecast(window: "seven_day", used: 6, observedAt: at(117.5), reset: reset)
         #expect(!plain.runsOut, "l'ancienne projection : tout va bien")
@@ -103,12 +103,12 @@ import Testing
         let before = QuotaCurve.earlier(readings, forecast: f)
         #expect(before.first?.date == plain.start && before.last == QuotaSample(date: at(114), remaining: 0))
         #expect(QuotaCurve.earlier(readings, forecast: plain).isEmpty)
-        // Le curseur lit la courbe d'avant, et son rythme régulier, avant la remise.
+        // The cursor reads the earlier curve, and its steady pace, before the reset.
         let reading = QuotaCurve.reading(at: at(21 + 46), samples, earlier: before, forecast: f)
         #expect(reading.value == 54)
         #expect(abs(reading.ideal - 100 * (1 - 46.0 / 168)) < 1e-9)
 
-        // Le démon : rythme et remise sur la semaine, rien sur la fenêtre de 5 h.
+        // The daemon: pace and reset on the week, nothing on the 5 h window.
         let w = QuotaWindow(window: "seven_day", utilization: 6, resetsAt: r)
         let a = QuotaQueries.adaptation(w, readAt: ms(at(117.5)), history: readings, now: at(117.5))
         #expect(a.cycleStart == at(114))

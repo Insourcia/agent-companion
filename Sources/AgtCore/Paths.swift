@@ -1,25 +1,25 @@
 import Foundation
 
-/// Identifiants de l'app (spec §0, écart 98).
+/// App identifiers (spec §0, gap 98).
 public enum AgtIdentity {
     public static let bundleID = "app.agentcompanion"
     public static let daemonLabel = "\(bundleID).daemon"
     public static let daemonPlistName = "\(daemonLabel).plist"
     public static let version = "0.4.0"
 
-    /// Services du trousseau : un par famille de secrets, préfixé par l'identifiant de l'app.
+    /// Keychain services: one per family of secrets, prefixed with the app identifier.
     public static let keychainFamilies = ["espace", "llm", "destinations"]
     public static func keychainService(_ family: String, prefix: String = bundleID) -> String { "\(prefix).\(family)" }
 
-    /// Paquet `.app` qui contient cet exécutable (`…/Agent Companion.app/Contents/Helpers/agcod`), son numéro de
-    /// build (`CFBundleVersion`) et son identifiant, ou nil hors d'un paquet. Le démon les lit à son démarrage et rend
-    /// les deux premiers dans `daemon.status` : après une mise à jour, l'app voit qu'il tourne encore sur l'ancien
-    /// binaire (écart 97).
+    /// `.app` bundle that contains this executable (`…/Agent Companion.app/Contents/Helpers/agcod`), its build
+    /// number (`CFBundleVersion`) and its identifier, or nil outside a bundle. The daemon reads them at startup and
+    /// returns the first two in `daemon.status`: after an update, the app sees that it is still running the old
+    /// binary (gap 97).
     public static func enclosingApp(of executable: URL?) -> (path: String, build: String?, identifier: String?)? {
         var dir = executable?.resolvingSymlinksInPath().deletingLastPathComponent()
         while let d = dir, d.path != "/" {
             if d.pathExtension == "app" {
-                // Lecture directe : `Bundle(url:)` garde en cache un paquet remplacé depuis.
+                // Direct read: `Bundle(url:)` keeps a cached copy of a bundle that has since been replaced.
                 let plist = NSDictionary(contentsOf: d.appendingPathComponent("Contents/Info.plist"))
                 return (d.path, plist?["CFBundleVersion"] as? String, plist?["CFBundleIdentifier"] as? String)
             }
@@ -29,7 +29,7 @@ public enum AgtIdentity {
     }
 }
 
-/// Emplacements de l'app. `AGT_SUPPORT_DIR` remplace le dossier de données (tests, essais isolés).
+/// App locations. `AGT_SUPPORT_DIR` replaces the data folder (tests, isolated experiments).
 public struct AgtPaths: Sendable {
     public let supportDir: URL
 
@@ -48,15 +48,15 @@ public struct AgtPaths: Sendable {
     public var socket: URL { supportDir.appendingPathComponent("daemon.sock") }
     public var logsDir: URL { supportDir.appendingPathComponent("logs", isDirectory: true) }
     public var daemonLog: URL { logsDir.appendingPathComponent("agcod.log") }
-    /// cwd des sessions `claude -p` lancées par le moteur LLM : jamais ingéré (§7.4).
+    /// cwd of the `claude -p` sessions started by the LLM engine: never ingested (§7.4).
     public var llmRunsDir: URL { supportDir.appendingPathComponent("llm-runs", isDirectory: true) }
 
     public func backup(forVersion v: Int) -> URL {
         supportDir.appendingPathComponent("\(database.lastPathComponent).bak-\(v)")
     }
 
-    /// Copies d'avant migration présentes, de la plus récente à la plus ancienne (ordre des versions, pas des noms :
-    /// `bak-10` passe avant `bak-9`).
+    /// Pre-migration backups present, newest first (version order, not name order:
+    /// `bak-10` comes before `bak-9`).
     public func backups() -> [URL] {
         let prefix = "\(database.lastPathComponent).bak-"
         let names = (try? FileManager.default.contentsOfDirectory(atPath: supportDir.path)) ?? []
@@ -69,7 +69,7 @@ public struct AgtPaths: Sendable {
             .map { supportDir.appendingPathComponent($0.name) }
     }
 
-    /// Crée le dossier en 700 (spec §2).
+    /// Creates the folder with mode 700 (spec §2).
     public func ensureSupportDir() throws {
         let fm = FileManager.default
         for dir in [supportDir, logsDir, llmRunsDir] {
@@ -85,7 +85,7 @@ public struct AgtPaths: Sendable {
 }
 
 public extension URL {
-    /// Chemin normalisé : realpath quand il existe, sans « / » final.
+    /// Normalized path: realpath when it exists, without a trailing "/".
     var normalizedPath: String {
         var p = (path as NSString).standardizingPath
         if let r = realpath(p, nil) { p = String(cString: r); free(r) }
@@ -99,3 +99,17 @@ public func normalizeCwd(_ s: String) -> String {
 }
 
 public func nowMs() -> Int64 { Int64((Date().timeIntervalSince1970 * 1000).rounded()) }
+
+/// Files on disk renamed to English: the first read moves the file written by an earlier version
+/// to its new name, so nothing is lost and the old name disappears.
+public enum LegacyFile {
+    /// Moves `legacy` to `url` when `url` does not exist yet, then returns `url`.
+    @discardableResult
+    public static func adopt(_ legacy: URL, as url: URL) -> URL {
+        let fm = FileManager.default
+        if !fm.fileExists(atPath: url.path), fm.fileExists(atPath: legacy.path) {
+            try? fm.moveItem(at: legacy, to: url)
+        }
+        return url
+    }
+}

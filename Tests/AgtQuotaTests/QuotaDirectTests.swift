@@ -4,7 +4,7 @@ import Foundation
 import GRDB
 import Testing
 
-/// Relevé direct allumé par défaut (écart 86). Valeurs inventées.
+/// Direct reading on by default (gap 86). Made-up values.
 @Suite struct QuotaDirectTests {
     func pool() throws -> DatabasePool {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("agco-direct-\(UUID().uuidString)")

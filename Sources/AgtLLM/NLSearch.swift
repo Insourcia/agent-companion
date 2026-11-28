@@ -2,26 +2,26 @@ import AgtCore
 import Foundation
 import GRDB
 
-/// Recherche par le modèle : retrouver une session décrite en langage naturel (« la session où je configurais
-/// Reaper »). Tapée telle quelle, une phrase ne trouve rien dans l'index plein texte, ou seulement la session où on
-/// l'avait déjà demandée. Trois temps :
-/// 1. le modèle traduit la question en requêtes FTS (synonymes, français et anglais, identifiants, dates) ;
-/// 2. l'app les passe sur l'index (prompts et réponses), écarte les échos de recherche et classe les sessions ;
-/// 3. le modèle relit la trentaine de candidates (fiche et extraits) et rend les plus probables, avec une raison.
-/// Sans modèle joignable, la recherche se fait sur les mots de la question et le classement reste celui de l'index.
+/// Model-assisted search: find a session described in natural language ("the session where I was configuring
+/// Reaper"). Typed as is, a sentence finds nothing in the full-text index, or only the session where it was
+/// asked before. Three steps:
+/// 1. the model turns the question into FTS queries (synonyms, French and English, identifiers, dates);
+/// 2. the app runs them on the index (prompts and replies), drops search echoes and ranks the sessions;
+/// 3. the model rereads the thirty or so candidates (summary and excerpts) and returns the most likely, with a reason.
+/// With no reachable model, the search runs on the words of the question and the index ranking stays.
 public struct NLSearchOptions: Sendable {
     public var project: String?
     public var profile: String?
     public var since: Int64?
     public var until: Int64?
-    /// Sessions à écarter : celle d'où part la recherche, qui contient la question.
+    /// Sessions to leave out: the one the search starts from, which contains the question.
     public var exclude: [String] = []
-    /// Candidates relues par le modèle.
+    /// Candidates reread by the model.
     public var candidates = 30
-    /// Sessions rendues au plus.
+    /// Maximum number of sessions returned.
     public var limit = 5
-    public var trigger = "manuel"
-    /// Arrêt demandé par l'app (méthode `search.cancel`) : l'appel en cours est tué, la phase suivante ne part pas.
+    public var trigger = "manual"
+    /// Stop requested by the app (`search.cancel` method): the running call is killed, the next phase does not start.
     public var cancel: LLMCancel?
     public init() {}
 }
@@ -29,11 +29,11 @@ public struct NLSearchOptions: Sendable {
 public struct NLSearchHit: Codable, Sendable, Identifiable {
     public var id: String { session.id }
     public var session: SessionSummary
-    /// Ce qui correspond, selon le modèle ; nil quand le classement est celui de l'index.
+    /// What matches, according to the model; nil when the ranking is the index's.
     public var reason: String?
-    /// Le passage à ouvrir dans le transcript.
+    /// The passage to open in the transcript.
     public var excerpt: SearchHit?
-    /// Requêtes qui ont trouvé la session, et nombre de messages trouvés.
+    /// Queries that found the session, and number of messages found.
     public var matchedQueries: Int
     public var hitCount: Int
     public var resumeCommand: String?
@@ -45,16 +45,16 @@ public struct NLSearchResult: Codable, Sendable {
     public var since: Int64?
     public var until: Int64?
     public var project: String?
-    /// Vrai quand le modèle a trié les candidates.
+    /// True when the model sorted the candidates.
     public var ranked: Bool
     public var results: [NLSearchHit]
-    /// Autres sessions où les mots apparaissent, dans l'ordre de l'index.
+    /// Other sessions where the words appear, in index order.
     public var others: [NLSearchHit]
-    /// Ce qui s'est écarté du chemin normal (modèle injoignable, période élargie…).
+    /// What departed from the normal path (model unreachable, period widened…).
     public var notes: [String]
     public var runs: [Int64]
     public var candidateCount: Int
-    /// Messages écartés comme échos d'une recherche précédente.
+    /// Messages dropped as echoes of a previous search.
     public var echoesDropped: Int
     public var elapsedMs: Double
 }
@@ -79,20 +79,20 @@ public enum NLSearch {
         return dayFmt.string(from: Date(timeIntervalSince1970: Double(ms) / 1000))
     }
 
-    /// Minuit (heure locale) du jour `AAAA-MM-JJ`, en millisecondes.
+    /// Midnight (local time) of day `YYYY-MM-DD`, in milliseconds.
     static func parseDay(_ s: String?) -> Int64? {
         guard let s, let d = dayFmt.date(from: String(s.prefix(10))) else { return nil }
         return Int64(Calendar.current.startOfDay(for: d).timeIntervalSince1970 * 1000)
     }
 
-    // MARK: Entrées des deux phases
+    // MARK: Inputs of the two phases
 
     static func input(_ db: Database, job: LLMJob, prompt: Prompts.Prompt, maxChars: Int) throws -> LLMEngine.Input {
         let question = (job.params["question"]?.stringValue ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         guard !question.isEmpty else { throw LLMFailure(.configuration, "question attendue") }
         let today = todayFmt.string(from: Date())
         if job.params["phase"]?.stringValue == "tri" {
-            let tri = Prompts.rechercheTri
+            let ranking = Prompts.searchRanking
             var parts = ["QUESTION\n" + question, "AUJOURD'HUI\n" + today]
             let queries = job.params["requetes"]?.stringArray ?? []
             if !queries.isEmpty { parts.append("REQUÊTES PASSÉES SUR L'INDEX\n" + queries.map { "- \($0)" }.joined(separator: "\n")) }
@@ -114,11 +114,11 @@ public enum NLSearch {
                 if size > maxChars { truncated = true; break }
                 cards.append(c)
             }
-            guard !cards.isEmpty else { throw LLMFailure(.configuration, "aucune session candidate") }
+            guard !cards.isEmpty else { throw LLMFailure(.configuration, L("no candidate session")) }
             parts.append("SESSIONS CANDIDATES (\(cards.count)\(truncated ? " sur \(job.sessions.count), la liste a été coupée" : ""), dans l'ordre de l'index)\n\n"
                          + cards.joined(separator: "\n\n"))
             let kept = cards.compactMap { c in c.split(separator: "\n").first.map { String($0.dropFirst(4)) } }
-            return LLMEngine.Input(system: tri.text, user: parts.joined(separator: "\n\n"), promptVersion: tri.version, truncated: truncated,
+            return LLMEngine.Input(system: ranking.text, user: parts.joined(separator: "\n\n"), promptVersion: ranking.version, truncated: truncated,
                                    inputMessages: nil, inputLastTs: nil, sessions: kept, wantsJSON: true)
         }
         let projects = try Row.fetchAll(db, sql: """
@@ -131,37 +131,37 @@ public enum NLSearch {
                                inputMessages: nil, inputLastTs: nil, sessions: [], wantsJSON: true)
     }
 
-    /// Fiche d'une candidate : la fiche compacte des analyses sans le temps actif ni les comptes d'outils, coûteux
-    /// sur les grosses sessions et inutiles pour reconnaître un sujet.
+    /// Summary of a candidate: the compact analysis summary without active time or tool counts, costly
+    /// on large sessions and useless for recognizing a topic.
     static func card(_ db: Database, session id: String) throws -> String {
         guard let s = try Queries.summary(db, id: id) else { return "" }
         var out = ["### \(id)",
                    "titre : \(s.title) · projet : \(s.project ?? "—") · branche : \(s.gitBranch ?? "—")",
                    "période : \(day(s.startedAt)) → \(day(s.lastMessageAt)) · messages : \(s.messageCount) · état : \(s.state.rawValue)"]
-        if let r = try TaskContext.textValue(db, session: id, field: "resume") { out.append("résumé : \(oneLine(r, max: 500))") }
+        if let r = try TaskContext.textValue(db, session: id, field: "summary") { out.append("résumé : \(oneLine(r, max: 500))") }
         if let f = try TaskContext.prompts(db, session: id, first: true, limit: 1).first { out.append("premier prompt : \(f)") }
         if let l = try TaskContext.prompts(db, session: id, first: false, limit: 1).first { out.append("dernier prompt : \(l)") }
         return out.joined(separator: "\n")
     }
 
-    // MARK: Lecture des réponses
+    // MARK: Parsing the replies
 
-    /// Phase 1 : au plus huit requêtes distinctes, non vides ; dates et projet seulement s'ils sont lisibles.
+    /// Phase 1: at most eight distinct, non-empty queries; dates and project only if they can be parsed.
     static func parseQueries(_ o: [String: JSONValue]) throws -> JSONValue {
         var seen = Set<String>()
         let queries = (o["requetes"]?.stringArray ?? [])
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty && seen.insert(SearchEcho.fold($0)).inserted }
             .prefix(8)
-        guard !queries.isEmpty else { throw LLMFailure(.reponse, "aucune requête dans la réponse") }
+        guard !queries.isEmpty else { throw LLMFailure(.response, L("no query in the response")) }
         var out: [String: JSONValue] = ["requetes": .array(queries.map { .string($0) })]
         for k in ["depuis", "jusqu_a"] { if let v = o[k]?.stringValue, parseDay(v) != nil { out[k] = .string(String(v.prefix(10))) } }
         if let p = o["projet"]?.stringValue?.trimmingCharacters(in: .whitespaces), !p.isEmpty { out["projet"] = .string(p) }
         return .object(out)
     }
 
-    /// Phase 2 : seules les sessions reçues sont gardées (un identifiant abrégé d'au moins 8 caractères est complété),
-    /// sans doublon, cinq au plus. L'extrait désigné est remplacé par le message qu'il cite.
+    /// Phase 2: only the sessions received are kept (a shortened id of at least 8 characters is completed),
+    /// no duplicates, five at most. The designated excerpt is replaced by the message it quotes.
     static func parsePicks(_ o: [String: JSONValue], job: LLMJob, known: [String]) -> JSONValue {
         let excerpts = job.params["extraits"]?.objectValue ?? [:]
         var seen = Set<String>()
@@ -183,11 +183,11 @@ public enum NLSearch {
     }
 
     static func render(_ data: JSONValue) -> String {
-        var out = ["# Recherche : \(data["question"]?.stringValue ?? "")", ""]
+        var out = ["# " + L(format: "Search: %@", data["question"]?.stringValue ?? ""), ""]
         let queries = data["requetes"]?.stringArray ?? []
-        if !queries.isEmpty { out.append("Requêtes : " + queries.map { "`\($0)`" }.joined(separator: ", ")) }
+        if !queries.isEmpty { out.append(L("Queries: ") + queries.map { "`\($0)`" }.joined(separator: ", ")) }
         let picks = data["sessions"]?.arrayValue ?? []
-        if picks.isEmpty { out.append(""); out.append("Aucune session retenue.") }
+        if picks.isEmpty { out.append(""); out.append(L("No session selected.")) }
         for p in picks {
             out.append("")
             out.append("- `\(p["id"]?.stringValue ?? "?")` : \(p["raison"]?.stringValue ?? "")")
@@ -195,7 +195,7 @@ public enum NLSearch {
         return out.joined(separator: "\n")
     }
 
-    // MARK: Sans modèle
+    // MARK: Without a model
 
     static let stopwords: Set<String> = [
         "a", "au", "aux", "avec", "avais", "avait", "avons", "ce", "ces", "cette", "chercher", "cherche", "comment", "conversation",
@@ -206,8 +206,8 @@ public enum NLSearch {
         "the", "of", "to", "in", "and", "for", "with", "on", "is", "where", "that", "find",
     ]
 
-    /// Requêtes de repli : chaque mot significatif de la question seul, six au plus. Une session qui en contient
-    /// plusieurs passe devant.
+    /// Fallback queries: each meaningful word of the question on its own, six at most. A session that contains
+    /// several of them ranks higher.
     public static func fallbackQueries(_ question: String) -> [String] {
         var seen = Set<String>()
         let words = question.components(separatedBy: CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_.")).inverted)
@@ -229,14 +229,14 @@ public enum NLSearch {
         var score = 0.0
     }
 
-    /// Passe les requêtes sur l'index, écarte les échos et classe les sessions : d'abord le nombre de requêtes qui les
-    /// trouvent, puis leur nombre de messages trouvés (amorti), puis la dernière activité.
+    /// Runs the queries on the index, drops echoes and ranks the sessions: first by the number of queries that
+    /// find them, then by their number of messages found (damped), then by last activity.
     static func gather(_ db: Database, queries: [String], options o: NLSearchOptions, since: Int64?, until: Int64?, project: String?)
         throws -> (candidates: [Candidate], echoes: Int, invalid: [String]) {
         var byID: [String: Candidate] = [:]
         var invalid: [String] = []
         var opts = Queries.SearchOptions()
-        opts.kinds = ["prompt", "reponse"]
+        opts.kinds = ["prompt", "response"]
         opts.profile = o.profile
         opts.project = o.project
         opts.since = since
@@ -272,7 +272,7 @@ public enum NLSearch {
         return (out, echoes, invalid)
     }
 
-    /// Trois extraits au plus, de requêtes différentes d'abord (la plus précise en premier).
+    /// Three excerpts at most, from different queries first (the most precise first).
     static func excerpts(_ c: Candidate, max: Int = 3) -> [SearchHit] {
         var picked: [SearchHit] = []
         var used = Set<Int>()
@@ -285,7 +285,7 @@ public enum NLSearch {
 }
 
 extension LLMEngine {
-    /// Recherche par le modèle (voir `NLSearch`). Bloque le temps des deux appels : à lancer hors du fil principal.
+    /// Model-assisted search (see `NLSearch`). Blocks for the duration of both calls: run it off the main thread.
     public func searchNL(_ question: String, options o: NLSearchOptions = NLSearchOptions()) throws -> NLSearchResult {
         let t0 = Date()
         let q = question.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -293,8 +293,8 @@ extension LLMEngine {
         var notes: [String] = []
         var runs: [Int64] = []
 
-        // 1. Requêtes.
-        let first = try run(LLMJob(type: .recherche, sessions: [], trigger: o.trigger, params: ["phase": "requetes", "question": .string(q)]),
+        // 1. Queries.
+        let first = try run(LLMJob(type: .search, sessions: [], trigger: o.trigger, params: ["phase": "requetes", "question": .string(q)]),
                             cancel: o.cancel)
         runs.append(first.runID)
         try o.cancel?.check()
@@ -305,24 +305,24 @@ extension LLMEngine {
             queries = out["requetes"]?.stringArray ?? []
             if o.since == nil, o.until == nil {
                 since = NLSearch.parseDay(out["depuis"]?.stringValue)
-                // « jusqu'à » est exclu : le jour donné ne fait pas partie de la période.
+                // "jusqu'à" (until) is exclusive: the given day is not part of the period.
                 until = NLSearch.parseDay(out["jusqu_a"]?.stringValue)
             }
             project = o.project == nil ? out["projet"]?.stringValue : nil
         } else {
             queries = NLSearch.fallbackQueries(q)
-            notes.append("Le modèle n'a pas répondu (\(first.failure ?? "raison inconnue")) : recherche sur les mots de la question.")
+            notes.append(L(format: "The model did not answer (%@): searching the words of the question.", first.failure ?? L("unknown reason")))
         }
-        guard !queries.isEmpty else { throw LLMFailure(.configuration, "aucun mot à chercher dans la question") }
+        guard !queries.isEmpty else { throw LLMFailure(.configuration, L("no word to search for in the question")) }
 
         // 2. Index local.
         var g = try db.read { try NLSearch.gather($0, queries: queries, options: o, since: since, until: until, project: project) }
         if g.candidates.isEmpty, since != nil || until != nil, o.since == nil, o.until == nil {
-            notes.append("Rien dans la période comprise (\(NLSearch.day(since)) → \(NLSearch.day(until))) : recherche sur toute la base.")
+            notes.append(L(format: "Nothing in the period understood (%@ → %@): searching the whole database.", NLSearch.day(since), NLSearch.day(until)))
             since = nil; until = nil
             g = try db.read { try NLSearch.gather($0, queries: queries, options: o, since: nil, until: nil, project: project) }
         }
-        if !g.invalid.isEmpty { notes.append("Requêtes illisibles par l'index, ignorées : \(g.invalid.joined(separator: " · "))") }
+        if !g.invalid.isEmpty { notes.append(L(format: "Queries the index cannot read, ignored: %@", g.invalid.joined(separator: " · "))) }
         let pool = Array(g.candidates.prefix(o.candidates))
 
         func hit(_ c: NLSearch.Candidate, reason: String?, message: String?) throws -> NLSearchHit {
@@ -340,7 +340,7 @@ extension LLMEngine {
         }
         guard !pool.isEmpty else { return try finish(ranked: false, results: []) }
 
-        // 3. Tri par le modèle.
+        // 3. Sorting by the model.
         var excerpts: [String: JSONValue] = [:]
         for c in pool {
             excerpts[c.id] = .array(NLSearch.excerpts(c).map { (h: SearchHit) -> JSONValue in
@@ -348,13 +348,13 @@ extension LLMEngine {
                 return .object(["uuid": .string(h.messageUUID), "kind": .string(h.kind), "ts": ts, "text": .string(oneLine(h.snippet, max: 300))])
             })
         }
-        let second = try run(LLMJob(type: .recherche, sessions: pool.map(\.id), trigger: o.trigger,
+        let second = try run(LLMJob(type: .search, sessions: pool.map(\.id), trigger: o.trigger,
                                     params: ["phase": "tri", "question": .string(q), "requetes": .array(queries.map { .string($0) }),
                                              "extraits": .object(excerpts)]), cancel: o.cancel)
         runs.append(second.runID)
         try o.cancel?.check()
         guard second.ok, let data = second.output else {
-            notes.append("Le tri par le modèle a échoué (\(second.failure ?? "raison inconnue")) : classement de l'index.")
+            notes.append(L(format: "Sorting by the model failed (%@): index ranking.", second.failure ?? L("unknown reason")))
             return try finish(ranked: false, results: try pool.prefix(o.limit).map { try hit($0, reason: nil, message: nil) })
         }
         let byID = Dictionary(uniqueKeysWithValues: pool.map { ($0.id, $0) })
@@ -362,7 +362,7 @@ extension LLMEngine {
             guard let id = p["id"]?.stringValue, let c = byID[id] else { return nil }
             return try hit(c, reason: p["raison"]?.stringValue, message: p["message"]?.stringValue)
         }
-        if results.isEmpty { notes.append("Le modèle n'a retenu aucune des \(pool.count) candidates : voici celles où les mots apparaissent.") }
+        if results.isEmpty { notes.append(L(format: "The model kept none of the %lld candidates: here are those where the words appear.", pool.count)) }
         return try finish(ranked: true, results: results)
     }
 }

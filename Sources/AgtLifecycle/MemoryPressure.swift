@@ -2,23 +2,27 @@ import AgtCore
 import AgtLive
 import Foundation
 
-/// Pression mémoire continue, de 0 à 1, pour l'hibernation adaptative (écart 93).
+/// Continuous memory pressure, from 0 to 1, for adaptive hibernation (gap 93).
 ///
-/// La source est la mémoire libre selon macOS (`kern.memorystatus_level`, le pourcentage qu'affiche
-/// `memory_pressure`) : à 0 au-dessus du seuil de calme de la réactivité choisie, à 1 sous son seuil plein,
-/// linéaire entre les deux. Une alerte de macOS la porte à 0,5 au moins, une alerte critique à 1.
-/// La valeur retenue est la moyenne des relevés des 5 dernières minutes, pour qu'un pic passager (une
-/// compilation) ne fasse rien endormir ; une alerte critique compte tout de suite.
+/// The source is free memory as reported by macOS (`kern.memorystatus_level`, the percentage shown by
+/// `memory_pressure`): 0 above the calm threshold of the chosen responsiveness, 1 below its full threshold,
+/// linear in between. A macOS warning raises it to at least 0.5, a critical alert to 1.
+/// The value used is the average of the samples of the last 5 minutes, so that a passing spike (a
+/// build) puts nothing to sleep; a critical alert counts right away.
 public enum MemoryPressure {
     public enum Sensitivity: String, CaseIterable, Codable, Sendable {
-        case douce, normale, forte
-        /// Mémoire libre (%) au-dessus de laquelle la pression est nulle.
-        public var calm: Double { switch self { case .douce: 35; case .normale: 50; case .forte: 65 } }
-        /// Mémoire libre (%) sous laquelle la pression est pleine.
-        public var full: Double { switch self { case .douce: 10; case .normale: 15; case .forte: 25 } }
+        case gentle, normal, strong
+        /// A value typed by hand, French names from before v27 included.
+        public init?(parsing s: String) {
+            self.init(rawValue: ["douce": "gentle", "normale": "normal", "forte": "strong"][s] ?? s)
+        }
+        /// Free memory (%) above which the pressure is zero.
+        public var calm: Double { switch self { case .gentle: 35; case .normal: 50; case .strong: 65 } }
+        /// Free memory (%) below which the pressure is full.
+        public var full: Double { switch self { case .gentle: 10; case .normal: 15; case .strong: 25 } }
     }
 
-    /// Pression d'un relevé.
+    /// Pressure of one sample.
     public static func instant(freePct: Int?, level: Int, sensitivity: Sensitivity) -> Double {
         if level >= 4 { return 1 }
         var p = 0.0
@@ -27,9 +31,9 @@ public enum MemoryPressure {
         return level >= 2 ? max(p, 0.5) : p
     }
 
-    /// Effet d'une pression `p` sur une passe. Au calme (p = 0), les réglages tels quels ; sous pression pleine :
-    /// le délai d'inactivité descend à `floorMinutes` (de façon géométrique : 2 h → 1 h 05 → 30 min), le budget
-    /// à 40 % du sien, les sessions récentes protégées à `keepFloor`, l'intervalle des passes à 20 % (2 min au moins).
+    /// Effect of a pressure `p` on a pass. When calm (p = 0), the settings as is; under full pressure:
+    /// the idle delay goes down to `floorMinutes` (geometrically: 2 h → 1 h 05 → 30 min), the budget
+    /// to 40 % of its value, the protected recent sessions to `keepFloor`, the pass interval to 20 % (2 min at least).
     public struct Effect: Codable, Sendable, Equatable {
         public var thresholdHours: Double
         public var budgetFactor: Double
@@ -47,7 +51,7 @@ public enum MemoryPressure {
                       intervalMinutes: max(2, intervalMinutes * (1 - 0.8 * p)))
     }
 
-    /// Relevés de la dernière fenêtre, gardés par le démon (rien n'est écrit : la vue Performance a les siens).
+    /// Samples of the last window, kept by the daemon (nothing is written: the Performance view has its own).
     public final class Gauge: @unchecked Sendable {
         public struct Sample: Codable, Sendable {
             public var at: Int64
@@ -57,7 +61,7 @@ public enum MemoryPressure {
         public static let window: Int64 = 5 * 60_000
         private var samples: [Sample] = []
         private let lock = NSLock()
-        /// Lecture de macOS, remplaçable dans les tests.
+        /// Reading from macOS, replaceable in tests.
         public var reader: () -> (freePct: Int?, level: Int) = { SystemStats.pressure() }
 
         public init() {}
@@ -72,7 +76,7 @@ public enum MemoryPressure {
             return s
         }
 
-        /// Pression lissée et dernier relevé. Sans relevé dans la fenêtre, en prend un.
+        /// Smoothed pressure and last sample. With no sample in the window, takes one.
         public func reading(_ sensitivity: Sensitivity, now: Int64 = nowMs()) -> (pressure: Double, latest: Sample) {
             lock.lock()
             var recent = samples.filter { $0.at >= now - Self.window }

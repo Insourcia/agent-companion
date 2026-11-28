@@ -2,24 +2,24 @@ import CryptoKit
 import Foundation
 import GRDB
 
-/// Équipe, étape 1 « observer » : une carte
-/// par session vivante des dépôts suivis part dans un seau clé-valeur du bus d'équipe ; chaque Mac rapproche les
-/// cartes des collègues de ses propres sessions et note les rapprochements, sans rien afficher.
+/// Team, step 1 "observe": one card
+/// per live session of the tracked repositories goes into a key-value bucket on the team bus; each Mac matches
+/// colleagues' cards against its own sessions and records the matches, without displaying anything.
 ///
-/// La carte ne porte que ce que l'équipe a accepté de partager : dépôt (URL du remote normalisée), branche, titre,
-/// résumé de deux phrases, étiquettes, fichiers modifiés (relatifs au dépôt), ticket, état. Jamais de transcript :
-/// pas de prompt, pas de sortie d'outil. Les textes passent par `Outbound.clean` (blocs privés et système retirés, secrets masqués).
+/// The card carries only what the team agreed to share: repository (normalized remote URL), branch, title,
+/// two-sentence summary, tags, modified files (relative to the repository), ticket, status. Never any transcript:
+/// no prompt, no tool output. Texts go through `Outbound.clean` (private and system blocks removed, secrets masked).
 public struct TeamSettings: Codable, Sendable, Equatable {
-    /// Désactivé par défaut : rien ne part tant que ce réglage n'est pas mis.
+    /// Disabled by default: nothing goes out until this setting is on.
     public var enabled = false
-    /// Nom montré aux collègues.
+    /// Name shown to colleagues.
     public var name = ""
-    /// Règles de dépôts ajoutées sur ce Mac (`TeamRules` : URL de dépôt ou espace de noms), en plus de celles de
-    /// l'espace (`TeamSpace.repos`). Avant les espaces, c'était la seule liste ; elle reste valable telle quelle.
+    /// Repository rules added on this Mac (`TeamRules`: repository URL or namespace), on top of those of
+    /// the space (`TeamSpace.repos`). Before spaces, this was the only list; it remains valid as is.
     public var repos: [String] = []
-    /// Bus qui porte le seau (`equipe`, `local`…). Vide : le premier bus d'équipe activé.
+    /// Bus that carries the bucket (`equipe`, `local`…). Empty: the first enabled team bus.
     public var bus: String?
-    /// Sessions « discrètes » : leur carte n'est pas publiée et elles ne sont pas rapprochées.
+    /// "Discreet" sessions: their card is not published and they are not matched.
     public var discreet: [String] = []
 
     public init() {}
@@ -27,7 +27,7 @@ public struct TeamSettings: Codable, Sendable, Equatable {
     public static let enabledKey = "team.enabled", nameKey = "team.name", reposKey = "team.repos"
     public static let busKey = "team.bus", discreetKey = "team.discreet"
 
-    /// Lit les réglages `team.*` (valeurs JSON de la table `settings`, comme les autres réglages).
+    /// Reads the `team.*` settings (JSON values of the `settings` table, like the other settings).
     public static func load(_ db: Database) throws -> TeamSettings {
         var s = TeamSettings()
         func value<T: Decodable>(_ key: String, _ t: T.Type) throws -> T? {
@@ -43,7 +43,7 @@ public struct TeamSettings: Codable, Sendable, Equatable {
     }
 }
 
-/// Avancement d'une liste de tâches sur une carte d'équipe : des compteurs et la tâche en cours, pas la liste.
+/// Progress of a task list on a team card: counters and the task in progress, not the list.
 public struct TeamTasks: Codable, Sendable, Equatable {
     public var done: Int
     public var total: Int
@@ -51,32 +51,32 @@ public struct TeamTasks: Codable, Sendable, Equatable {
     public init(done: Int, total: Int, current: String?) { self.done = done; self.total = total; self.current = current }
 }
 
-/// Carte d'une session, telle qu'elle est écrite dans le seau sous la clé `<personne>.<session>`.
+/// Card of a session, as written to the bucket under the key `<person>.<session>`.
 public struct TeamCard: Codable, Sendable, Equatable {
     public static let currentVersion = 1
     public var v: Int
-    /// Identité sur le bus (`BUS_ID`), en clé de seau : c'est aussi ce qui reconnaît ses propres cartes.
+    /// Identity on the bus (`BUS_ID`), as a bucket key: it is also what recognizes one's own cards.
     public var person: String
-    /// Nom affiché (réglage `team.name`).
+    /// Display name (`team.name` setting).
     public var name: String
     public var session: String
-    /// URL du remote normalisée (`gitlab.com/acme/app`).
+    /// Normalized remote URL (`gitlab.com/acme/app`).
     public var repo: String
     public var branch: String?
     public var title: String?
     public var summary: String?
     public var tags: [String]
-    /// Fichiers modifiés ou écrits, relatifs au dépôt, les plus récents d'abord.
+    /// Files modified or written, relative to the repository, most recent first.
     public var files: [String]
-    /// `cu:<id>` (ClickUp), `mr:<n>`, `issue:<n>` (GitLab, propres au dépôt).
+    /// `cu:<id>` (ClickUp), `mr:<n>`, `issue:<n>` (GitLab, specific to the repository).
     public var tickets: [String]
     /// `vivante`, `inactive`, `endormie`, `arretee`.
     public var state: String
-    /// Dernière activité, arrondie aux cinq minutes : l'état présent, pas un relevé d'heures.
+    /// Last activity, rounded to five minutes: the current state, not a timesheet.
     public var lastActivity: Int64?
     public var updatedAt: Int64
-    /// Avancement de la liste de tâches native (« 3/7 faites, en cours : X »). Champ facultatif : une carte d'une
-    /// version de l'app qui ne le connaît pas se lit toujours, et l'inverse.
+    /// Progress of the native task list ("3/7 done, in progress: X"). Optional field: a card from an
+    /// app version that does not know it still decodes, and vice versa.
     public var tasks: TeamTasks?
 
     public init(v: Int = TeamCard.currentVersion, person: String, name: String, session: String, repo: String, branch: String?,
@@ -89,13 +89,13 @@ public struct TeamCard: Codable, Sendable, Equatable {
 
     public var key: String { Self.key(person: person, session: session) }
 
-    /// Clé du seau : `<personne>.<session>`, réduite aux caractères qu'accepte JetStream KV.
+    /// Bucket key: `<person>.<session>`, reduced to the characters JetStream KV accepts.
     public static func key(person: String, session: String) -> String {
         "\(keyPart(person)).\(keyPart(session))"
     }
 
-    /// Accents retirés (`Élodie` → `elodie`), et jamais de `_` en tête : ce préfixe est réservé aux clés de
-    /// l'espace (`TeamKeys`), une carte dont la clé commencerait par `_` serait ignorée de tous.
+    /// Accents removed (`Élodie` → `elodie`), and never a leading `_`: that prefix is reserved for the space's
+    /// keys (`TeamKeys`), a card whose key started with `_` would be ignored by everyone.
     public static func keyPart(_ s: String) -> String {
         let allowed = Set("abcdefghijklmnopqrstuvwxyz0123456789_-")
         let folded = s.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "en_US_POSIX")).lowercased()
@@ -104,8 +104,8 @@ public struct TeamCard: Codable, Sendable, Equatable {
         return out.hasPrefix("_") ? "m" + out : out
     }
 
-    /// Empreinte de ce qui mérite une nouvelle publication : la date de mise à jour et la dernière activité
-    /// en sont exclues, sinon une session active republierait à chaque minute pour rien.
+    /// Fingerprint of what warrants a new publication: the update date and the last activity
+    /// are left out, otherwise an active session would republish every minute for nothing.
     public var contentHash: String {
         var c = self
         c.updatedAt = 0
@@ -122,15 +122,15 @@ public struct TeamCard: Codable, Sendable, Equatable {
         return try e.encode(self)
     }
 
-    /// Carte lue dans le seau ; nil si elle n'est pas d'un format connu (version future, valeur étrangère).
+    /// Card read from the bucket; nil if it is not in a known format (future version, foreign value).
     public static func decode(_ text: String) -> TeamCard? {
         guard let c = try? JSONDecoder().decode(TeamCard.self, from: Data(text.utf8)), c.v == currentVersion, !c.session.isEmpty else { return nil }
         return c
     }
 }
 
-/// Dépôt d'une session : racine locale (pour rendre les chemins relatifs), remote normalisé, branche courante,
-/// et les worktrees liés du dépôt (une session lancée dans un dossier modifie souvent les fichiers d'un autre worktree).
+/// Repository of a session: local root (to make paths relative), normalized remote, current branch,
+/// and the repository's linked worktrees (a session started in one folder often modifies files of another worktree).
 public struct TeamRepoInfo: Sendable, Equatable {
     public var root: String
     public var remote: String
@@ -140,12 +140,12 @@ public struct TeamRepoInfo: Sendable, Equatable {
         self.root = root; self.remote = remote; self.branch = branch; self.worktrees = worktrees
     }
 
-    /// Worktree lié qui contient ce fichier (le plus profond), ou nil.
+    /// Linked worktree that contains this file (the deepest one), or nil.
     public func worktree(of path: String) -> TeamWorktree? {
         worktrees.filter { path.hasPrefix(Self.slash($0.path)) }.max { $0.path.count < $1.path.count }
     }
 
-    /// Chemin relatif au worktree du fichier s'il en a un, sinon à la racine ; nil hors du dépôt.
+    /// Path relative to the file's worktree if it has one, otherwise to the root; nil outside the repository.
     public func relative(_ path: String) -> String? {
         if let w = worktree(of: path), w.path != root, let rel = TeamRepo.relative(path, root: w.path) { return rel }
         return TeamRepo.relative(path, root: root)
@@ -154,13 +154,13 @@ public struct TeamRepoInfo: Sendable, Equatable {
     static func slash(_ p: String) -> String { p.hasSuffix("/") ? p : p + "/" }
 }
 
-/// Worktree d'un dépôt (`worktree list --porcelain`) : son dossier et sa branche (nil si détaché).
+/// Worktree of a repository (`worktree list --porcelain`): its folder and its branch (nil if detached).
 public struct TeamWorktree: Sendable, Equatable {
     public var path: String
     public var branch: String?
     public init(path: String, branch: String?) { self.path = path; self.branch = branch }
 
-    /// Lit la sortie de `worktree list --porcelain`. L'entrée du dépôt nu lui-même (`bare`) n'est pas un worktree.
+    /// Reads the output of `worktree list --porcelain`. The entry for the bare repository itself (`bare`) is not a worktree.
     public static func parse(_ porcelain: String) -> [TeamWorktree] {
         var out: [TeamWorktree] = []
         for block in porcelain.components(separatedBy: "\n\n") {
@@ -182,8 +182,8 @@ public struct TeamWorktree: Sendable, Equatable {
 }
 
 public enum TeamRepo {
-    /// URL de remote ramenée à `hôte/chemin`, sans schéma, identifiants, port, `.git` ni casse sur l'hôte :
-    /// `git@gitlab.com:acme/app.git` et `https://jeton@gitlab.com/acme/app` donnent `gitlab.com/acme/app`.
+    /// Remote URL reduced to `host/path`, without scheme, credentials, port, `.git` or case on the host:
+    /// `git@gitlab.com:acme/app.git` and `https://jeton@gitlab.com/acme/app` both give `gitlab.com/acme/app`.
     public static func normalize(_ raw: String) -> String? {
         var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !s.isEmpty else { return nil }
@@ -194,11 +194,11 @@ public enum TeamRepo {
             host = String(s[..<slash])
             path = String(s[slash...])
         } else if let colon = s.firstIndex(of: ":"), !s[..<colon].contains("/") {
-            // Forme scp : `git@hôte:chemin`.
+            // scp form: `git@host:path`.
             host = String(s[..<colon])
             path = String(s[s.index(after: colon)...])
         } else {
-            // Déjà normalisée (`hôte/chemin`), ou chemin local : gardée telle quelle si elle a un hôte.
+            // Already normalized (`host/path`), or a local path: kept as is if it has a host.
             let parts = s.split(separator: "/", maxSplits: 1)
             guard parts.count == 2, parts[0].contains(".") else { return nil }
             host = String(parts[0]); path = "/" + parts[1]
@@ -213,8 +213,8 @@ public enum TeamRepo {
         return "\(host)/\(path)"
     }
 
-    /// Chemin relatif au dépôt, ou nil hors du dépôt (un fichier hors dépôt ne quitte pas le Mac).
-    /// Un fichier d'un worktree de Claude Code (`.claude/worktrees/<nom>/…`) est ramené à son chemin dans le dépôt.
+    /// Path relative to the repository, or nil outside it (a file outside the repository never leaves the Mac).
+    /// A file in a Claude Code worktree (`.claude/worktrees/<name>/…`) is mapped back to its path in the repository.
     public static func relative(_ path: String, root: String) -> String? {
         let r = root.hasSuffix("/") ? String(root.dropLast()) : root
         guard !r.isEmpty, path.hasPrefix(r + "/") else { return nil }
@@ -231,10 +231,10 @@ public enum TeamTickets {
         (try! NSRegularExpression(pattern: #"/-/merge_requests/(\d+)"#), "mr"),
         (try! NSRegularExpression(pattern: #"/-/issues/(\d+)"#), "issue"),
     ]
-    /// Branche créée depuis un ticket GitLab : `123-titre` ou `feat/123-titre`.
+    /// Branch created from a GitLab issue: `123-title` or `feat/123-title`.
     nonisolated(unsafe) private static let issueBranch = try! NSRegularExpression(pattern: #"(?:^|/)(\d{1,6})-[a-z]"#, options: [.caseInsensitive])
 
-    /// Tickets repérés dans la branche et le premier prompt. Le prompt n'est lu que pour ça : il ne part pas.
+    /// Tickets found in the branch and the first prompt. The prompt is read only for this: it is not sent.
     public static func extract(branch: String?, prompt: String?) -> [String] {
         var out: [String] = []
         func add(_ t: String) { if !out.contains(t) { out.append(t) } }
@@ -254,7 +254,7 @@ public enum TeamTickets {
     }
 }
 
-/// Ce qu'il faut d'une session pour bâtir sa carte, tiré de la base.
+/// What is needed from a session to build its card, taken from the database.
 public struct TeamCardInput: Sendable, Equatable {
     public var session: String
     public var title: String?
@@ -267,13 +267,13 @@ public struct TeamCardInput: Sendable, Equatable {
     public var firstPrompt: String?
     public var summary: String?
     public var tags: String?
-    /// Fichiers modifiés ou écrits (chemins absolus), les plus récents d'abord.
+    /// Files modified or written (absolute paths), most recent first.
     public var files: [String]
-    /// Liste de tâches native de la session.
+    /// Native task list of the session.
     public var tasks: TaskListSummary? = nil
-    /// Dossier du processus vivant d'abord, sinon celui de la session, sinon celui du projet.
+    /// Folder of the live process first, otherwise the session's, otherwise the project's.
     public var cwd: String?
-    /// Les autres dossiers connus de la session, essayés si `cwd` n'est pas dans un dépôt.
+    /// The session's other known folders, tried if `cwd` is not in a repository.
     public var fallbackCwds: [String]
 
     public init(session: String, title: String?, titleOrigin: TextOrigin, state: SessionState, lastMessageAt: Int64?, sleptAt: Int64?,
@@ -284,7 +284,7 @@ public struct TeamCardInput: Sendable, Equatable {
         self.tags = tags; self.files = files; self.cwd = cwd; self.fallbackCwds = fallbackCwds
     }
 
-    /// Dossiers à essayer pour trouver le dépôt, dans l'ordre, sans doublon.
+    /// Folders to try to find the repository, in order, without duplicates.
     public var cwds: [String] {
         var out: [String] = []
         for c in [cwd].compactMap({ $0 }) + fallbackCwds where !c.isEmpty && !out.contains(c) { out.append(c) }
@@ -293,28 +293,28 @@ public struct TeamCardInput: Sendable, Equatable {
 }
 
 public enum TeamCards {
-    /// Une session arrêtée ou endormie garde sa carte tant que sa dernière activité (ou son endormissement)
-    /// date de moins de 12 h : c'est le « récemment ». Au-delà, la carte est retirée du seau.
+    /// A stopped or sleeping session keeps its card as long as its last activity (or falling asleep)
+    /// is less than 12 h old: that is the "recently". Beyond that, the card is removed from the bucket.
     public static let recentMs: Int64 = 12 * 3_600_000
-    /// TTL du seau : une carte que plus personne ne rafraîchit (démon arrêté, Mac éteint) disparaît seule.
+    /// Bucket TTL: a card nobody refreshes any more (daemon stopped, Mac off) disappears on its own.
     public static let bucketTTLHours = 72
-    /// Republication d'une carte inchangée, pour qu'elle reste loin du TTL et que l'état reste juste.
+    /// Republication of an unchanged card, so it stays well clear of the TTL and the status stays accurate.
     public static let refreshMs: Int64 = 6 * 3_600_000
-    /// Au plus une publication par minute et par session.
+    /// At most one publication per minute per session.
     public static let minIntervalMs: Int64 = 60_000
-    /// Carte d'un collègue ignorée si elle n'a pas été republiée depuis 12 h (son démon ne tourne plus).
+    /// A colleague's card is ignored if it has not been republished for 12 h (their daemon is no longer running).
     public static let staleMs: Int64 = 12 * 3_600_000
     static let maxFiles = 40, maxTags = 6, maxSummary = 320, maxTitle = 160
 
-    /// La carte de cette session doit-elle être dans le seau ?
+    /// Should this session's card be in the bucket?
     public static func eligible(_ i: TeamCardInput, now: Int64) -> Bool {
-        if i.deleted || i.state == .archivee { return false }
+        if i.deleted || i.state == .archived { return false }
         if i.state.isLive { return true }
         let last = max(i.lastMessageAt ?? 0, i.sleptAt ?? 0)
         return last >= now - recentMs
     }
 
-    /// Les deux premières phrases, coupées à `maxSummary` caractères.
+    /// The first two sentences, cut at `maxSummary` characters.
     public static func twoSentences(_ text: String) -> String {
         let t = oneLine(text, max: 2_000)
         var out = "", count = 0
@@ -334,8 +334,8 @@ public enum TeamCards {
         return out
     }
 
-    /// Bâtit la carte. Le titre tiré du premier prompt n'est pas repris (c'est du transcript), seulement un titre
-    /// donné par l'utilisateur, par Claude Code ou par l'app.
+    /// Builds the card. The title derived from the first prompt is not used (it is transcript), only a title
+    /// given by the user, by Claude Code or by the app.
     public static func build(_ i: TeamCardInput, repo: TeamRepoInfo, person: String, name: String, now: Int64,
                              home: String = NSHomeDirectory()) -> TeamCard {
         func clean(_ s: String?, max: Int) -> String? {
@@ -343,7 +343,7 @@ public enum TeamCards {
             let r = oneLine(Outbound.clean(s, home: home), max: max)
             return r.isEmpty ? nil : r
         }
-        let title = [.utilisateur, .claude, .genere].contains(i.titleOrigin) ? clean(i.title, max: maxTitle) : nil
+        let title = [.user, .claude, .generated].contains(i.titleOrigin) ? clean(i.title, max: maxTitle) : nil
         let summary = i.summary.map { twoSentences(Outbound.clean($0, home: home)) }.flatMap { $0.isEmpty ? nil : $0 }
         let tags = (i.tags ?? "").split(separator: ",").map { Outbound.clean($0.trimmingCharacters(in: .whitespaces).lowercased(), home: home) }
             .filter { !$0.isEmpty }
@@ -354,9 +354,9 @@ public enum TeamCards {
             if r.count <= 200, !files.contains(r) { files.append(r) }
             if files.count == maxFiles { break }
         }
-        // Branche : celle du worktree lié où la session a modifié un fichier en dernier (une session lancée à la
-        // racine d'un dépôt nu travaille dans un de ses worktrees), sinon celle que Claude Code a notée, sinon celle
-        // du dossier.
+        // Branch: that of the linked worktree where the session last modified a file (a session started at the
+        // root of a bare repository works in one of its worktrees), otherwise the one Claude Code recorded, otherwise
+        // the folder's.
         let worktreeBranch = i.files.lazy.compactMap { repo.worktree(of: $0) }.first.flatMap { $0.path == repo.root ? nil : $0.branch }
         let noted = i.gitBranch?.isEmpty == false ? i.gitBranch : nil
         let branch = (worktreeBranch ?? noted ?? repo.branch).map { Outbound.clean($0, home: home) }
@@ -368,8 +368,8 @@ public enum TeamCards {
                         tasks: i.tasks.map { TeamTasks(done: $0.done, total: $0.total, current: clean($0.current, max: maxTitle)) })
     }
 
-    /// Sessions qui ont ou pourraient avoir une carte : vivantes, ou actives ces dernières `recentMs`,
-    /// plus celles déjà publiées (pour retirer leur carte quand elles cessent d'être éligibles).
+    /// Sessions that have or could have a card: live, or active within the last `recentMs`,
+    /// plus those already published (to remove their card when they stop being eligible).
     public static func inputs(_ db: Database, now: Int64, alsoSessions: [String] = []) throws -> [TeamCardInput] {
         var ids = try String.fetchAll(db, sql: """
             SELECT s.id FROM sessions s
@@ -382,7 +382,7 @@ public enum TeamCards {
         var out: [TeamCardInput] = []
         for id in ids {
             guard let s = try Queries.summary(db, id: id) else {
-                out.append(TeamCardInput(session: id, title: nil, titleOrigin: .aucun, state: .archivee, lastMessageAt: nil, sleptAt: nil,
+                out.append(TeamCardInput(session: id, title: nil, titleOrigin: .missing, state: .archived, lastMessageAt: nil, sleptAt: nil,
                                          deleted: true, gitBranch: nil, firstPrompt: nil, summary: nil, tags: nil, files: [], cwd: nil))
                 continue
             }
@@ -392,12 +392,12 @@ public enum TeamCards {
                 FROM sessions s LEFT JOIN projects p ON p.id=s.project_id WHERE s.id=?
                 """, arguments: [id])
             let files = try String.fetchAll(db, sql: """
-                SELECT path FROM files_touched WHERE session_id=? AND op IN ('modification','ecriture')
+                SELECT path FROM files_touched WHERE session_id=? AND op IN ('edit','write')
                 GROUP BY path ORDER BY max(last_at) DESC LIMIT 80
                 """, arguments: [id])
-            let summary = try String.fetchOne(db, sql: "SELECT COALESCE(user_value, generated_value) FROM text_fields WHERE session_id=? AND field='resume'", arguments: [id])
-            let tags = try String.fetchOne(db, sql: "SELECT COALESCE(user_value, generated_value) FROM text_fields WHERE session_id=? AND field='etiquettes'", arguments: [id])
-            // Le dossier du processus vivant d'abord : celui noté pour la session peut être un worktree supprimé depuis.
+            let summary = try String.fetchOne(db, sql: "SELECT COALESCE(user_value, generated_value) FROM text_fields WHERE session_id=? AND field='summary'", arguments: [id])
+            let tags = try String.fetchOne(db, sql: "SELECT COALESCE(user_value, generated_value) FROM text_fields WHERE session_id=? AND field='tags'", arguments: [id])
+            // The live process's folder first: the one recorded for the session may be a worktree deleted since.
             let cwds = [row?["live_cwd"] as String?, s.cwd, row?["project_cwd"] as String?].compactMap { $0 }
             var input = TeamCardInput(session: id, title: s.title, titleOrigin: s.titleOrigin, state: s.state, lastMessageAt: s.lastMessageAt,
                                       sleptAt: s.sleptAt, deleted: (row?["deleted_at"] as Int64?) != nil, gitBranch: s.gitBranch,
@@ -410,7 +410,7 @@ public enum TeamCards {
     }
 }
 
-/// Décision de publication d'une carte, d'après ce qui a déjà été publié (`team_published`).
+/// Publication decision for a card, based on what has already been published (`team_published`).
 public enum TeamPublish: Equatable, Sendable {
     case put, keep, delete
 

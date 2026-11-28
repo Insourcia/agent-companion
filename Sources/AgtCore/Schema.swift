@@ -1,18 +1,18 @@
 import Foundation
 import GRDB
 
-/// Schéma de la base (spec §3). Chaque migration est versionnée ; la version du schéma est le nombre
-/// de migrations connues. Ne jamais modifier une migration publiée : en ajouter une.
+/// Database schema (spec §3). Each migration is versioned; the schema version is the number
+/// of known migrations. Never modify a published migration: add a new one.
 public enum AgtSchema {
-    public static let migrationIDs = ["v1-socle", "v2-ingestion", "v3-interface", "v4-moteur", "v5-bus", "v6-destinations", "v7-cache", "v8-comptes", "v9-comptes-vus", "v10-conso", "v11-salles", "v12-budget-salles", "v13-questions", "v14-reponses-bus", "v15-agregats", "v16-performance", "v17-pression", "v18-equipe", "v19-salles-collegues", "v20-attente", "v21-effort", "v22-sous-agents", "v23-taches", "v24-hooks", "v25-remise-bus", "v26-premier-message"]
+    public static let migrationIDs = ["v1-socle", "v2-ingestion", "v3-interface", "v4-moteur", "v5-bus", "v6-destinations", "v7-cache", "v8-comptes", "v9-comptes-vus", "v10-conso", "v11-salles", "v12-budget-salles", "v13-questions", "v14-reponses-bus", "v15-agregats", "v16-performance", "v17-pression", "v18-equipe", "v19-salles-collegues", "v20-attente", "v21-effort", "v22-sous-agents", "v23-taches", "v24-hooks", "v25-remise-bus", "v26-premier-message", "v27-english-values"]
     public static var version: Int { migrationIDs.count }
 
-    /// Tables d'état vivant, vidées au démarrage du démon (recalculées, jamais tenues pour vraies).
+    /// Live state tables, emptied when the daemon starts (recomputed, never taken as ground truth).
     public static let liveTables = ["live_processes"]
 
     public static var migrator: DatabaseMigrator { migrator(upTo: migrationIDs.count) }
 
-    /// Migrateur limité aux `n` premières migrations (tests de montée de version).
+    /// Migrator limited to the first `n` migrations (version upgrade tests).
     public static func migrator(upTo n: Int) -> DatabaseMigrator {
         var m = DatabaseMigrator()
         let all: [(String, String)] = [("v1-socle", v1)] + extraMigrations
@@ -22,18 +22,18 @@ public enum AgtSchema {
         return m
     }
 
-    /// Migrations suivantes, dans l'ordre ; leurs identifiants doivent figurer dans `migrationIDs`.
-    static let extraMigrations: [(String, String)] = [("v2-ingestion", v2), ("v3-interface", v3), ("v4-moteur", v4), ("v5-bus", v5), ("v6-destinations", v6), ("v7-cache", v7), ("v8-comptes", v8), ("v9-comptes-vus", v9), ("v10-conso", v10), ("v11-salles", v11), ("v12-budget-salles", v12), ("v13-questions", v13), ("v14-reponses-bus", v14), ("v15-agregats", v15), ("v16-performance", v16), ("v17-pression", v17), ("v18-equipe", v18), ("v19-salles-collegues", v19), ("v20-attente", v20), ("v21-effort", v21), ("v22-sous-agents", v22), ("v23-taches", v23), ("v24-hooks", v24), ("v25-remise-bus", v25), ("v26-premier-message", v26)]
+    /// Subsequent migrations, in order; their identifiers must appear in `migrationIDs`.
+    static let extraMigrations: [(String, String)] = [("v2-ingestion", v2), ("v3-interface", v3), ("v4-moteur", v4), ("v5-bus", v5), ("v6-destinations", v6), ("v7-cache", v7), ("v8-comptes", v8), ("v9-comptes-vus", v9), ("v10-conso", v10), ("v11-salles", v11), ("v12-budget-salles", v12), ("v13-questions", v13), ("v14-reponses-bus", v14), ("v15-agregats", v15), ("v16-performance", v16), ("v17-pression", v17), ("v18-equipe", v18), ("v19-salles-collegues", v19), ("v20-attente", v20), ("v21-effort", v21), ("v22-sous-agents", v22), ("v23-taches", v23), ("v24-hooks", v24), ("v25-remise-bus", v25), ("v26-premier-message", v26), ("v27-english-values", v27)]
 
-    /// Index couvrant des agrégats d'une session (`Ingester.updateAggregates`) : sans lui, chaque fin de fichier
-    /// relisait toutes les lignes de la session, texte compris (38 000 messages, une vingtaine de secondes à froid,
-    /// l'écrivain tenu pendant ce temps). ~20 Mo pour 264 000 messages.
+    /// Covering index for a session's aggregates (`Ingester.updateAggregates`): without it, each end of file
+    /// reread all of the session's rows, text included (38,000 messages, about twenty seconds cold,
+    /// with the writer held the whole time). ~20 MB for 264,000 messages.
     static let v15 = """
     CREATE INDEX messages_aggregates ON messages(session_id, subagent_id, type, is_meta, model, ts, tokens_in, tokens_out);
     """
 
-    /// Vue Performance : une mesure par minute de chaque session vivante et du Mac, gardée 7 jours
-    /// (`PerfSampler`). CPU en part d'un cœur sur la minute (100 = un cœur plein).
+    /// Performance view: one sample per minute of each live session and of the Mac, kept 7 days
+    /// (`PerfSampler`). CPU as a share of one core over the minute (100 = one full core).
     static let v16 = """
     CREATE TABLE perf_samples(
       at INTEGER NOT NULL, session_id TEXT NOT NULL, profile_id INTEGER,
@@ -45,20 +45,20 @@ public enum AgtSchema {
     );
     """
 
-    /// Pression mémoire de macOS à chaque relevé du Mac (écart 93) : mémoire libre en % (`kern.memorystatus_level`)
-    /// et niveau d'alerte (1, 2, 4). L'hibernation adaptative s'en sert, la vue Performance la trace.
+    /// macOS memory pressure at each Mac sample (gap 93): free memory in % (`kern.memorystatus_level`)
+    /// and alert level (1, 2, 4). Adaptive hibernation uses it, the Performance view plots it.
     static let v17 = """
     ALTER TABLE perf_system ADD COLUMN free_pct INTEGER;
     ALTER TABLE perf_system ADD COLUMN pressure_level INTEGER;
     """
 
-    /// Équipe, étape « observer » : rapprochements avec les sessions des
-    /// collègues (une ligne par paire, première et dernière fois vue : pas d'historique horaire), et cartes publiées
-    /// par ce Mac dans le seau, pour ne republier qu'au changement et retirer celles qui ne doivent plus y être.
-    /// v19 : salles entre collègues (`RoomRemote`). `room_invites` : invitations envoyées par ce Mac (hôte) ;
-    /// `room_guests` : invitations reçues (invité), avec la session choisie, le plafond et ce qui a été dépensé.
-    /// `ask_forks.scope` : une copie servie à une salle de collègue n'est jamais resservie à une autre question
-    /// (ni l'inverse) : la salle ne voit pas les questions privées posées à la session.
+    /// Team, "observe" step: matches with colleagues'
+    /// sessions (one row per pair, first and last time seen: no hourly history), and cards published
+    /// by this Mac in the bucket, to republish only on change and remove those that should no longer be there.
+    /// v19: rooms between colleagues (`RoomRemote`). `room_invites`: invitations sent by this Mac (host);
+    /// `room_guests`: invitations received (guest), with the chosen session, the cap and what has been spent.
+    /// `ask_forks.scope`: a copy served to a colleague's room is never reused for another question
+    /// (nor the reverse): the room does not see the private questions asked to the session.
     static let v19 = """
     CREATE TABLE room_invites(
       id TEXT PRIMARY KEY, room_id TEXT NOT NULL, bus TEXT NOT NULL, handle TEXT NOT NULL,
@@ -73,11 +73,11 @@ public enum AgtSchema {
     ALTER TABLE ask_forks ADD COLUMN scope TEXT;
     """
 
-    /// Conseil d'effort repris d'Agent Burn Custom (6c85e2e) : Claude Code note sur chaque réponse l'effort du tour
-    /// (`perTurnEffort`, sinon `effort` : low, medium, high, xhigh, max) et la part de réflexion de la sortie
-    /// (`usage.output_tokens_details.thinking_tokens`). NULL : réponse indexée avant cette version, ou écrite par
-    /// un Claude Code qui ne les notait pas. L'index couvrant de v10 les reprend, pour que les lectures de
-    /// consommation restent servies par l'index seul.
+    /// Effort advice taken from Agent Burn Custom (6c85e2e): Claude Code records on each response the turn's effort
+    /// (`perTurnEffort`, otherwise `effort`: low, medium, high, xhigh, max) and the thinking share of the output
+    /// (`usage.output_tokens_details.thinking_tokens`). NULL: response indexed before this version, or written by
+    /// a Claude Code version that did not record them. The v10 covering index includes them, so that usage
+    /// reads are still served by the index alone.
     static let v21 = """
     ALTER TABLE messages ADD COLUMN effort TEXT;
     ALTER TABLE messages ADD COLUMN thinking_tokens INTEGER;
@@ -86,8 +86,8 @@ public enum AgtSchema {
       WHERE tokens_in IS NOT NULL;
     """
 
-    /// Mutations de la liste de tâches native (`TaskCreate`, `TaskUpdate`, `TodoWrite`), une ou plusieurs par message,
-    /// rejouées dans l'ordre des messages par `TaskList` : elles suivent le message (réindexation, reprise).
+    /// Mutations of the native task list (`TaskCreate`, `TaskUpdate`, `TodoWrite`), one or more per message,
+    /// replayed in message order by `TaskList`: they follow the message (reindexing, resume).
     static let v23 = """
     CREATE TABLE task_ops(
       message_uuid TEXT NOT NULL, seq INTEGER NOT NULL,
@@ -97,9 +97,9 @@ public enum AgtSchema {
     ) WITHOUT ROWID;
     """
 
-    /// Rattachement d'un sous-agent à l'appel d'outil (`Task`, `Agent`) qui l'a lancé, et sa description.
-    /// `explicit` : lien lu dans le `.meta.json` ou sur la ligne (`parent_tool_use_id`) ; 0 : déduit du résultat
-    /// de l'appel côté session mère (« agentId: … ») ou de la chaîne `parentUuid`, remplacé par un lien explicite.
+    /// Link from a subagent to the tool call (`Task`, `Agent`) that launched it, and its description.
+    /// `explicit`: link read from the `.meta.json` or from the line (`parent_tool_use_id`); 0: inferred from the
+    /// call's result on the parent session's side ("agentId: …") or from the `parentUuid` chain, replaced by an explicit link.
     static let v22 = """
     CREATE TABLE subagent_links(
       session_id TEXT NOT NULL, subagent_id TEXT NOT NULL,
@@ -108,16 +108,16 @@ public enum AgtSchema {
     ) WITHOUT ROWID;
     """
 
-    /// Session qui attend l'utilisateur : ce que Claude Code écrit dans son registre (`status` = `waiting`,
-    /// `waitingFor` = `permission prompt`, `input needed`…) et depuis quand l'état a changé.
+    /// Session waiting for the user: what Claude Code writes in its registry (`status` = `waiting`,
+    /// `waitingFor` = `permission prompt`, `input needed`…) and since when the status has changed.
     static let v20 = """
     ALTER TABLE live_processes ADD COLUMN waiting_for TEXT;
     ALTER TABLE live_processes ADD COLUMN status_since INTEGER;
     """
 
-    /// Hooks de Claude Code (`agco hook`, `AgentHooks`) : ce qu'ils ont appris de chaque session (attente, fin de
-    /// tour, tâches de fond, échec, dernier passage au premier plan), gardé au redémarrage du démon pour que
-    /// l'hibernation respecte encore les tâches de fond. Et les messages de salle à remettre au tour suivant.
+    /// Claude Code hooks (`agco hook`, `AgentHooks`): what they learned about each session (waiting, end of
+    /// turn, background tasks, failure, last time brought to the front), kept across daemon restarts so that
+    /// hibernation still respects background tasks. And the room messages to deliver on the next turn.
     static let v24 = """
     CREATE TABLE session_hooks(
       session_id TEXT PRIMARY KEY, config_dir TEXT, pid INTEGER,
@@ -132,18 +132,213 @@ public enum AgtSchema {
     CREATE INDEX room_inbox_pending ON room_inbox(session_id, delivered_at);
     """
 
-    /// Messages de l'espace d'équipe remis à la session de leur fil, par la même file que les salles : `source`
-    /// distingue les deux pour l'en-tête du contexte remis.
+    /// Team space messages delivered to their thread's session, through the same queue as rooms: `source`
+    /// tells the two apart for the header of the delivered context.
     static let v25 = """
     ALTER TABLE room_inbox ADD COLUMN source TEXT NOT NULL DEFAULT 'salle';
     """
 
-    /// Message de l'espace d'équipe d'où vient une remise (`<bus>/<flux>/<séquence>`) : une session ne reçoit pas
-    /// deux fois le même, même quand il est arrivé par deux chemins (fil tenu, premier message réservé, diffusion).
+    /// Team space message a delivery comes from (`<bus>/<stream>/<sequence>`): a session does not receive
+    /// the same one twice, even when it arrived by two paths (held thread, reserved first message, broadcast).
     static let v26 = """
     ALTER TABLE room_inbox ADD COLUMN ref TEXT;
     CREATE UNIQUE INDEX room_inbox_ref ON room_inbox(session_id, ref) WHERE ref IS NOT NULL;
     """
+
+    /// Stored values in English (the project moved from French to English). Every value the code writes and
+    /// compares, local to this Mac, is renamed: CHECK constraints need a table rebuild (SQLite cannot alter one),
+    /// done the documented way (new table, copy, drop, rename, indexes again) with the same ids, so foreign keys,
+    /// `copy_uuids`, `messages.copy_id` and the `search_fts` index (external content keyed by `search_docs.rowid`)
+    /// stay valid. GRDB runs the migration with foreign keys off and checks them before committing.
+    /// Not renamed: what other Macs or the team space server read (Codable keys inside the settings JSON, bus
+    /// names, room markers), and the JSON keys the model writes (`titre`, `resume`… in the prompt files).
+    static let v27 = #"""
+    -- llm_runs: status, task type, trigger, the interrupted marker, and the same values inside the job JSON.
+    CREATE TABLE llm_runs_new(
+      id INTEGER PRIMARY KEY, task_type TEXT, session_id TEXT, provider TEXT, model TEXT,
+      prompt_version TEXT,
+      tokens_in INTEGER, tokens_out INTEGER, cost_usd REAL, duration_ms INTEGER,
+      status TEXT CHECK(status IN ('in_progress','ok','failed')), failure_reason TEXT,
+      fallback_of INTEGER REFERENCES llm_runs(id), trigger TEXT, started_at INTEGER, finished_at INTEGER,
+      job TEXT, input_messages INTEGER, input_last_ts INTEGER, truncated INTEGER NOT NULL DEFAULT 0
+    );
+    INSERT INTO llm_runs_new(id, task_type, session_id, provider, model, prompt_version, tokens_in, tokens_out, cost_usd,
+      duration_ms, status, failure_reason, fallback_of, trigger, started_at, finished_at, job, input_messages, input_last_ts, truncated)
+    SELECT id,
+      CASE task_type WHEN 'titre' THEN 'title' WHEN 'rapport' THEN 'report' WHEN 'nettoyage' THEN 'cleanup'
+        WHEN 'doublons' THEN 'duplicates' WHEN 'recherche' THEN 'search' ELSE task_type END,
+      session_id, provider, model, prompt_version, tokens_in, tokens_out, cost_usd, duration_ms,
+      CASE status WHEN 'en_cours' THEN 'in_progress' WHEN 'echec' THEN 'failed' ELSE status END,
+      CASE failure_reason WHEN 'interrompue (démon arrêté)' THEN 'interrupted (daemon stopped)' ELSE failure_reason END,
+      fallback_of,
+      CASE trigger WHEN 'fond' THEN 'background' WHEN 'manuel' THEN 'manual' WHEN 'relance' THEN 'retry'
+        WHEN 'reprise de l''existant (spec §13)' THEN 'import' ELSE trigger END,
+      started_at, finished_at, job, input_messages, input_last_ts, truncated
+    FROM llm_runs;
+    UPDATE llm_runs_new SET job = json_set(job,
+        '$.type', CASE json_extract(job, '$.type') WHEN 'titre' THEN 'title' WHEN 'rapport' THEN 'report'
+          WHEN 'nettoyage' THEN 'cleanup' WHEN 'doublons' THEN 'duplicates' WHEN 'recherche' THEN 'search'
+          ELSE json_extract(job, '$.type') END,
+        '$.trigger', CASE json_extract(job, '$.trigger') WHEN 'fond' THEN 'background' WHEN 'manuel' THEN 'manual'
+          WHEN 'relance' THEN 'retry' ELSE json_extract(job, '$.trigger') END)
+      WHERE json_valid(job) AND json_type(job, '$.type') = 'text' AND json_type(job, '$.trigger') = 'text';
+    DROP TABLE llm_runs;
+    ALTER TABLE llm_runs_new RENAME TO llm_runs;
+    CREATE INDEX llm_runs_session ON llm_runs(session_id, task_type, id);
+    CREATE INDEX llm_runs_status ON llm_runs(status, started_at);
+
+    UPDATE routing SET task_type = CASE task_type WHEN 'titre' THEN 'title' WHEN 'rapport' THEN 'report'
+      WHEN 'nettoyage' THEN 'cleanup' WHEN 'doublons' THEN 'duplicates' WHEN 'recherche' THEN 'search' END
+      WHERE task_type IN ('titre','rapport','nettoyage','doublons','recherche');
+    UPDATE analysis_results SET kind = CASE kind WHEN 'rapport' THEN 'report' WHEN 'nettoyage' THEN 'cleanup'
+      WHEN 'doublons' THEN 'duplicates' WHEN 'recherche' THEN 'search' END
+      WHERE kind IN ('rapport','nettoyage','doublons','recherche');
+
+    -- Two-layer texts and open items.
+    CREATE TABLE text_fields_new(
+      session_id TEXT NOT NULL,
+      field TEXT NOT NULL CHECK(field IN ('title','summary','journal','tags','notes')),
+      generated_value TEXT, generated_run_id INTEGER REFERENCES llm_runs(id), generated_at INTEGER,
+      user_value TEXT, user_at INTEGER,
+      PRIMARY KEY(session_id, field)
+    );
+    INSERT INTO text_fields_new(session_id, field, generated_value, generated_run_id, generated_at, user_value, user_at)
+    SELECT session_id, CASE field WHEN 'titre' THEN 'title' WHEN 'resume' THEN 'summary' WHEN 'etiquettes' THEN 'tags' ELSE field END,
+      generated_value, generated_run_id, generated_at, user_value, user_at
+    FROM text_fields;
+    DROP TABLE text_fields;
+    ALTER TABLE text_fields_new RENAME TO text_fields;
+
+    CREATE TABLE open_points_new(
+      id INTEGER PRIMARY KEY, session_id TEXT NOT NULL, text TEXT NOT NULL,
+      origin TEXT NOT NULL CHECK(origin IN ('machine','user')),
+      done INTEGER NOT NULL DEFAULT 0, run_id INTEGER REFERENCES llm_runs(id),
+      created_at INTEGER, done_at INTEGER
+    );
+    INSERT INTO open_points_new(id, session_id, text, origin, done, run_id, created_at, done_at)
+    SELECT id, session_id, text, CASE origin WHEN 'utilisateur' THEN 'user' ELSE origin END, done, run_id, created_at, done_at
+    FROM open_points;
+    DROP TABLE open_points;
+    ALTER TABLE open_points_new RENAME TO open_points;
+    CREATE INDEX open_points_session ON open_points(session_id);
+
+    -- Full-text documents: same rowids, so search_fts needs no rebuild.
+    CREATE TABLE search_docs_new(
+      rowid INTEGER PRIMARY KEY,
+      session_id TEXT NOT NULL,
+      message_uuid TEXT NOT NULL,
+      kind TEXT CHECK(kind IN ('prompt','response','tool')),
+      ts INTEGER,
+      body TEXT
+    );
+    INSERT INTO search_docs_new(rowid, session_id, message_uuid, kind, ts, body)
+    SELECT rowid, session_id, message_uuid, CASE kind WHEN 'reponse' THEN 'response' WHEN 'outil' THEN 'tool' ELSE kind END, ts, body
+    FROM search_docs;
+    DROP TABLE search_docs;
+    ALTER TABLE search_docs_new RENAME TO search_docs;
+    CREATE INDEX search_docs_message ON search_docs(message_uuid);
+    CREATE INDEX search_docs_session ON search_docs(session_id);
+
+    -- Session copies: same ids, so copy_uuids and messages.copy_id keep pointing to them.
+    CREATE TABLE session_copies_new(
+      id INTEGER PRIMARY KEY,
+      session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+      profile_id INTEGER NOT NULL REFERENCES profiles(id),
+      transcript_path TEXT UNIQUE NOT NULL,
+      is_subagent INTEGER NOT NULL DEFAULT 0,
+      subagent_id TEXT,
+      byte_cursor INTEGER NOT NULL DEFAULT 0, size INTEGER, head_hash TEXT,
+      uuid_count INTEGER NOT NULL DEFAULT 0,
+      state TEXT CHECK(state IN ('identical','behind','diverged','gone')),
+      cc_version TEXT, last_ingested_at INTEGER
+    );
+    INSERT INTO session_copies_new(id, session_id, profile_id, transcript_path, is_subagent, subagent_id, byte_cursor, size,
+      head_hash, uuid_count, state, cc_version, last_ingested_at)
+    SELECT id, session_id, profile_id, transcript_path, is_subagent, subagent_id, byte_cursor, size, head_hash, uuid_count,
+      CASE state WHEN 'identique' THEN 'identical' WHEN 'en_retard' THEN 'behind' WHEN 'divergente' THEN 'diverged'
+        WHEN 'disparu' THEN 'gone' ELSE state END,
+      cc_version, last_ingested_at
+    FROM session_copies;
+    DROP TABLE session_copies;
+    ALTER TABLE session_copies_new RENAME TO session_copies;
+    CREATE INDEX session_copies_session ON session_copies(session_id);
+
+    UPDATE files_touched SET op = CASE op WHEN 'lecture' THEN 'read' WHEN 'modification' THEN 'edit' WHEN 'ecriture' THEN 'write' END
+      WHERE op IN ('lecture','modification','ecriture');
+
+    -- Sleep, rooms.
+    CREATE TABLE sleep_states_new(
+      session_id TEXT PRIMARY KEY, slept_at INTEGER, resume_command TEXT, cwd TEXT,
+      profile_id INTEGER, note TEXT, reason TEXT CHECK(reason IN ('manual','auto')), freed_bytes INTEGER,
+      tty TEXT, name TEXT
+    );
+    INSERT INTO sleep_states_new(session_id, slept_at, resume_command, cwd, profile_id, note, reason, freed_bytes, tty, name)
+    SELECT session_id, slept_at, resume_command, cwd, profile_id, note, CASE reason WHEN 'manuel' THEN 'manual' ELSE reason END,
+      freed_bytes, tty, name
+    FROM sleep_states;
+    DROP TABLE sleep_states;
+    ALTER TABLE sleep_states_new RENAME TO sleep_states;
+
+    UPDATE rooms SET stop_reason = 'manual' WHERE stop_reason = 'manuel';
+    UPDATE room_invites SET status = CASE status WHEN 'attente' THEN 'pending' WHEN 'acceptee' THEN 'accepted'
+      WHEN 'refusee' THEN 'declined' WHEN 'retiree' THEN 'left' END
+      WHERE status IN ('attente','acceptee','refusee','retiree');
+    UPDATE room_guests SET status = CASE status WHEN 'attente' THEN 'pending' WHEN 'acceptee' THEN 'accepted'
+      WHEN 'refusee' THEN 'declined' WHEN 'retiree' THEN 'left' END
+      WHERE status IN ('attente','acceptee','refusee','retiree');
+
+    -- Delivery queue: the column default changes too.
+    CREATE TABLE room_inbox_new(
+      id INTEGER PRIMARY KEY, room_id TEXT NOT NULL, session_id TEXT NOT NULL, author TEXT NOT NULL, text TEXT NOT NULL,
+      created_at INTEGER NOT NULL, delivered_at INTEGER, source TEXT NOT NULL DEFAULT 'room', ref TEXT
+    );
+    INSERT INTO room_inbox_new(id, room_id, session_id, author, text, created_at, delivered_at, source, ref)
+    SELECT id, room_id, session_id, author, text, created_at, delivered_at, CASE source WHEN 'salle' THEN 'room' ELSE source END, ref
+    FROM room_inbox;
+    DROP TABLE room_inbox;
+    ALTER TABLE room_inbox_new RENAME TO room_inbox;
+    CREATE INDEX room_inbox_pending ON room_inbox(session_id, delivered_at);
+    CREATE UNIQUE INDEX room_inbox_ref ON room_inbox(session_id, ref) WHERE ref IS NOT NULL;
+
+    UPDATE bus_autoreplies SET status = CASE status WHEN 'en_cours' THEN 'in_progress' WHEN 'brouillon' THEN 'draft'
+      WHEN 'repris' THEN 'used' WHEN 'ecarte' THEN 'dismissed' WHEN 'envoye' THEN 'sent' WHEN 'echec' THEN 'failed'
+      WHEN 'ignore' THEN 'skipped' END
+      WHERE status IN ('en_cours','brouillon','repris','ecarte','envoye','echec','ignore');
+
+    -- Team matches.
+    CREATE TABLE team_matches_new(
+      id INTEGER PRIMARY KEY,
+      my_session TEXT NOT NULL, other_person TEXT NOT NULL, other_session TEXT NOT NULL,
+      repo TEXT, kind TEXT NOT NULL CHECK(kind IN ('ticket','branch','files','words')), score REAL, evidence TEXT,
+      my_title TEXT, other_name TEXT, other_title TEXT, other_branch TEXT,
+      first_seen INTEGER NOT NULL, last_seen INTEGER NOT NULL,
+      verdict TEXT CHECK(verdict IN ('true','false')), verdict_at INTEGER,
+      UNIQUE(my_session, other_person, other_session)
+    );
+    INSERT INTO team_matches_new(id, my_session, other_person, other_session, repo, kind, score, evidence, my_title, other_name,
+      other_title, other_branch, first_seen, last_seen, verdict, verdict_at)
+    SELECT id, my_session, other_person, other_session, repo,
+      CASE kind WHEN 'branche' THEN 'branch' WHEN 'fichiers' THEN 'files' WHEN 'mots' THEN 'words' ELSE kind END,
+      score, evidence, my_title, other_name, other_title, other_branch, first_seen, last_seen,
+      CASE verdict WHEN 'vrai' THEN 'true' WHEN 'faux' THEN 'false' ELSE verdict END, verdict_at
+    FROM team_matches;
+    DROP TABLE team_matches;
+    ALTER TABLE team_matches_new RENAME TO team_matches;
+    CREATE INDEX team_matches_seen ON team_matches(last_seen);
+
+    -- Settings: keys of this Mac only (the JSON inside is left as is: other Macs and the server read those keys).
+    UPDATE settings SET key = CASE key WHEN 'espace.comptes' THEN 'space.accounts' WHEN 'espace.ancres' THEN 'space.anchors'
+      WHEN 'espace.tetes' THEN 'space.heads' WHEN 'espace.secrets' THEN 'space.secret_names'
+      WHEN 'bus.espace.off' THEN 'bus.space.off' WHEN 'pair.identite' THEN 'peer.identity' WHEN 'pair.relais' THEN 'peer.relays' END
+      WHERE key IN ('espace.comptes','espace.ancres','espace.tetes','espace.secrets','bus.espace.off','pair.identite','pair.relais');
+    UPDATE settings SET key = 'space.replay.' || substr(key, 14) WHERE key GLOB 'espace.rejeu.*';
+    UPDATE settings SET value = CASE trim(value, '"') WHEN 'econome' THEN '"thrifty"' WHEN 'equilibre' THEN '"balanced"'
+      WHEN 'large' THEN '"wide"' WHEN 'heures' THEN '"hours"' END
+      WHERE key = 'hibernation.policy' AND trim(value, '"') IN ('econome','equilibre','large','heures');
+    UPDATE settings SET value = CASE trim(value, '"') WHEN 'douce' THEN '"gentle"' WHEN 'normale' THEN '"normal"'
+      WHEN 'forte' THEN '"strong"' END
+      WHERE key = 'hibernation.sensitivity' AND trim(value, '"') IN ('douce','normale','forte');
+    """#
 
     static let v18 = """
     CREATE TABLE team_matches(
@@ -161,24 +356,24 @@ public enum AgtSchema {
     );
     """
 
-    /// Vue Quotas façon Agent Burn : ventilation du cache de chaque réponse, pour chiffrer la consommation
-    /// au tarif API (une écriture de cache vaut 1,25× ou 2× l'entrée, une lecture 0,05× à 0,1×).
-    /// `tokens_in` reste le total ; ces colonnes en sont des parts. NULL : réponse indexée avant cette version.
-    /// v9 : chaque compte vu dans un dossier (`AccountSwitch`), pour remarquer qui change de compte par `/login`
-    /// au lieu de garder un dossier par compte. Les relevés de quota déjà gardés donnent les comptes vus avant ;
-    /// leur e-mail n'est connu que pour le compte du moment (le fichier de compte ne garde que lui).
+    /// Agent Burn-style Quotas view: cache breakdown of each response, to price usage
+    /// at API rates (a cache write costs 1.25× or 2× the input, a read 0.05× to 0.1×).
+    /// `tokens_in` stays the total; these columns are shares of it. NULL: response indexed before this version.
+    /// v9: each account seen in a folder (`AccountSwitch`), to notice who switches accounts with `/login`
+    /// instead of keeping one folder per account. The quota samples already kept give the accounts seen before;
+    /// their e-mail is only known for the current account (the account file only keeps that one).
 
-    /// v10 : les lectures de consommation (vue Quotas : 30 jours par profil, sessions des 5 dernières heures) ne
-    /// lisent que des colonnes de compte, mais `text` les précède dans la ligne : SQLite parcourait le texte de
-    /// chaque réponse, 10 à 20 s pour 30 jours (mesuré le 2026-11-22, base de 218 Mo). Un index couvrant y répond
-    /// seul (0,3 s). Il remplace `messages_usage`, qu'il contient.
-    /// Salles : discussions entre sessions vivantes du même compte, menées par une session animatrice lancée par
-    /// l'app (`--session-id` fixé d'avance). Le fil se relit dans le transcript de l'animatrice.
-    /// Budget d'une salle au tarif API : alerte à 80 %, puis l'animatrice est endormie (salle arrêtée).
-    /// v13 : copies faites par « Demander à cette session… » (`SessionAsk`). Jamais ingérées ; mises à la
-    /// corbeille une fois leur cache expiré.
-    /// Réponses automatiques du bus (`BusAutoReply`) : une ligne par message reçu traité, avec le brouillon,
-    /// son coût et ce qu'il est devenu. Sert aussi au plafond par expéditeur et par jour.
+    /// v10: usage reads (Quotas view: 30 days per profile, sessions of the last 5 hours) only
+    /// read count columns, but `text` comes before them in the row: SQLite scanned the text of
+    /// every response, 10 to 20 s for 30 days (measured on 2026-11-22, 218 MB database). A covering index answers
+    /// alone (0.3 s). It replaces `messages_usage`, which it contains.
+    /// Rooms: discussions between live sessions of the same account, led by a facilitator session launched by
+    /// the app (`--session-id` set in advance). The thread is read back from the facilitator's transcript.
+    /// Room budget at API rates: alert at 80%, then the facilitator is put to sleep (room stopped).
+    /// v13: copies made by "Demander à cette session…" (`SessionAsk`). Never ingested; moved to the
+    /// trash once their cache has expired.
+    /// Bus automatic replies (`BusAutoReply`): one row per received message handled, with the draft,
+    /// its cost and what became of it. Also used for the per-sender, per-day cap.
     static let v14 = """
     CREATE TABLE bus_autoreplies (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -236,9 +431,9 @@ public enum AgtSchema {
     DROP INDEX IF EXISTS messages_usage;
     """
 
-    /// Un profil est un dossier, mais les quotas sont ceux d'un compte : deux dossiers peuvent porter le même compte,
-    /// et un dossier changer de compte après un `/login`. Chaque relevé garde le compte du profil au moment du relevé ;
-    /// NULL : relevé antérieur, rattaché au compte du profil à la première lecture de ce compte.
+    /// A profile is a folder, but quotas belong to an account: two folders can carry the same account,
+    /// and a folder can switch accounts after a `/login`. Each sample keeps the profile's account at sampling time;
+    /// NULL: older sample, attached to the profile's account the first time that account is read.
     static let v9 = """
     CREATE TABLE profile_accounts(
       profile_id INTEGER NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
@@ -271,16 +466,16 @@ public enum AgtSchema {
     CREATE INDEX messages_usage ON messages(ts) WHERE tokens_in IS NOT NULL;
     """
 
-    /// Jalon 7 : un envoi par entité et par destination (« Renvoyer » met la ligne à jour), titre envoyé.
+    /// Milestone 7: one send per entity and per destination ("Renvoyer" updates the row), title sent.
     static let v6 = """
     ALTER TABLE exports ADD COLUMN title TEXT;
     ALTER TABLE exports ADD COLUMN updated_at INTEGER;
     CREATE UNIQUE INDEX exports_entity ON exports(entity_kind, entity_id, destination);
     """
 
-    /// Jalon 5 : portée des messages, correspondant et non-lus des fils.
-    /// `last_read_seq` porte l'horodatage (ms) du dernier message lu : les messages relus dans les journaux
-    /// n'ont pas de séquence NATS.
+    /// Milestone 5: message scope, correspondent and unread counts of threads.
+    /// `last_read_seq` holds the timestamp (ms) of the last message read: messages read back from the logs
+    /// have no NATS sequence.
     static let v5 = """
     ALTER TABLE bus_messages ADD COLUMN scope TEXT;
     CREATE INDEX bus_messages_thread ON bus_messages(bus_id, thread, ts);
@@ -290,7 +485,7 @@ public enum AgtSchema {
     ALTER TABLE bus_threads ADD COLUMN unread INTEGER NOT NULL DEFAULT 0;
     """
 
-    /// Jalon 4 : ce qu'il faut pour relancer une tâche et ne recalculer un journal que sur ce qui a bougé.
+    /// Milestone 4: what is needed to rerun a task and recompute a log only on what has changed.
     static let v4 = """
     ALTER TABLE llm_runs ADD COLUMN job TEXT;
     ALTER TABLE llm_runs ADD COLUMN input_messages INTEGER;
@@ -302,12 +497,12 @@ public enum AgtSchema {
     CREATE INDEX open_points_session ON open_points(session_id);
     """
 
-    /// Jalon 3 : sous-agents de toutes les sessions en une requête (liste de l'app), index partiel couvrant.
+    /// Milestone 3: subagents of all sessions in one query (app list), covering partial index.
     static let v3 = """
     CREATE INDEX messages_subagent ON messages(session_id, subagent_id, subagent_type, ts, model) WHERE subagent_id IS NOT NULL;
     """
 
-    /// Jalon 1 : champs nécessaires à l'ingestion et à la visionneuse.
+    /// Milestone 1: fields needed for ingestion and the viewer.
     static let v2 = """
     ALTER TABLE messages ADD COLUMN is_meta INTEGER NOT NULL DEFAULT 0;
     ALTER TABLE messages ADD COLUMN tool_result_len INTEGER NOT NULL DEFAULT 0;
@@ -489,7 +684,7 @@ public enum AgtDatabaseError: Error, CustomStringConvertible {
     public var description: String {
         switch self {
         case .newerSchema(let f):
-            return "base d'un schéma plus récent que ce démon (migrations inconnues : \(f.joined(separator: ", "))) ; mettre l'app à jour"
+            return L(format: "database from a newer schema than this daemon (unknown migrations: %@); update the app", f.joined(separator: ", "))
         }
     }
 }
@@ -509,12 +704,12 @@ public enum AgtDatabase {
         return c
     }
 
-    /// Copies d'avant migration gardées. Chacune est la base entière (300 Mo fin 2026-11), et seules les dernières
-    /// servent : revenir à une copie plus ancienne ferait perdre tout ce que la base a reçu depuis.
+    /// Pre-migration backups kept. Each one is the whole database (300 MB at the end of 2026-11), and only the latest
+    /// are useful: going back to an older copy would lose everything the database has received since.
     public static let backupsKept = 3
 
-    /// Ouvre la base en écriture (démon seulement) : refuse un schéma plus récent, sauvegarde avant migration et ne
-    /// garde que les `backupsKept` dernières copies.
+    /// Opens the database for writing (daemon only): refuses a newer schema, backs up before migrating and
+    /// keeps only the last `backupsKept` copies.
     public static func openWriter(paths: AgtPaths, knownMigrations: [String] = AgtSchema.migrationIDs) throws -> DatabasePool {
         try paths.ensureSupportDir()
         let url = paths.database
@@ -526,8 +721,8 @@ public enum AgtDatabase {
         if !unknown.isEmpty { throw AgtDatabaseError.newerSchema(found: unknown.sorted()) }
         let pending = knownMigrations.filter { !applied.contains($0) }
         let backingUp = existed && !applied.isEmpty && !pending.isEmpty
-        // Copie et migrations passent avant l'ouverture de la socket : sur une base de 300 Mo et un Mac chargé, le
-        // démon reste muet plusieurs minutes (vécu avec la v21), et seul le journal dit qu'il travaille.
+        // Backup and migrations happen before the socket opens: on a 300 MB database and a busy Mac, the
+        // daemon stays silent for several minutes (seen with v21), and only the log says it is working.
         if backingUp {
             let bak = paths.backup(forVersion: applied.count)
             AgtLog.shared.info("schéma : copie de la base dans \(bak.lastPathComponent) avant \(pending.joined(separator: ", "))")
@@ -551,8 +746,8 @@ public enum AgtDatabase {
         return pool
     }
 
-    /// Après une migration réussie seulement : un échec laisse toutes les copies en place. Une copie qui résiste à la
-    /// suppression n'empêche pas le démon de démarrer.
+    /// Only after a successful migration: a failure leaves all copies in place. A copy that resists
+    /// deletion does not prevent the daemon from starting.
     static func pruneBackups(_ paths: AgtPaths) {
         for old in paths.backups().dropFirst(backupsKept) {
             do {
@@ -564,7 +759,7 @@ public enum AgtDatabase {
         }
     }
 
-    /// Ouvre la base en lecture seule (app, CLI).
+    /// Opens the database read-only (app, CLI).
     public static func openReader(paths: AgtPaths) throws -> DatabaseQueue {
         try DatabaseQueue(path: paths.database.path, configuration: configuration(readonly: true))
     }

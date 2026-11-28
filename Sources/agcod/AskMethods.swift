@@ -3,7 +3,7 @@ import AgtQuota
 import Foundation
 import GRDB
 
-/// « Demander à cette session… » (`sessions.ask`) : voir `SessionAsk`.
+/// "Ask this session…" (`sessions.ask`): see `SessionAsk`.
 extension Services {
     nonisolated(unsafe) static var askSweep: DispatchSourceTimer?
 
@@ -12,9 +12,9 @@ extension Services {
         return ApiPricing.cost(p, input: u.input, output: u.output, cacheWrite5m: u.cacheWrite5m, cacheWrite1h: u.cacheWrite1h, cacheRead: u.cacheRead)
     }
 
-    /// Met à la corbeille les copies dont le cache a expiré (à chaque question et toutes les 10 minutes).
+    /// Moves to the trash the copies whose cache has expired (on every question and every 10 minutes).
     static func sweepAskForks(_ d: Daemon) {
-        // Lignes vides qu'un relevé aurait créées pour une copie pendant qu'elle tournait.
+        // Empty rows a reading would have created for a copy while it was running.
         _ = try? d.db.write {
             try $0.execute(sql: "DELETE FROM sessions WHERE message_count=0 AND id IN (SELECT fork_id FROM ask_forks)")
         }
@@ -23,13 +23,13 @@ extension Services {
             for path in SessionAsk.forkFiles(id: f.id, configDir: f.configDir) {
                 try? FileManager.default.trashItem(at: URL(fileURLWithPath: path), resultingItemURL: nil)
             }
-            // La ligne reste : l'ingesteur doit continuer d'ignorer la copie si elle revenait de la corbeille.
+            // The row stays: the ingester must keep ignoring the copy if it came back from the trash.
             _ = try? d.db.write { try $0.execute(sql: "UPDATE ask_forks SET last_used_at=0 WHERE fork_id=?", arguments: [f.id]) }
         }
         AgtLog.shared.info("questions : \(old.count) copie(s) expirée(s) mise(s) à la corbeille")
     }
 
-    /// Coût au plus d'une première question : tout le contexte écrit en cache (1 h), plus une réponse courte.
+    /// Maximum cost of a first question: the whole context written to cache (1 h), plus a short answer.
     static func estimateUSD(_ d: Daemon, id: String) -> Double? {
         guard let (tokens, model) = try? d.db.read({ try SessionAsk.context($0, sessionID: id) }) else { return nil }
         var u = SessionAsk.Usage()
@@ -45,15 +45,15 @@ extension Services {
         sweep.resume()
         askSweep = sweep
 
-        /// Coût au plus d'une première question : tout le contexte écrit en cache (1 h, ce que fait la CLI),
-        /// plus une réponse courte. Les suivantes, dans l'heure, relisent ce cache pour bien moins.
+        /// Maximum cost of a first question: the whole context written to cache (1 h, as the CLI does),
+        /// plus a short answer. Subsequent ones, within the hour, read this cache back for much less.
         s.register("sessions.ask.estimate") { p in
             let id = try d.resolveSession(p?["id"]?.stringValue ?? "")
             let (tokens, model) = try d.db.read { try SessionAsk.context($0, sessionID: id) }
             var o: [String: JSONValue] = ["session": .string(id), "context_tokens": .int(tokens)]
             if let model { o["model"] = .string(model) }
             if let c = estimateUSD(d, id: id) { o["estimate_usd"] = .double(c) }
-            // Une copie servie il y a moins de 55 min relit son cache : la question coûte alors bien moins.
+            // A copy served less than 55 min ago reads its cache back: the question then costs much less.
             let warm = try d.db.read { try Bool.fetchOne($0, sql: "SELECT EXISTS(SELECT 1 FROM ask_forks WHERE session_id=? AND last_used_at > ?)",
                                                          arguments: [id, nowMs() - SessionAsk.forkReuseMs]) } ?? false
             o["warm"] = .bool(warm)
@@ -63,17 +63,17 @@ extension Services {
         s.register("sessions.ask") { p in
             let id = try d.resolveSession(p?["id"]?.stringValue ?? "")
             guard let question = p?["question"]?.stringValue?.trimmingCharacters(in: .whitespacesAndNewlines), !question.isEmpty else {
-                throw AgtError.invalid("question attendue")
+                throw AgtError.invalid(L("question expected"))
             }
             return try askSession(d, id: id, question: question, maxUSD: p?["max_usd"]?.doubleValue)
         }
     }
 
-    /// Pose une question à une session par une copie (voir `SessionAsk`), l'enregistre et rend la réponse.
-    /// `scope` : périmètre de la copie (`SessionAsk.fork`), nil pour les questions de ce Mac.
+    /// Asks a session a question through a copy (see `SessionAsk`), records it and returns the answer.
+    /// `scope`: scope of the copy (`SessionAsk.fork`), nil for questions from this Mac.
     static func askSession(_ d: Daemon, id: String, question: String, maxUSD wanted: Double?, scope: String? = nil) throws -> JSONValue {
-            // Sans plafond demandé : de quoi couvrir la première question d'une grosse session (265 k jetons de
-            // contexte ≈ 2,15 $ au plus), qui échouerait sinon au plafond après avoir dépensé.
+            // No cap requested: enough to cover the first question of a large session (265k tokens of
+            // context ≈ $2.15 at most), which would otherwise fail at the cap after having spent.
             let floor = wanted ?? max(SessionAsk.defaultMaxUSD, (estimateUSD(d, id: id) ?? 0) * 1.25)
             let maxUSD = min(max(floor, SessionAsk.budgetRange.lowerBound), SessionAsk.budgetRange.upperBound)
             let target = try lifecycle.target(id)
@@ -81,7 +81,7 @@ extension Services {
             sweepAskForks(d)
             var fork = try d.db.write { try SessionAsk.fork($0, sessionID: id, configDir: target.configDir, scope: scope) }
             if !fork.new && SessionAsk.forkFiles(id: fork.id, configDir: target.configDir).isEmpty {
-                // Copie disparue (corbeille vidée à la main) : on en refait une.
+                // Copy gone (trash emptied by hand): make a new one.
                 try d.db.write { db in
                     try db.execute(sql: "UPDATE ask_forks SET last_used_at=0 WHERE fork_id=?", arguments: [fork.id])
                     fork = try SessionAsk.fork(db, sessionID: id, configDir: target.configDir, scope: scope)
@@ -97,17 +97,17 @@ extension Services {
                 let r = try ClaudeCLI.run(args, cwd: target.cwd ?? NSHomeDirectory(), configDir: target.configDir, timeout: 600,
                                           binary: llm?.setting("llm.claude_path")?.stringValue)
                 answer = SessionAsk.parse(Data(r.stdout.utf8))
-                if r.timedOut { failure = "pas de réponse au bout de 10 minutes" }
+                if r.timedOut { failure = L("no answer after 10 minutes") }
                 else if let a = answer, a.isError { failure = a.text }
                 else if answer == nil {
                     let e = r.stderr.trimmingCharacters(in: .whitespacesAndNewlines)
-                    failure = e.isEmpty ? "sortie illisible (code \(r.status))" : String(e.prefix(400))
+                    failure = e.isEmpty ? L(format: "unreadable output (code %@)", "\(r.status)") : String(e.prefix(400))
                 }
             } catch {
                 failure = "\(error)"
             }
             if failure != nil && fork.new {
-                // Une copie dont la première question a échoué n'est pas resservie : le ménage la nettoie.
+                // A copy whose first question failed is not served again: the cleanup removes it.
                 _ = try? d.db.write { try $0.execute(sql: "UPDATE ask_forks SET last_used_at=1 WHERE fork_id=?", arguments: [fork.id]) }
             }
             let costUSD = answer.flatMap { cost($0.usage, model: $0.model ?? model) }

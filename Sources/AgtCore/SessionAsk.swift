@@ -1,32 +1,32 @@
 import Foundation
 import GRDB
 
-/// « Demander à cette session… » : une question posée à une session, ouverte, endormie ou ancienne, sans la
-/// réveiller ni la modifier. La question part dans une copie (`--fork-session`) : le transcript d'origine reste
-/// intact. Les questions suivantes reprennent la même copie tant que son cache vit (1 h) : elle se souvient des
-/// échanges et relit son contexte depuis le cache, pour environ un centime au lieu de 0,30 $ (mesuré le 23/11 sur
-/// 42 k jetons ; sans copie, `--no-session-persistence` réécrivait tout le contexte en cache à chaque question).
-/// Les copies sont enregistrées dans `ask_forks` avant d'être créées, pour que l'ingesteur les ignore, et mises à
-/// la corbeille une fois le cache expiré.
+/// "Demander à cette session…" (ask this session): a question asked to a session, open, asleep or old, without
+/// waking or modifying it. The question goes to a copy (`--fork-session`): the original transcript stays
+/// intact. Follow-up questions reuse the same copy while its cache is alive (1 h): it remembers the
+/// exchanges and rereads its context from the cache, for about one cent instead of $0.30 (measured on 11/23 on
+/// 42k tokens; without a copy, `--no-session-persistence` rewrote the whole context to the cache on every question).
+/// Copies are recorded in `ask_forks` before being created, so the ingester ignores them, and moved to
+/// the trash once the cache has expired.
 public enum SessionAsk {
     public static let budgetRange = 0.1...20.0
-    /// Plafond par question passé à `--max-budget-usd`.
+    /// Per-question cap passed to `--max-budget-usd`.
     public static let defaultMaxUSD = 2.0
-    /// Une copie resservie au-delà relirait un cache expiré : on en fait une neuve.
+    /// A copy reused after this would reread an expired cache: a new one is made.
     public static let forkReuseMs: Int64 = 55 * 60_000
-    /// Une copie inutilisée depuis plus longtemps part à la corbeille.
+    /// A copy unused for longer than this goes to the trash.
     public static let forkKeepMs: Int64 = 65 * 60_000
 
-    /// Texte envoyé à une copie neuve ; une copie déjà interrogée reçoit la question seule.
+    /// Text sent to a new copy; a copy already questioned receives the question alone.
     public static func prompt(question: String, firstInFork: Bool) -> String {
         let q = question.trimmingCharacters(in: .whitespacesAndNewlines)
         guard firstInFork else { return q }
         return "Question posée depuis Agent Companion, hors de ton onglet : tu n'as aucun outil, réponds depuis ce que tu sais de cette session. Ni la question ni ta réponse ne sont ajoutées à la session.\n\n\(q)"
     }
 
-    /// Arguments de `claude`. Copie neuve : `--fork-session --session-id <copie> --resume <origine>` ; sinon
-    /// `--resume <copie>`. `--tools` prend plusieurs valeurs : il précède `--resume` pour ne pas avaler la question.
-    /// « -- » avant la question : une question qui commence par un tiret n'est pas lue comme une option.
+    /// `claude` arguments. New copy: `--fork-session --session-id <copy> --resume <origin>`; otherwise
+    /// `--resume <copy>`. `--tools` takes several values: it comes before `--resume` so it does not swallow the question.
+    /// "--" before the question: a question starting with a dash is not read as an option.
     public static func arguments(sessionID: String, forkID: String, newFork: Bool, prompt: String, model: String?, maxUSD: Double) -> [String] {
         ["-p", "--safe-mode", "--strict-mcp-config", "--output-format", "json",
          "--max-budget-usd", String(format: "%.2f", maxUSD), "--tools", ""]
@@ -35,10 +35,10 @@ public enum SessionAsk {
             + ["--", prompt]
     }
 
-    /// Copie à interroger : la plus récente si elle a servi il y a moins de `forkReuseMs`, sinon une neuve,
-    /// enregistrée tout de suite. Rend (copie, neuve ?).
-    /// `scope` : nil pour les questions de ce Mac, `salle:<invitation>` pour une salle de collègue ; une copie ne
-    /// sert qu'à son périmètre.
+    /// Copy to question: the most recent one if it was used less than `forkReuseMs` ago, otherwise a new one,
+    /// recorded right away. Returns (copy, new?).
+    /// `scope`: nil for questions from this Mac, `salle:<invitation>` for a colleague's room; a copy only
+    /// serves its own scope.
     public static func fork(_ db: Database, sessionID: String, configDir: String, scope: String? = nil, now: Int64 = nowMs()) throws -> (id: String, new: Bool) {
         if let id = try String.fetchOne(db, sql: """
             SELECT fork_id FROM ask_forks WHERE session_id=? AND config_dir=? AND scope IS ? AND last_used_at > ?
@@ -53,13 +53,13 @@ public enum SessionAsk {
         return (id, true)
     }
 
-    /// Copies dont le cache a expiré et pas encore nettoyées (une copie nettoyée garde sa ligne, à 0) : (copie, dossier).
+    /// Copies whose cache has expired and not cleaned up yet (a cleaned-up copy keeps its row, at 0): (copy, folder).
     public static func expiredForks(_ db: Database, now: Int64 = nowMs()) throws -> [(id: String, configDir: String)] {
         try Row.fetchAll(db, sql: "SELECT fork_id, config_dir FROM ask_forks WHERE last_used_at > 0 AND last_used_at < ?", arguments: [now - forkKeepMs])
             .map { ($0["fork_id"], $0["config_dir"]) }
     }
 
-    /// Fichiers d'une copie : son transcript et son dossier (résultats d'outils), dans n'importe quel projet.
+    /// Files of a copy: its transcript and its folder (tool results), in any project.
     public static func forkFiles(id: String, configDir: String) -> [String] {
         let projects = (configDir as NSString).appendingPathComponent("projects")
         let fm = FileManager.default
@@ -69,8 +69,8 @@ public enum SessionAsk {
         }
     }
 
-    /// Jetons de l'appel lui-même. `total_cost_usd` ne convient pas : à la reprise, la CLI y ajoute le coût
-    /// déjà cumulé par la session d'origine (vu le 23/11 : 1,18 $ annoncés pour une question à 0,33 $).
+    /// Tokens of the call itself. `total_cost_usd` will not do: on resume, the CLI adds to it the cost
+    /// already accumulated by the original session (seen on 11/23: $1.18 reported for a $0.33 question).
     public struct Usage: Codable, Sendable, Equatable {
         public var input: Int64 = 0, output: Int64 = 0, cacheWrite5m: Int64 = 0, cacheWrite1h: Int64 = 0, cacheRead: Int64 = 0
         public var context: Int64 { input + cacheWrite5m + cacheWrite1h + cacheRead }
@@ -96,17 +96,17 @@ public enum SessionAsk {
                 u.cacheWrite5m = n("cache_creation_input_tokens")
             }
         }
-        // Le modèle de la réponse : la clé de modelUsage qui porte les jetons de l'appel (suffixe « [1m] » ôté).
+        // The response's model: the modelUsage key that carries the call's tokens ("[1m]" suffix stripped).
         let models = (o["modelUsage"] as? [String: [String: Any]]) ?? [:]
         let model = models.first { (($0.value["cacheCreationInputTokens"] as? NSNumber)?.int64Value ?? -1) == u.cacheWrite5m + u.cacheWrite1h }?.key
             ?? models.keys.sorted().first
         let text = ((o["result"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let isError = (o["is_error"] as? Bool) == true || text.isEmpty
-        return Answer(text: isError && text.isEmpty ? ((o["subtype"] as? String) ?? "réponse vide") : text, isError: isError,
+        return Answer(text: isError && text.isEmpty ? ((o["subtype"] as? String) ?? L("empty response")) : text, isError: isError,
                       usage: u, model: model.map { $0.replacingOccurrences(of: "[1m]", with: "") })
     }
 
-    /// Taille du contexte de la session : jetons d'entrée de sa dernière réponse, et son modèle.
+    /// Size of the session's context: input tokens of its last response, and its model.
     public static func context(_ db: Database, sessionID: String) throws -> (tokens: Int64, model: String?) {
         let row = try Row.fetchOne(db, sql: """
             SELECT tokens_in, model FROM messages
@@ -117,17 +117,17 @@ public enum SessionAsk {
         return (row?["tokens_in"] ?? 0, (row?["model"] as String?) ?? main)
     }
 
-    /// Enregistre la question comme une tâche de l'app (Quotas › Tâches de l'app) et range la réponse dans
-    /// les analyses de la session (sa fiche).
+    /// Records the question as an app task (Quotas › App tasks) and stores the answer in
+    /// the session's analyses (its detail page).
     @discardableResult
     public static func record(_ db: Database, sessionID: String, question: String, answer: Answer?, failure: String?,
                               costUSD: Double?, startedAt: Int64, finishedAt: Int64) throws -> Int64 {
         try db.execute(sql: """
             INSERT INTO llm_runs(task_type, session_id, provider, model, tokens_in, tokens_out, cost_usd, duration_ms,
                                  status, failure_reason, trigger, started_at, finished_at)
-            VALUES('question', ?, 'claude-p', ?, ?, ?, ?, ?, ?, ?, 'manuel', ?, ?)
+            VALUES('question', ?, 'claude-p', ?, ?, ?, ?, ?, ?, ?, 'manual', ?, ?)
             """, arguments: [sessionID, answer?.model, answer?.usage.context, answer?.usage.output, costUSD,
-                             finishedAt - startedAt, failure == nil ? "ok" : "echec", failure, startedAt, finishedAt])
+                             finishedAt - startedAt, failure == nil ? "ok" : "failed", failure, startedAt, finishedAt])
         let run = db.lastInsertedRowID
         guard failure == nil, let answer else { return run }
         let scope = String(decoding: try JSONEncoder().encode([sessionID]), as: UTF8.self)
@@ -137,10 +137,10 @@ public enum SessionAsk {
         return run
     }
 
-    /// Question qui fait rédiger à une session un brouillon de réponse à un fil du bus d'équipe. Rien ne part :
-    /// le brouillon va dans la zone de réponse de la vue Fils, et l'utilisateur l'envoie lui-même.
+    /// Question that has a session draft a reply to a team bus thread. Nothing is sent:
+    /// the draft goes into the reply box of the Threads view, and the user sends it themselves.
     public static func busDraftQuestion(thread: [(sender: String, text: String)], me: String, remote: String) -> String {
-        // Type explicite : sans lui, GRDB (importé ici) fait de la fermeture une expression SQL interpolée.
+        // Explicit type: without it, GRDB (imported here) turns the closure into an interpolated SQL expression.
         let recent = thread.suffix(8).map { m -> String in
             let t = m.text.count > 3000 ? String(m.text.prefix(3000)) + "…" : m.text
             return "[\(m.sender)] \(t)"

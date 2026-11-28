@@ -3,9 +3,9 @@ import Foundation
 import GRDB
 import Testing
 
-/// « Demander à cette session… » : sortie de `claude -p --output-format json` relevée le 23/11 sur une reprise.
+/// "Demander à cette session…" (ask this session): output of `claude -p --output-format json` captured on 23/11 on a resume.
 struct SessionAskTests {
-    // Raccourcie : à la reprise, modelUsage porte aussi le cumul de la session d'origine (clé sans « [1m] »).
+    // Shortened: on resume, modelUsage also carries the totals of the original session (key without "[1m]").
     let output = #"""
     {"type":"result","is_error":false,"result":"J'ai participé à deux salles de test.","total_cost_usd":1.18,
      "usage":{"input_tokens":2,"cache_creation_input_tokens":41158,"cache_read_input_tokens":840,"output_tokens":141,
@@ -56,10 +56,10 @@ struct SessionAskTests {
         #expect(f.new)
         let again = try q.write { try SessionAsk.fork($0, sessionID: "s1", configDir: "/c2", now: t0 + 50 * 60_000) }
         #expect(again.id == f.id && !again.new)
-        // Plus de 55 minutes après le dernier usage : copie neuve.
+        // More than 55 minutes after last use: fresh copy.
         let later = try q.write { try SessionAsk.fork($0, sessionID: "s1", configDir: "/c2", now: t0 + 106 * 60_000) }
         #expect(later.new && later.id != f.id)
-        // Plus de 65 minutes sans usage : à nettoyer ; une copie déjà nettoyée (0) ne revient pas.
+        // More than 65 minutes without use: to clean up; a copy already cleaned up (0) does not come back.
         #expect(try q.read { try SessionAsk.expiredForks($0, now: t0 + 116 * 60_000) }.map(\.id) == [f.id])
         try q.write { try $0.execute(sql: "UPDATE ask_forks SET last_used_at=0 WHERE fork_id=?", arguments: [f.id]) }
         #expect(try q.read { try SessionAsk.expiredForks($0, now: t0 + 116 * 60_000) }.isEmpty)

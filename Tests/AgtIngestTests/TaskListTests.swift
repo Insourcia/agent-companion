@@ -4,7 +4,7 @@ import Foundation
 import GRDB
 import Testing
 
-/// Liste de tâches native, reconstituée sans modèle depuis `TaskCreate`, `TaskUpdate` et `TodoWrite`.
+/// Native task list, rebuilt without a model from `TaskCreate`, `TaskUpdate` and `TodoWrite`.
 @Suite struct TaskListTests {
     static func call(_ uuid: String, _ sid: String, _ name: String, _ input: [String: Any], ts: String) -> String {
         Fx.line(["type": "assistant", "uuid": uuid, "sessionId": sid, "timestamp": ts,
@@ -16,7 +16,7 @@ import Testing
                  "message": ["role": "user", "content": [["type": "tool_result", "tool_use_id": "toolu_\(call)", "content": text]]]])
     }
 
-    /// Le format réel : l'identifiant d'une tâche créée n'est que dans le résultat, `TaskUpdate` ne porte que ce qui change.
+    /// The real format: a created task's identifier is only in the result, `TaskUpdate` only carries what changes.
     static func session(_ sid: String) -> [String] {
         [
             Fx.user("u1", sid, "fais le travail"),
@@ -41,7 +41,7 @@ import Testing
         #expect(t.total == 2)
         #expect(t.current == "Correction du bug")
         #expect(t.items.map(\.subject) == ["Écrire le test", "Corriger le bug"])
-        #expect(TaskSummaryText.line(t) == "1/2 faites, en cours : Correction du bug")
+        #expect(TaskSummaryText.line(t) == "1/2 done, in progress: Correction du bug")
         let d = try #require(try sb.pool.read { try Queries.detail($0, id: S1) })
         #expect(d.tasks == t)
     }
@@ -61,7 +61,7 @@ import Testing
         #expect(t.done == 1)
         #expect(t.total == 3)
         #expect(t.current == "Faire B")
-        // Liste vidée : plus rien à montrer.
+        // List emptied: nothing left to show.
         try sb.append("p1", S1, Self.call("t3", S1, "TodoWrite", ["todos": [] as [Any]], ts: "2026-11-01T10:00:03.000Z"))
         try sb.scan()
         #expect(try sb.pool.read { try Queries.tasks($0, session: S1) } == nil)
@@ -74,7 +74,7 @@ import Testing
         #expect(try sb.pool.read { try Queries.tasks($0, session: S1) } == nil)
     }
 
-    /// Base indexée avant la v23 : les mutations sont relues dans les transcripts.
+    /// Database indexed before v23: mutations are read back from the transcripts.
     @Test func backfillReadsOpsOfAlreadyIndexedMessages() throws {
         let sb = try Sandbox()
         try sb.write("p1", S1, Self.session(S1))
@@ -103,7 +103,7 @@ import Testing
 
     @Test func teamCardCarriesProgressNotTheList() {
         let tasks = TaskListSummary(done: 3, total: 7, current: "Écriture du test", items: [])
-        var i = TeamCardInput(session: S1, title: nil, titleOrigin: .aucun, state: .vivante, lastMessageAt: 0, sleptAt: nil,
+        var i = TeamCardInput(session: S1, title: nil, titleOrigin: .missing, state: .live, lastMessageAt: 0, sleptAt: nil,
                               gitBranch: nil, firstPrompt: nil, summary: nil, tags: nil, files: [], cwd: nil)
         i.tasks = tasks
         let card = TeamCards.build(i, repo: TeamRepoInfo(root: "/tmp/r", remote: "gitlab.com/x/y", branch: "main"), person: "nina", name: "R", now: 0)

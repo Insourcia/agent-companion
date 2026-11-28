@@ -4,8 +4,8 @@ import Foundation
 import GRDB
 import Testing
 
-/// Refus 429 de l'endpoint d'usage : l'attente demandée par Anthropic est tenue en entier (Agent Burn, c329f9c).
-/// Valeurs inventées.
+/// 429 refusal from the usage endpoint: the wait requested by Anthropic is honored in full (Agent Burn, c329f9c).
+/// Made-up values.
 @Suite struct RateLimitTests {
     func service() throws -> QuotaService {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("agco-429-\(UUID().uuidString)")

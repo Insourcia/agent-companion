@@ -3,7 +3,7 @@ import AgtLifecycle
 import AgtLLM
 import Foundation
 
-/// Fusion de sessions (feuille Doublons, `agco merge`), portée de `session-dedup`.
+/// Session merging (Doublons sheet, `agco merge`), ported from `session-dedup`.
 extension Services {
     nonisolated(unsafe) static var merge: SessionMerge!
 
@@ -15,10 +15,10 @@ extension Services {
         let s = d.server
 
         func sessions(_ p: JSONValue?) throws -> (String, [String]) {
-            guard let pv = p?["pivot"]?.stringValue else { throw AgtError.invalid("pivot attendu") }
+            guard let pv = p?["pivot"]?.stringValue else { throw AgtError.invalid(L("pivot expected")) }
             let pivot = try d.resolveSession(pv)
             let others = try (p?["others"]?.stringArray ?? []).map { try d.resolveSession($0) }.filter { $0 != pivot }
-            guard !others.isEmpty else { throw AgtError.invalid("au moins une autre session attendue (others)") }
+            guard !others.isEmpty else { throw AgtError.invalid(L("at least one other session expected (others)")) }
             return (pivot, others)
         }
         s.register("sessions.merge.plan") { p in
@@ -34,7 +34,7 @@ extension Services {
             o.instructions = p?["instructions"]?.stringValue
             o.pivotProfile = p?["pivot_profile"]?.stringValue
             o.trash = p?["trash"]?.boolValue ?? false
-            if o.trash, p?["confirm"]?.boolValue != true { throw AgtError.invalid("la corbeille demande une confirmation (confirm: true)") }
+            if o.trash, p?["confirm"]?.boolValue != true { throw AgtError.invalid(L("the trash requires a confirmation (confirm: true)")) }
             let r = try m.run(pivot: pivot, others: others, options: o)
             d.server.notifyChanged(["sessions", "session_copies"])
             return try JSONValue.from(r)

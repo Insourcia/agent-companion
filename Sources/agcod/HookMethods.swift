@@ -4,15 +4,15 @@ import AgtTools
 import Foundation
 import GRDB
 
-/// Hooks de Claude Code (`agco hook <événement>`, `AgentHooks`) côté démon : l'événement est enregistré tout de
-/// suite (le hook attend au plus 300 ms), puis la notification et le relevé des sessions vivantes partent sur une
-/// file à part. Messages de salle remis par UserPromptSubmit (`RoomInbox`). Installation du bloc `hooks` dans un
-/// profil, sur demande seulement (`HookInstaller`).
+/// Claude Code hooks (`agco hook <événement>`, `AgentHooks`) on the daemon side: the event is recorded right away
+/// (the hook waits at most 300 ms), then the notification and the live session scan run on a separate queue.
+/// Room messages delivered through UserPromptSubmit (`RoomInbox`). Installation of the `hooks` block in a
+/// profile, on request only (`HookInstaller`).
 extension Services {
     static let hookQueue = DispatchQueue(label: "agcod.hooks", qos: .userInitiated)
 
-    /// PID du processus `claude` qui a lancé le hook : la session vivante qui porte cet identifiant, sinon le
-    /// premier ancêtre du hook (`ppid`, en remontant) qui est une session vivante ou un processus `claude`.
+    /// PID of the `claude` process that ran the hook: the live session carrying this identifier, otherwise the
+    /// hook's first ancestor (`ppid`, walking up) that is a live session or a `claude` process.
     static func hookPID(sessionID: String, ppid: Int64?) -> Int64? {
         let live = Services.live?.snapshot() ?? []
         if let l = live.first(where: { $0.entry.sessionId == sessionID }) { return Int64(l.entry.pid) }
@@ -31,7 +31,7 @@ extension Services {
     static func registerHookMethods(_ d: Daemon) {
         let s = d.server
         s.register("hooks.event") { p in
-            guard let p, let e = try? p.decode(HookEvent.self), !e.sessionID.isEmpty else { throw AgtError.invalid("événement de hook illisible") }
+            guard let p, let e = try? p.decode(HookEvent.self), !e.sessionID.isEmpty else { throw AgtError.invalid(L("unreadable hook event")) }
             let now = nowMs()
             let pid = hookPID(sessionID: e.sessionID, ppid: p["ppid"]?.intValue)
             var outcome = HookState.Outcome.none
@@ -40,8 +40,8 @@ extension Services {
                 var st = try HookState.fetchOne(db, key: e.sessionID) ?? HookState(sessionID: e.sessionID)
                 if let dir = p["config_dir"]?.stringValue, !dir.isEmpty { st.configDir = normalizeCwd(dir) }
                 if let pid { st.pid = pid }
-                // `/clear` ou une compaction : le même processus porte un nouvel identifiant. L'ancien n'attend
-                // plus rien, et ses messages de salle passent au nouveau.
+                // `/clear` or a compaction: the same process carries a new identifier. The old one is no longer
+                // waiting for anything, and its room messages move to the new one.
                 if e.event == "SessionStart", let pid {
                     let olds = try String.fetchAll(db, sql: "SELECT session_id FROM session_hooks WHERE pid=? AND session_id<>?",
                                                    arguments: [pid, e.sessionID])
@@ -62,21 +62,21 @@ extension Services {
                 state = st
             }
             var out: [String: JSONValue] = ["ok": true]
-            if e.event == "UserPromptSubmit" { claimEspaceMessages(d, session: e.sessionID, cwd: e.cwd) }
+            if e.event == "UserPromptSubmit" { claimSpaceMessages(d, session: e.sessionID, cwd: e.cwd) }
             if e.event == "UserPromptSubmit",
                let ctx = try d.db.read({ try RoomInbox.context(RoomInbox.pending($0, session: e.sessionID)) }) {
-                // Marqués remis seulement à l'accusé de réception (`rooms.inbox.ack`) : un hook qui n'a pas pu
-                // écrire sa sortie les remettra au tour suivant plutôt que de les perdre.
+                // Marked delivered only on acknowledgement (`rooms.inbox.ack`): a hook that could not write its
+                // output will deliver them on the next turn rather than lose them.
                 out["output"] = .string(RoomInbox.hookOutput(context: ctx.text))
                 out["ids"] = .array(ctx.ids.map { .int($0) })
             }
             hookQueue.async { afterHook(d, e, outcome, state) }
             return .object(out)
         }
-        // Installation : aperçu (chemin d'`agco` : celui des déclarations relayées, `agcoPath`), puis écriture après confirmation (Réglages, `agco hook install`).
+        // Installation: preview (`agco` path: the one from relayed declarations, `agcoPath`), then write after confirmation (Settings, `agco hook install`).
         func trackedDir(_ p: JSONValue?) throws -> String {
             guard let dir = p?["config_dir"]?.stringValue, toolProfiles(d).contains(where: { $0.configDir == dir }) else {
-                throw AgtError.invalid("config_dir d'un profil suivi attendu")
+                throw AgtError.invalid(L("config_dir of a tracked profile expected"))
             }
             return dir
         }
@@ -102,12 +102,12 @@ extension Services {
         }
     }
 
-    /// Premiers messages de l'espace d'équipe adressés à ce Mac, et diffusions : la session qui commence un tour les
-    /// réserve si son dépôt est du bon périmètre (`BusDelivery.claim`), avant la lecture de sa file. Le répertoire
-    /// est celui du hook, à défaut celui que le démon connaît à la session.
-    static func claimEspaceMessages(_ d: Daemon, session sid: String, cwd given: String?) {
+    /// First team-space messages addressed to this Mac, and broadcasts: the session starting a turn claims them if
+    /// its repository is in the right scope (`BusDelivery.claim`), before reading its queue. The directory is the
+    /// hook's, failing that the one the daemon knows for the session.
+    static func claimSpaceMessages(_ d: Daemon, session sid: String, cwd given: String?) {
         guard let svc = Services.bus else { return }
-        let configs = svc.activeConfigs().filter { $0.espace != nil }
+        let configs = svc.activeConfigs().filter { $0.space != nil }
         guard !configs.isEmpty else { return }
         let cwd = given.flatMap { $0.isEmpty ? nil : $0 } ?? (try? sessionCwd(d, sid)) ?? nil
         let scopes = BusDelivery.scopes(from: cwd)
@@ -126,7 +126,7 @@ extension Services {
         }
     }
 
-    /// Suite d'un événement, hors du délai du hook : relevé des sessions vivantes, notification.
+    /// Follow-up of an event, outside the hook's time limit: live session scan, notification.
     static func afterHook(_ d: Daemon, _ e: HookEvent, _ outcome: HookState.Outcome, _ state: HookState) {
         d.server.notifyChanged(["session_hooks"])
         switch outcome {

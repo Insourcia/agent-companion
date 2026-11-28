@@ -1,6 +1,6 @@
 package main
 
-// Registre de l'espace, côté Go : le portage des règles de l'app (Sources/AgtCore/EspaceCrypto.swift, protocole v2).
+// Registre de l'espace, côté Go : le portage des règles de l'app (Sources/AgtCore/SpaceCrypto.swift, protocole v2).
 // Le serveur rejoue le registre avant d'y admettre une entrée : une entrée que les apps refuseraient n'entre pas,
 // sans quoi un seul membre rendrait le registre illisible pour toujours.
 // Ce code ne doit jamais accepter une entrée que l'app refuse. Là où deux lecteurs JSON pourraient diverger, la

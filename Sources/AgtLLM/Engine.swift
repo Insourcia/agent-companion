@@ -2,14 +2,14 @@ import AgtCore
 import Foundation
 import GRDB
 
-/// Une tâche à exécuter : type, sessions visées, origine, maillon imposé pour ce clic (P6), paramètres.
+/// A task to run: type, target sessions, origin, link forced for this click (P6), parameters.
 public struct LLMJob: Codable, Sendable, Equatable {
     public var type: TaskType
     public var sessions: [String]
-    /// « fond », « manuel » (app), « cli », « relance ».
+    /// `background`, `manual` (app), `cli`, `retry`, `export`.
     public var trigger: String
     public var override: ChainLink?
-    /// `days`, `project` (rapport, nettoyage, doublons sans sélection), `destination` (export).
+    /// `days`, `project` (report, cleanup, duplicates without a selection), `destination` (export).
     public var params: [String: JSONValue]
 
     public init(type: TaskType, sessions: [String], trigger: String, override: ChainLink? = nil, params: [String: JSONValue] = [:]) {
@@ -25,8 +25,8 @@ public struct LLMOutcome: Sendable {
     public var output: JSONValue?
 }
 
-/// Moteur LLM (spec §7) : une file, au plus deux tâches à la fois, les tâches à la demande d'abord.
-/// Chaque essai d'un maillon est une ligne de `llm_runs` ; un repli pointe sur l'essai précédent (`fallback_of`).
+/// LLM engine (spec §7): one queue, at most two tasks at a time, on-demand tasks first.
+/// Each attempt on a link is a row of `llm_runs`; a fallback points to the previous attempt (`fallback_of`).
 public final class LLMEngine: @unchecked Sendable {
     public let db: DatabasePool
     let paths: AgtPaths
@@ -35,7 +35,7 @@ public final class LLMEngine: @unchecked Sendable {
     public var isConfigured: @Sendable (ProviderKind, ProviderConfig) -> Bool = { Providers.configured($0, config: $1) }
     public var onChange: (([String]) -> Void)?
     public var onProgress: ((JSONValue) -> Void)?
-    /// Appelé après chaque tâche réussie (miroir Notion des journaux).
+    /// Called after each successful task (Notion mirror of the logs).
     public var onSuccess: ((LLMJob) -> Void)?
     /// Called when a task failed on every provider of its chain, with the last provider tried (outbound events).
     public var onFailure: ((LLMJob, _ lastProvider: String?) -> Void)?
@@ -53,7 +53,7 @@ public final class LLMEngine: @unchecked Sendable {
 
     // MARK: File
 
-    /// Met la tâche en file et rend l'identifiant de sa première exécution (visible tout de suite dans `llm_runs`).
+    /// Queues the task and returns the id of its first run (visible right away in `llm_runs`).
     @discardableResult
     public func submit(_ job: LLMJob, cancel: LLMCancel? = nil, completion: ((LLMOutcome) -> Void)? = nil) throws -> Int64 {
         let row = try insertRun(job, fallbackOf: nil)
@@ -67,7 +67,7 @@ public final class LLMEngine: @unchecked Sendable {
         return row
     }
 
-    /// Exécute et attend (CLI, tests).
+    /// Runs and waits (CLI, tests).
     public func run(_ job: LLMJob, cancel: LLMCancel? = nil) throws -> LLMOutcome {
         let sem = DispatchSemaphore(value: 0)
         nonisolated(unsafe) var out: LLMOutcome?
@@ -91,16 +91,16 @@ public final class LLMEngine: @unchecked Sendable {
         lock.lock()
         var started: [(Int64, LLMJob, LLMCancel?)] = []
         while runningSessions.count < maxConcurrent, !pending.isEmpty {
-            let i = pending.firstIndex { $0.job.type.isOnDemand || $0.job.trigger != "fond" } ?? 0
+            let i = pending.firstIndex { $0.job.type.isOnDemand || $0.job.trigger != "background" } ?? 0
             let p = pending.remove(at: i)
             runningSessions[p.row] = p.job.sessions
             started.append((p.row, p.job, p.cancel))
         }
         lock.unlock()
         for (row, job, cancel) in started {
-            // Un thread à soi par tâche (au plus `maxConcurrent`) : l'appel au modèle bloque longtemps, et `run` attend
-            // sur un sémaphore. Sur une file GCD partagée, des appelants bloqués (pool coopératif de Swift, requêtes
-            // du démon) peuvent épuiser les threads et la tâche attendue ne démarre jamais.
+            // One dedicated thread per task (at most `maxConcurrent`): the model call blocks for a long time, and `run` waits
+            // on a semaphore. On a shared GCD queue, blocked callers (Swift's cooperative pool, daemon requests) can
+            // exhaust the threads, and the awaited task never starts.
             let t = Thread { [self] in
                 let outcome = execute(row: row, job: job, cancel: cancel)
                 lock.lock()
@@ -116,7 +116,7 @@ public final class LLMEngine: @unchecked Sendable {
         }
     }
 
-    // MARK: Exécution
+    // MARK: Execution
 
     struct Input {
         var system: String
@@ -137,7 +137,7 @@ public final class LLMEngine: @unchecked Sendable {
         let allowed = (try? db.read { try TaskContext.allowedProviders($0, sessions: job.sessions) }) ?? nil
         let input: Input
         do { input = try buildInput(job, route) } catch {
-            fail(firstRow, "entrée impossible : \(error)")
+            fail(firstRow, L(format: "could not build the input: %@", "\(error)"))
             onFailure?(job, nil)
             return LLMOutcome(runID: firstRow, ok: false, failure: "\(error)")
         }
@@ -146,15 +146,15 @@ public final class LLMEngine: @unchecked Sendable {
         var reasons: [String] = []
         var lastProvider: String?
         for link in chain {
-            // Arrêt demandé : ni ce maillon ni les suivants (un repli relancerait la tâche qu'on vient d'arrêter).
+            // Stop requested: neither this link nor the following ones (a fallback would restart the task just stopped).
             if cancel?.isCancelled == true {
                 if let r = pendingRow { fail(r, LLMCancel.reason); pendingRow = nil }
                 reasons = [LLMCancel.reason]
                 break
             }
-            guard let kind = link.kind else { reasons.append("fournisseur inconnu \(link.provider)"); continue }
-            if let allowed, !allowed.contains(kind.rawValue) { reasons.append("\(kind.label) exclu par la politique du projet"); continue }
-            guard isConfigured(kind, config) else { reasons.append("\(kind.label) non configuré"); continue }
+            guard let kind = link.kind else { reasons.append(L(format: "unknown provider %@", link.provider)); continue }
+            if let allowed, !allowed.contains(kind.rawValue) { reasons.append(L(format: "%@ excluded by the project policy", kind.label)); continue }
+            guard isConfigured(kind, config) else { reasons.append(L(format: "%@ not configured", kind.label)); continue }
             let row: Int64
             if let r = pendingRow { row = r; pendingRow = nil } else {
                 guard let r = try? insertRun(job, fallbackOf: previous) else { continue }
@@ -165,15 +165,15 @@ public final class LLMEngine: @unchecked Sendable {
             lastProvider = kind.rawValue
             let estimate = estimateTokens(input.system) + estimateTokens(input.user) + route.maxOutputTokens
             if let max = route.maxTokens, estimate > max {
-                let m = "\(kind.label) : \(estimate) tokens estimés, au-delà du plafond de \(max)"
+                let m = L(format: "%@: %@ estimated tokens, above the cap of %@", kind.label, "\(estimate)", "\(max)")
                 fail(row, m); reasons.append(m); continue
             }
             if kind == .anthropic, let max = route.maxCostUSD,
                let c = AnthropicPricing.cost(model: link.model, tokensIn: estimate - route.maxOutputTokens, tokensOut: route.maxOutputTokens), c > max {
-                let m = "API Anthropic : coût estimé \(String(format: "%.2f", c)) $, au-delà du plafond de \(max) $"
+                let m = L(format: "Anthropic API: estimated cost $%@, above the cap of $%@", String(format: "%.2f", c), "\(max)")
                 fail(row, m); reasons.append(m); continue
             }
-            progress(row, job, status: "en_cours", link: link)
+            progress(row, job, status: "in_progress", link: link)
             let t0 = Date()
             do {
                 let resp = try providerFactory(kind, config).complete(
@@ -193,23 +193,23 @@ public final class LLMEngine: @unchecked Sendable {
                 AgtLog.shared.info("tâche \(job.type.rawValue) : échec du maillon \(kind.rawValue) (exécution \(row))")
             }
         }
-        let summary = reasons.isEmpty ? "aucun fournisseur dans la chaîne" : reasons.joined(separator: ", puis ")
-        if let r = pendingRow { fail(r, "aucun fournisseur utilisable : \(summary)") }
+        let summary = reasons.isEmpty ? L("no provider in the chain") : reasons.joined(separator: L(", then "))
+        if let r = pendingRow { fail(r, L(format: "no usable provider: %@", summary)) }
         let last = pendingRow ?? previous ?? firstRow
         onChange?(["llm_runs"])
-        progress(last, job, status: "echec", message: summary)
+        progress(last, job, status: "failed", message: summary)
         if cancel?.isCancelled != true { onFailure?(job, lastProvider) }
         return LLMOutcome(runID: last, ok: false, failure: summary)
     }
 
-    // MARK: Lignes de llm_runs
+    // MARK: llm_runs rows
 
     func insertRun(_ job: LLMJob, fallbackOf: Int64?) throws -> Int64 {
         let data = String(decoding: try JSONEncoder().encode(job), as: UTF8.self)
         return try db.write { db in
             try db.execute(sql: """
                 INSERT INTO llm_runs(task_type, session_id, status, fallback_of, trigger, started_at, job)
-                VALUES(?, ?, 'en_cours', ?, ?, ?, ?)
+                VALUES(?, ?, 'in_progress', ?, ?, ?, ?)
                 """, arguments: [job.type.rawValue, job.sessions.count == 1 ? job.sessions[0] : nil, fallbackOf, job.trigger, nowMs(), data])
             return db.lastInsertedRowID
         }
@@ -236,19 +236,19 @@ public final class LLMEngine: @unchecked Sendable {
 
     func fail(_ row: Int64, _ reason: String, ms: Int? = nil) {
         _ = try? db.write { db in
-            try db.execute(sql: "UPDATE llm_runs SET status='echec', failure_reason=?, duration_ms=?, finished_at=? WHERE id=?",
+            try db.execute(sql: "UPDATE llm_runs SET status='failed', failure_reason=?, duration_ms=?, finished_at=? WHERE id=?",
                            arguments: [String(reason.prefix(400)), ms, nowMs(), row])
         }
         onChange?(["llm_runs"])
     }
 
-    /// Raison d'une exécution coupée par l'arrêt du démon : la tâche n'a pas échoué, la passe de fond la refait.
-    public static let interruptedReason = "interrompue (démon arrêté)"
+    /// Reason for a run cut short by the daemon stopping: the task did not fail, the background pass redoes it.
+    public static let interruptedReason = "interrupted (daemon stopped)"
 
-    /// Au démarrage du démon : une exécution restée « en cours » a été interrompue ; elle reste relançable.
+    /// At daemon startup: a run left "running" was interrupted; it can still be retried.
     public func markInterrupted() {
         _ = try? db.write { db in
-            try db.execute(sql: "UPDATE llm_runs SET status='echec', failure_reason=?, finished_at=? WHERE status='en_cours'",
+            try db.execute(sql: "UPDATE llm_runs SET status='failed', failure_reason=?, finished_at=? WHERE status='in_progress'",
                            arguments: [Self.interruptedReason, nowMs()])
         }
     }
@@ -261,17 +261,17 @@ public final class LLMEngine: @unchecked Sendable {
         onProgress?(.object(d))
     }
 
-    /// Relance (§7.3, point 4) : la même tâche, depuis le début de la chaîne.
+    /// Retry (§7.3, point 4): the same task, from the start of the chain.
     public func retry(run id: Int64) throws -> Int64 {
         guard let data = try db.read({ db in try String.fetchOne(db, sql: "SELECT job FROM llm_runs WHERE id=?", arguments: [id]) }),
               var job = try? JSONDecoder().decode(LLMJob.self, from: Data(data.utf8)) else {
-            throw LLMFailure(.configuration, "exécution \(id) introuvable ou sans description de tâche")
+            throw LLMFailure(.configuration, L(format: "run %@ not found or without a task description", "\(id)"))
         }
-        job.trigger = "relance"
+        job.trigger = "retry"
         return try submit(job)
     }
 
-    // MARK: Réglages
+    // MARK: Settings
 
     public func setting(_ key: String) -> JSONValue? {
         guard let s = try? db.read({ db in try String.fetchOne(db, sql: "SELECT value FROM settings WHERE key=?", arguments: [key]) }) else { return nil }
@@ -293,7 +293,7 @@ public final class LLMEngine: @unchecked Sendable {
         return r
     }
 
-    /// Ordre et fournisseurs coupés choisis dans Réglages › Moteur LLM (réglage `llm.providers`).
+    /// Order and disabled providers chosen in Settings › LLM Engine (`llm.providers` setting).
     public func providerPrefs() -> ProviderPrefs? {
         guard let v = setting("llm.providers"), let d = try? JSONEncoder().encode(v) else { return nil }
         return try? JSONDecoder().decode(ProviderPrefs.self, from: d)
@@ -301,7 +301,7 @@ public final class LLMEngine: @unchecked Sendable {
 
     public func setProviderPrefs(_ p: ProviderPrefs) throws {
         let unknown = (p.order + p.off).filter { ProviderKind(rawValue: $0) == nil }
-        guard unknown.isEmpty else { throw LLMFailure(.configuration, "fournisseur inconnu : \(unknown.joined(separator: ", "))") }
+        guard unknown.isEmpty else { throw LLMFailure(.configuration, L(format: "unknown provider: %@", unknown.joined(separator: ", "))) }
         let raw = String(decoding: try JSONEncoder().encode(ProviderPrefs(order: p.fullOrder, off: p.off)), as: UTF8.self)
         try db.write { db in
             try db.execute(sql: "INSERT INTO settings(key, value) VALUES('llm.providers', ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
@@ -330,8 +330,8 @@ public final class LLMEngine: @unchecked Sendable {
 
     public func providerConfig() -> ProviderConfig {
         let profiles = (try? db.read { db in
-            // Le profil le plus récemment actif d'abord : c'est celui qui est connecté. Un dossier de profil qui ne sert plus
-            // (ex. ~/.claude gardé pour ses liens partagés) tomberait sinon en tête de l'ordre alphabétique.
+            // Most recently active profile first: it is the one that is signed in. A profile folder no longer in use
+            // (e.g. ~/.claude kept for its shared links) would otherwise come first in alphabetical order.
             try Row.fetchAll(db, sql: """
                 SELECT p.label, p.config_dir FROM profiles p WHERE p.enabled=1
                 ORDER BY (SELECT max(s.last_message_at) FROM session_copies c JOIN sessions s ON s.id=c.session_id WHERE c.profile_id=p.id) DESC,
@@ -342,7 +342,7 @@ public final class LLMEngine: @unchecked Sendable {
                               claudePath: setting("llm.claude_path")?.stringValue, profiles: profiles, runsDir: paths.llmRunsDir)
     }
 
-    /// État de chaque fournisseur, pour Réglages › Moteur LLM et `agco llm status`.
+    /// State of each provider, for Settings › LLM Engine and `agco llm status`.
     public func providersStatus() -> [String: JSONValue] {
         let c = providerConfig()
         var o: [String: JSONValue] = [:]

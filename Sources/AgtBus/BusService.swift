@@ -2,11 +2,11 @@ import AgtCore
 import Foundation
 import GRDB
 
-/// Module bus du démon (spec §8) : un lecteur `nats sub --stream` par bus actif, le bus local
-/// (`nats-server -js` sur 127.0.0.1), l'envoi par les scripts d'équipe.
+/// Daemon bus module (spec §8): one `nats sub --stream` reader per active bus, the local bus
+/// (`nats-server -js` on 127.0.0.1), sending through the team scripts.
 ///
-/// Garde-fou : un bus d'équipe trouvé dans `~/.agent-bus` n'est lu qu'une fois activé dans l'app
-/// (`bus.enabled`), jamais d'office.
+/// Safeguard: a team bus found in `~/.agent-bus` is only read once enabled in the app
+/// (`bus.enabled`), never by default.
 public final class BusService: @unchecked Sendable {
     public struct State: Sendable {
         public var bus: String
@@ -23,20 +23,20 @@ public final class BusService: @unchecked Sendable {
     let supportDir: URL
     public let natsPath: String
     public let natsServerPath: String
-    /// Racine des bus d'équipe (`AGENT_BUS_HOME`, par défaut `~/.agent-bus`).
+    /// Root of team buses (`AGENT_BUS_HOME`, `~/.agent-bus` by default).
     public let teamHome: URL
     public var onChange: ([String]) -> Void = { _ in }
-    /// Message nouveau adressé à ce poste, arrivé en direct (pas pendant le rattrapage), avec son heure dans le flux (ms).
-    /// Message reçu : bus, fil, enveloppe, date d'envoi, et sa référence `<bus>/<flux>/<séquence>` (`room_inbox.ref`).
+    /// New message addressed to this machine, arrived live (not during catch-up), with its time in the stream (ms).
+    /// Received message: bus, thread, envelope, send date, and its `<bus>/<flux>/<séquence>` reference (`room_inbox.ref`).
     public var onIncoming: (BusConfig, String, BusEnvelope, Int64, String) -> Void = { _, _, _, _, _ in }
     public var enabledBuses: () -> Set<String> = { [] }
     public var localEnabled: () -> Bool = { false }
     public var localPort: () -> Int = { 4250 }
-    /// Équipes de l'espace vues comme des bus (`BusConfig.espace`), et leur canal chiffré.
-    public var espaceConfigs: () -> [BusConfig] = { [] }
-    public var espaceChannel: (BusConfig) -> EspaceChannel? = { _ in nil }
-    /// Équipes de l'espace dont l'utilisateur a coupé le bus (actives sinon : les rejoindre vaut accord).
-    public var espaceOff: () -> Set<String> = { [] }
+    /// Space teams seen as buses (`BusConfig.space`), and their encrypted channel.
+    public var spaceConfigs: () -> [BusConfig] = { [] }
+    public var spaceChannel: (BusConfig) -> SpaceChannel? = { _ in nil }
+    /// Space teams whose bus the user turned off (active otherwise: joining them counts as consent).
+    public var spaceOff: () -> Set<String> = { [] }
 
     let q = DispatchQueue(label: "agco.bus")
     private var readers: [String: BusReader] = [:]
@@ -44,9 +44,9 @@ public final class BusService: @unchecked Sendable {
     private var server: Process?
     private var timer: DispatchSourceTimer?
     private let startedAt = nowMs()
-    private var espaceNames: [String] = []
-    /// Fil désigné par l'app à l'envoi, en attendant que le message revienne par le flux : le format du bus ne
-    /// porte pas le fil. Clé : bus, destinataire, étiquette de la session émettrice.
+    private var spaceNames: [String] = []
+    /// Thread designated by the app when sending, until the message comes back through the stream: the bus format does
+    /// not carry the thread. Key: bus, recipient, tag of the sending session.
     private var threadHints: [String: (thread: String, at: Int64)] = [:]
     private let hintsLock = NSLock()
 
@@ -57,7 +57,7 @@ public final class BusService: @unchecked Sendable {
         hintsLock.withLock { threadHints[Self.hintKey(bus, to: to, tag: session.map { String($0.id.prefix(8)) })] = (thread, nowMs()) }
     }
 
-    /// L'indice sert une fois, dans les deux minutes.
+    /// The hint is used once, within two minutes.
     private func takeHint(_ bus: String, env: BusEnvelope) -> String? {
         hintsLock.withLock {
             let now = nowMs()
@@ -76,8 +76,8 @@ public final class BusService: @unchecked Sendable {
             if let d = helpersDir, FileManager.default.isExecutableFile(atPath: d.appendingPathComponent(n).path) { return d.appendingPathComponent(n).path }
             return system ?? n
         }
-        // Client : celui du système d'abord. C'est celui des scripts d'équipe, et sur ce Mac seul ce chemin joint le
-        // serveur d'équipe par tailmix (une copie du même binaire, ou celui de l'app, échoue : écart 62).
+        // Client: the system one first. It is the one the team scripts use, and on this Mac only this path reaches the
+        // team server through tailmix (a copy of the same binary, or the app's, fails: gap 62).
         natsPath = env["AGT_NATS"] ?? helper("nats", systemFirst: true)
         natsServerPath = env["AGT_NATS_SERVER"] ?? helper("nats-server")
         self.teamHome = teamHome ?? URL(fileURLWithPath: env["AGT_AGENT_BUS_HOME"] ?? (NSHomeDirectory() + "/.agent-bus"), isDirectory: true)
@@ -89,10 +89,10 @@ public final class BusService: @unchecked Sendable {
 
     public var localHome: URL { supportDir.appendingPathComponent("bus", isDirectory: true) }
 
-    /// Bus d'équipe déclarés (actifs ou non).
+    /// Declared team buses (active or not).
     public func teamConfigs() -> [BusConfig] { BusConfig.discover(home: teamHome, fallbackIdentity: Self.defaultIdentity) }
 
-    /// Config du bus local, écrite au premier lancement sous `bus/buses/local/config` (format des scripts).
+    /// Local bus config, written on first launch under `bus/buses/local/config` (scripts' format).
     public func localConfig() -> BusConfig {
         let dir = localHome.appendingPathComponent("buses/local", isDirectory: true)
         let url = "nats://127.0.0.1:\(localPort())"
@@ -114,17 +114,17 @@ public final class BusService: @unchecked Sendable {
         return BusConfig(name: "local", identity: id, url: url, stream: "AGENTS", marker: "", dir: dir, home: localHome, local: true)
     }
 
-    /// Bus actifs : bus d'équipe activés, équipes de l'espace non coupées, plus le bus local s'il est lancé.
+    /// Active buses: enabled team buses, space teams not turned off, plus the local bus if it is running.
     public func activeConfigs() -> [BusConfig] {
-        let on = enabledBuses(), off = espaceOff()
-        return teamConfigs().filter { on.contains($0.name) } + espaceConfigs().filter { !off.contains($0.name) }
+        let on = enabledBuses(), off = spaceOff()
+        return teamConfigs().filter { on.contains($0.name) } + spaceConfigs().filter { !off.contains($0.name) }
             + (localEnabled() ? [localConfig()] : [])
     }
 
     public func config(_ name: String) throws -> BusConfig {
         if name == "local" { return localConfig() }
-        guard let c = teamConfigs().first(where: { $0.name == name }) ?? espaceConfigs().first(where: { $0.name == name }) else {
-            throw AgtError.notFound("bus \(name) inconnu")
+        guard let c = teamConfigs().first(where: { $0.name == name }) ?? spaceConfigs().first(where: { $0.name == name }) else {
+            throw AgtError.notFound(L(format: "unknown bus %@", name))
         }
         return c
     }
@@ -132,7 +132,7 @@ public final class BusService: @unchecked Sendable {
     public func currentStates() -> [State] {
         q.sync {
             let active = Set(activeConfigs().map(\.name))
-            var out: [State] = (teamConfigs() + espaceConfigs()).map { c in
+            var out: [State] = (teamConfigs() + spaceConfigs()).map { c in
                 states[c.name] ?? State(bus: c.name, local: false, enabled: active.contains(c.name), status: "arrete", detail: nil, url: c.url, identity: c.identity)
             }
             if localEnabled() {
@@ -154,7 +154,7 @@ public final class BusService: @unchecked Sendable {
         timer = t
     }
 
-    /// Arrêt du démon : lecteurs et serveur local s'arrêtent avec lui (un nats-server orphelin garderait le port).
+    /// Daemon shutdown: readers and the local server stop with it (an orphaned nats-server would hold the port).
     public func shutdown() {
         q.sync {
             for r in readers.values { r.stop() }
@@ -163,7 +163,7 @@ public final class BusService: @unchecked Sendable {
         }
     }
 
-    /// Réglages changés : démarre ou arrête les lecteurs et le serveur local.
+    /// Settings changed: starts or stops the readers and the local server.
     public func refresh() { q.async { self.reconcile() } }
 
     private func reconcile() {
@@ -175,19 +175,19 @@ public final class BusService: @unchecked Sendable {
             readers[name] = nil
             states[name] = nil
         }
-        espaceNames = espaceConfigs().map(\.name)
+        spaceNames = spaceConfigs().map(\.name)
         for c in active where readers[c.name] == nil || readers[c.name]?.cfg != c {
-            // Équipe de l'espace : pas de lecteur tant que ce Mac ne peut pas lire le registre (invitation pas encore
-            // approuvée, Mac à confirmer) ; sinon les messages lus entre-temps seraient perdus pour cette session.
-            if c.espace != nil {
+            // Space team: no reader as long as this Mac cannot read the registry (invitation not yet
+            // approved, Mac to confirm); otherwise messages read in the meantime would be lost for this session.
+            if c.space != nil {
                 do {
-                    guard let ch = espaceChannel(c) else { throw AgtError.refused("canal chiffré indisponible") }
+                    guard let ch = spaceChannel(c) else { throw AgtError.refused(L("encrypted channel unavailable")) }
                     _ = try ch.snapshot()
                 } catch {
                     readers[c.name]?.stop()
                     readers[c.name] = nil
                     states[c.name] = State(bus: c.name, local: false, enabled: true, status: "injoignable",
-                                           detail: "registre de l'équipe : \(error)", url: c.url, identity: c.identity)
+                                           detail: L(format: "team registry: %@", "\(error)"), url: c.url, identity: c.identity)
                     continue
                 }
             }
@@ -211,10 +211,10 @@ public final class BusService: @unchecked Sendable {
         onChange(["bus_threads"])
     }
 
-    /// Une fois par bus : les messages sortants que l'ancienne règle avait rangés dans « le dernier fil du
-    /// correspondant » retrouvent leur fil (`BusStore.refilePlan`). Chaque déplacement est journalisé.
+    /// Once per bus: outgoing messages the old rule had filed in "the last thread with the
+    /// correspondent" get back their thread (`BusStore.refilePlan`). Each move is logged.
     private func refileOnce(_ c: BusConfig) {
-        guard c.espace == nil else { return }
+        guard c.space == nil else { return }
         let key = "bus.reclassement.1.\(c.name)"
         guard ((try? db.read { try Bool.fetchOne($0, sql: "SELECT 1 FROM settings WHERE key=?", arguments: [key]) }) ?? nil) != true else { return }
         try? BusStore.refreshClaims(db, bus: c)
@@ -236,21 +236,21 @@ public final class BusService: @unchecked Sendable {
     }
 
     private func periodic() {
-        // Équipe rejointe ou quittée, Mac enfin inscrit au registre : les lecteurs suivent.
-        if espaceConfigs().map(\.name) != espaceNames || activeConfigs().contains(where: { $0.espace != nil && readers[$0.name] == nil }) {
+        // Team joined or left, Mac finally registered: the readers follow.
+        if spaceConfigs().map(\.name) != spaceNames || activeConfigs().contains(where: { $0.space != nil && readers[$0.name] == nil }) {
             reconcile()
         }
         var adopted = 0
         for c in activeConfigs() {
             try? BusStore.refreshClaims(db, bus: c)
-            if c.espace == nil { adopted += (try? BusStore.adoptAnswered(db, bus: c, since: nowMs() - 7 * 86_400_000)) ?? 0 }
+            if c.space == nil { adopted += (try? BusStore.adoptAnswered(db, bus: c, since: nowMs() - 7 * 86_400_000)) ?? 0 }
             watchdog(c)
         }
         onChange(adopted > 0 ? ["bus_messages", "bus_threads"] : ["bus_threads"])
     }
 
-    /// Un consommateur éphémère peut disparaître sans que `nats sub` s'en aperçoive (vu au jalon 5) :
-    /// si le flux a avancé au-delà de ce que le lecteur a vu, deux relevés de suite, on relance le lecteur.
+    /// An ephemeral consumer can disappear without `nats sub` noticing (seen at milestone 5):
+    /// if the stream has moved beyond what the reader has seen, two readings in a row, the reader is restarted.
     private func watchdog(_ c: BusConfig) {
         guard let r = readers[c.name], r.connected else { return }
         let (st, out) = runNats(c.conn.args + ["stream", "info", c.stream, "--json", "--timeout", "6s"], env: c.conn.env, timeout: 8)
@@ -274,7 +274,7 @@ public final class BusService: @unchecked Sendable {
         let before = states[c.name]?.status
         states[c.name] = State(bus: c.name, local: c.local, enabled: true, status: status, detail: detail, url: c.url, identity: c.identity)
         if status == "injoignable", before != "injoignable" {
-            // Démarrage à froid sans NATS : on relit les journaux des scripts, s'il n'y a rien du flux.
+            // Cold start without NATS: reread the scripts' logs, if there is nothing from the stream.
             let n = (try? db.write { db -> Int in
                 let hasStream = try Bool.fetchOne(db, sql: "SELECT 1 FROM bus_messages WHERE bus_id=? AND stream=? LIMIT 1", arguments: [c.name, c.stream]) ?? false
                 return hasStream ? 0 : try BusStore.importLogs(db, bus: c)
@@ -287,8 +287,8 @@ public final class BusService: @unchecked Sendable {
 
     private func receive(_ c: BusConfig, _ m: StreamMessage) {
         let text: String
-        if c.espace != nil {
-            guard let t = openEspace(c, m) else { return }
+        if c.space != nil {
+            guard let t = openSpaceMessage(c, m) else { return }
             text = t
         } else {
             text = m.data
@@ -297,15 +297,15 @@ public final class BusService: @unchecked Sendable {
             AgtLog.shared.info("bus \(c.name) : message \(m.seq) hors format, ignoré")
             return
         }
-        // Message de ce poste : son fil dépend de ce que sa session tient et a reçu. Les liaisons sont relues avant
-        // (hors de l'écrivain), les réservations des scripts aussi, et le fil désigné par l'app à l'envoi est repris.
+        // Message from this machine: its thread depends on what its session holds and has received. Links are reread
+        // beforehand (outside the writer), the scripts' reservations too, and the thread designated by the app when sending is reused.
         let outgoing = env.senderName == c.identity && env.recipient != "all"
         var hint: String?
         var receipts = BusReceipts.none
         if outgoing {
             try? BusStore.refreshClaims(db, bus: c)
             hint = takeHint(c.name, env: env)
-            if c.espace == nil { receipts = BusReceipts.read(c) }
+            if c.space == nil { receipts = BusReceipts.read(c) }
         }
         var thread: String?
         do {
@@ -319,15 +319,15 @@ public final class BusService: @unchecked Sendable {
         }
         guard let thread else { return }
         onChange(["bus_messages", "bus_threads"])
-        // Le script lie le fil qu'il a retenu juste après avoir publié : deux relectures rapprochées remettent le
-        // message dans ce fil s'il n'y est pas.
-        if outgoing, c.espace == nil, env.senderTag != nil, m.ts >= startedAt - 120_000 {
+        // The script links the thread it picked right after publishing: two rereads close together put the
+        // message back into that thread if it is not there.
+        if outgoing, c.space == nil, env.senderTag != nil, m.ts >= startedAt - 120_000 {
             for delay in [3.0, 10.0] {
                 q.asyncAfter(deadline: .now() + delay) { [weak self] in
                     guard let self else { return }
                     let rebound = (try? BusStore.refreshClaims(self.db, bus: c)) ?? false
-                    // Le fil choisi par le script n'est plus suivi : l'ancien bus est abandonné, et sa règle (le dernier
-                    // message relevé) rangeait une information dans la conversation d'une autre.
+                    // The thread chosen by the script is no longer tracked: the old bus is abandoned, and its rule (the
+                    // last message read) filed an information message in another one's conversation.
                     if rebound { self.onChange(["bus_messages", "bus_threads"]) }
                 }
             }
@@ -337,11 +337,11 @@ public final class BusService: @unchecked Sendable {
         }
     }
 
-    /// Message d'une équipe de l'espace : déchiffré, et confronté à l'appareil qui l'a signé (le nom de l'expéditeur
-    /// dans l'enveloppe doit être celui de son compte ; une diffusion vient de `msg.equipe`, un message direct de
-    /// `msg.direct`). nil s'il ne concerne pas ce Mac ou s'il est refusé.
-    private func openEspace(_ c: BusConfig, _ m: StreamMessage) -> String? {
-        guard let ch = espaceChannel(c) else { return nil }
+    /// Message from a space team: decrypted, and checked against the device that signed it (the sender's name
+    /// in the envelope must be that of its account; a broadcast comes from `msg.equipe`, a direct message from
+    /// `msg.direct`). nil if it does not concern this Mac or if it is rejected.
+    private func openSpaceMessage(_ c: BusConfig, _ m: StreamMessage) -> String? {
+        guard let ch = spaceChannel(c) else { return nil }
         do {
             guard let o = try ch.openMessage(Data(m.data.utf8), subject: m.subject) else { return nil }
             if let why = replayRefusal(c, id: o.id, sentAt: o.sentAt, m) {
@@ -350,7 +350,7 @@ public final class BusService: @unchecked Sendable {
             }
             let text = o.text, author = o.author
             guard let env = BusEnvelope.parse(text) else { return text }
-            guard env.senderName == author, (env.recipient == "all") == (m.subject == EspaceChannel.teamSubject) else {
+            guard env.senderName == author, (env.recipient == "all") == (m.subject == SpaceChannel.teamSubject) else {
                 AgtLog.shared.info("bus \(c.name) : message \(m.seq) signé par \(author) mais adressé « \(env.sender)>\(env.recipient) » : refusé")
                 return nil
             }
@@ -361,15 +361,15 @@ public final class BusService: @unchecked Sendable {
         }
     }
 
-    /// Garde contre le rejeu d'une équipe, gardée d'un lancement à l'autre dans les réglages (`espace.rejeu.<bus>`).
-    /// Appelée depuis la file du lecteur, un message à la fois.
-    private var replayGuards: [String: EspaceReplayGuard] = [:]
+    /// Replay guard for a team, kept across launches in the settings (`space.replay.<bus>`).
+    /// Called from the reader's queue, one message at a time.
+    private var replayGuards: [String: SpaceReplayGuard] = [:]
 
     private func replayRefusal(_ c: BusConfig, id: String, sentAt: Int64, _ m: StreamMessage) -> String? {
-        let key = "espace.rejeu.\(c.name)"
+        let key = "space.replay.\(c.name)"
         var g = replayGuards[c.name] ?? {
             let saved = (try? db.read { try String.fetchOne($0, sql: "SELECT value FROM settings WHERE key=?", arguments: [key]) }) ?? nil
-            return saved.flatMap { try? JSONDecoder().decode(EspaceReplayGuard.self, from: Data($0.utf8)) } ?? EspaceReplayGuard()
+            return saved.flatMap { try? JSONDecoder().decode(SpaceReplayGuard.self, from: Data($0.utf8)) } ?? SpaceReplayGuard()
         }()
         let before = g
         let why = g.refusal(id: id, sentAt: sentAt, streamAt: m.ts, seq: m.seq)
@@ -388,7 +388,7 @@ public final class BusService: @unchecked Sendable {
     private func startLocalServer() {
         if let s = server, s.isRunning { return }
         let c = localConfig()
-        if pingStream(c) { setState(c, "connecte", nil); return }   // serveur déjà là (démon relancé)
+        if pingStream(c) { setState(c, "connecte", nil); return }   // server already there (daemon restarted)
         let store = localHome.appendingPathComponent("js", isDirectory: true)
         try? FileManager.default.createDirectory(at: store, withIntermediateDirectories: true)
         let p = Process()
@@ -435,7 +435,7 @@ public final class BusService: @unchecked Sendable {
 
     // MARK: Envoi
 
-    /// Script d'envoi : celui de la racine du bus, sinon celui de `~/.agent-bus/hooks` (lu, jamais modifié).
+    /// Send script: the one at the bus root, otherwise the one in `~/.agent-bus/hooks` (read, never modified).
     public func script(_ name: String, for c: BusConfig) -> String? {
         let candidates = [c.home.appendingPathComponent("hooks/\(name)").path, teamHome.appendingPathComponent("hooks/\(name)").path]
         return candidates.first { FileManager.default.isExecutableFile(atPath: $0) }
@@ -443,19 +443,19 @@ public final class BusService: @unchecked Sendable {
 
     public struct SendResult: Sendable { public var output: String; public var via: String }
 
-    /// Envoie par `agent-bus-say.sh` (ou `agent-bus-file.sh put` pour un fichier). Le refus du script remonte tel quel.
-    /// Sans script, le bus local publie lui-même au même format (règle des 4000 caractères comprise).
+    /// Sends through `agent-bus-say.sh` (or `agent-bus-file.sh put` for a file). The script's rejection is passed up as is.
+    /// Without a script, the local bus publishes itself in the same format (4000-character rule included).
     public func send(bus name: String, to: String, text: String, scope: String?, thread: String?, file: String?,
                      session: (id: String, cwd: String)?) throws -> SendResult {
         let c = try config(name)
         if file == nil { noteHint(c.name, to: to, session: session, thread: thread) }
-        if c.espace != nil {
-            if let file { return try sendEspaceFile(c, to: to, path: file, note: text, scope: scope, session: session) }
-            return try publishEspace(c, to: to, text: text, scope: scope, session: session)
+        if c.space != nil {
+            if let file { return try sendFileToSpace(c, to: to, path: file, note: text, scope: scope, session: session) }
+            return try publishToSpace(c, to: to, text: text, scope: scope, session: session)
         }
         let scriptName = file == nil ? "agent-bus-say.sh" : "agent-bus-file.sh"
         guard let sh = script(scriptName, for: c) else {
-            guard c.local, file == nil else { throw AgtError.refused("\(scriptName) introuvable : ni \(c.home.path)/hooks ni \(teamHome.path)/hooks") }
+            guard c.local, file == nil else { throw AgtError.refused(L(format: "%@ not found: neither in %@/hooks nor in %@/hooks", scriptName, c.home.path, teamHome.path)) }
             return try publishNative(c, to: to, text: text, scope: scope, session: session)
         }
         var args = [sh]
@@ -466,8 +466,8 @@ public final class BusService: @unchecked Sendable {
         } else {
             args += ["--bus", c.name]
             if let scope, !scope.isEmpty { args += ["--scope", scope] }
-            // Un fil ouvert par une session de ce poste n'existe pas pour les scripts : leur `--thread` lie une
-            // session du correspondant.
+            // A thread opened by a session of this machine does not exist for the scripts: their `--thread` links a
+            // session of the correspondent.
             if let thread, !thread.isEmpty, BusThreads.ownTag(thread, remote: to) == nil { args += ["--thread", thread] }
             args += [to, text]
         }
@@ -494,18 +494,18 @@ public final class BusService: @unchecked Sendable {
         p.waitUntilExit(); killer.cancel(); g.wait()
         let e = String(decoding: errData, as: UTF8.self)
         let all = [e, o].filter { !$0.isEmpty }.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
-        guard p.terminationStatus == 0 else { throw AgtError.refused(all.isEmpty ? "\(scriptName) : code \(p.terminationStatus)" : all) }
+        guard p.terminationStatus == 0 else { throw AgtError.refused(all.isEmpty ? L(format: "%@: code %lld", scriptName, Int64(p.terminationStatus)) : all) }
         return SendResult(output: all, via: (sh as NSString).lastPathComponent)
     }
 
-    /// Corps au format des scripts (`AAAA-MM-JJ nom@dépôt#session>destinataire [portée]: texte`), avec leurs règles :
-    /// 4000 caractères au plus, portée en `a-z 0-9 . _ -`.
+    /// Body in the scripts' format (`AAAA-MM-JJ nom@dépôt#session>destinataire [portée]: texte`), with their rules:
+    /// 4000 characters at most, scope in `a-z 0-9 . _ -`.
     static func envelopeText(identity: String, to: String, text: String, scope: String?, session: (id: String, cwd: String)?) throws -> String {
         guard text.count <= 4000 else {
-            throw AgtError.refused("REFUSÉ : \(text.count) caractères pour un maximum de 4000. Rien n'a été envoyé.")
+            throw AgtError.refused(L(format: "REFUSED: %lld characters, the maximum is 4000. Nothing was sent.", text.count))
         }
         if let scope, scope.range(of: "^[a-zA-Z0-9_.-]+$", options: .regularExpression) == nil {
-            throw AgtError.refused("REFUSÉ : scope « \(scope) » invalide (a-z, 0-9, . _ - uniquement).")
+            throw AgtError.refused(L(format: "REFUSED: invalid scope “%@” (a-z, 0-9, . _ - only).", scope))
         }
         let repo = session.map { ($0.cwd as NSString).lastPathComponent } ?? ""
         let from = identity + (repo.isEmpty ? "" : "@\(repo.replacingOccurrences(of: " ", with: "_"))") + (session.map { "#\($0.id.prefix(8))" } ?? "")
@@ -513,74 +513,74 @@ public final class BusService: @unchecked Sendable {
         return "\(day.string(from: Date())) \(from)>\(to)\(scope.map { $0.isEmpty ? "" : " [\($0)]" } ?? ""): \(text)"
     }
 
-    /// Équipe de l'espace : chiffré pour l'équipe (`all`) ou pour les Mac du destinataire et les siens, puis publié
-    /// avec accusé de JetStream (le message est rangé dans le flux, ou l'envoi échoue).
-    private func publishEspace(_ c: BusConfig, to: String, text: String, scope: String?, session: (id: String, cwd: String)?) throws -> SendResult {
-        guard let ch = espaceChannel(c) else { throw AgtError.refused("ÉCHEC : équipe \(c.label) : canal chiffré indisponible. Message NON envoyé.") }
+    /// Space team: encrypted for the team (`all`) or for the recipient's Macs and the sender's own, then published
+    /// with a JetStream ack (the message is stored in the stream, or the send fails).
+    private func publishToSpace(_ c: BusConfig, to: String, text: String, scope: String?, session: (id: String, cwd: String)?) throws -> SendResult {
+        guard let ch = spaceChannel(c) else { throw AgtError.refused(L(format: "FAILED: team %@: encrypted channel unavailable. Message NOT sent.", c.label)) }
         let msg = try Self.envelopeText(identity: c.identity, to: to, text: text, scope: scope, session: session)
         let sealed: (subject: String, payload: Data)
-        do { sealed = try ch.sealMessage(msg, to: to) } catch { throw AgtError.refused("REFUSÉ : \(error). Rien n'a été envoyé.") }
+        do { sealed = try ch.sealMessage(msg, to: to) } catch { throw AgtError.refused(L(format: "REFUSED: %@. Nothing was sent.", "\(error)")) }
         let (st, out) = runNats(c.conn.args + ["pub", "--jetstream", "--no-templates", sealed.subject, String(decoding: sealed.payload, as: UTF8.self)],
                                 env: c.conn.env, timeout: 10)
-        guard st == 0 else { throw AgtError.refused("ÉCHEC : espace injoignable (\(TeamKV.failure(out))). Message NON envoyé.") }
-        return SendResult(output: "envoyé chiffré à \(to) sur « \(c.label) » (\(text.count) car.)", via: "espace")
+        guard st == 0 else { throw AgtError.refused(L(format: "FAILED: space unreachable (%@). Message NOT sent.", TeamKV.failure(out))) }
+        return SendResult(output: L(format: "sent encrypted to %@ on “%@” (%lld chars)", to, c.label, text.count), via: "espace")
     }
 
-    // MARK: Envois de l'espace
+    // MARK: Space transfers
 
-    /// Envois (sessions, fichiers) d'une équipe de l'espace.
-    public func espaceSends(bus name: String) throws -> EspaceSends {
+    /// Transfers (sessions, files) of a space team.
+    public func spaceSends(bus name: String) throws -> SpaceSends {
         let c = try config(name)
-        guard c.espace != nil else { throw AgtError.invalid("\(name) n'est pas une équipe de l'espace") }
-        guard let ch = espaceChannel(c) else { throw AgtError.refused("équipe \(c.label) : canal chiffré indisponible") }
-        return EspaceSends(nats: natsPath, conn: c.conn, channel: ch)
+        guard c.space != nil else { throw AgtError.invalid(L(format: "%@ is not a space team", name)) }
+        guard let ch = spaceChannel(c) else { throw AgtError.refused(L(format: "team %@: encrypted channel unavailable", c.label)) }
+        return SpaceSends(nats: natsPath, conn: c.conn, channel: ch)
     }
 
-    public struct EspaceSendResult: Sendable { public var id: String; public var size: Int; public var output: String }
+    public struct SpaceSendResult: Sendable { public var id: String; public var size: Int; public var output: String }
 
-    /// Range l'envoi, puis l'annonce au destinataire par un message qui porte `envoi:<id>`. L'annonce ne part
-    /// qu'après le dépôt réussi, et un dépôt dont l'annonce échoue est retiré : jamais de pointeur vers rien, ni
-    /// d'objet que personne ne cherchera.
-    public func sendEspace(bus name: String, content: EnvoiContent, scope: String?, session: (id: String, cwd: String)?) throws -> EspaceSendResult {
+    /// Stores the transfer, then announces it to the recipient with a message carrying `envoi:<id>`. The announcement only
+    /// goes out after a successful upload, and an upload whose announcement fails is removed: never a pointer to nothing,
+    /// nor an object nobody will look for.
+    public func sendToSpace(bus name: String, content: SendContent, scope: String?, session: (id: String, cwd: String)?) throws -> SpaceSendResult {
         let c = try config(name)
-        let sends = try espaceSends(bus: name)
+        let sends = try spaceSends(bus: name)
         let (id, size) = try sends.put(content)
         do {
-            let r = try publishEspace(c, to: content.to, text: EspaceSends.announcement(content, id: id, size: size), scope: scope, session: session)
+            let r = try publishToSpace(c, to: content.to, text: SpaceSends.announcement(content, id: id, size: size), scope: scope, session: session)
             AgtLog.shared.info("bus \(c.name) : envoi \(id.prefix(8)) (\(content.kind.rawValue), \(size) octets) pour \(content.to)")
-            return EspaceSendResult(id: id, size: size, output: r.output)
+            return SpaceSendResult(id: id, size: size, output: r.output)
         } catch {
             try? sends.delete(id)
             throw error
         }
     }
 
-    /// Fichier déposé sur une équipe de l'espace : chiffré comme un envoi, puis annoncé.
-    private func sendEspaceFile(_ c: BusConfig, to: String, path: String, note: String, scope: String?, session: (id: String, cwd: String)?) throws -> SendResult {
+    /// File dropped on a space team: encrypted like a transfer, then announced.
+    private func sendFileToSpace(_ c: BusConfig, to: String, path: String, note: String, scope: String?, session: (id: String, cwd: String)?) throws -> SendResult {
         let url = URL(fileURLWithPath: (path as NSString).expandingTildeInPath)
         var isDir: ObjCBool = false
         guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDir), !isDir.boolValue else {
-            throw AgtError.refused("REFUSÉ : \(path) n'est pas un fichier. Rien n'a été envoyé.")
+            throw AgtError.refused(L(format: "REFUSED: %@ is not a file. Nothing was sent.", path))
         }
         let size = ((try? FileManager.default.attributesOfItem(atPath: url.path))?[.size] as? NSNumber)?.intValue ?? 0
-        guard size <= EspaceSends.maxBytes else {
-            throw AgtError.refused("REFUSÉ : \(size >> 20) Mo pour un maximum de \(EspaceSends.maxBytes >> 20) Mo. Rien n'a été envoyé.")
+        guard size <= SpaceSends.maxBytes else {
+            throw AgtError.refused(L(format: "REFUSED: %lld MB, the maximum is %lld MB. Nothing was sent.", size >> 20, SpaceSends.maxBytes >> 20))
         }
-        let content = EnvoiContent(kind: .fichier, to: to, name: url.lastPathComponent, note: note.isEmpty ? nil : note, file: try Data(contentsOf: url))
-        let r = try sendEspace(bus: c.name, content: content, scope: scope, session: session)
-        return SendResult(output: "fichier « \(url.lastPathComponent) » déposé chiffré pour \(to) (\(EnvoiPointer.format(r.id))) ; \(r.output)", via: "espace")
+        let content = SendContent(kind: .file, to: to, name: url.lastPathComponent, note: note.isEmpty ? nil : note, file: try Data(contentsOf: url))
+        let r = try sendToSpace(bus: c.name, content: content, scope: scope, session: session)
+        return SendResult(output: L(format: "file “%@” dropped encrypted for %@ (%@); %@", url.lastPathComponent, to, SendPointer.format(r.id), r.output), via: "espace")
     }
 
     private func publishNative(_ c: BusConfig, to: String, text: String, scope: String?, session: (id: String, cwd: String)?) throws -> SendResult {
         let msg = try Self.envelopeText(identity: c.identity, to: to, text: text, scope: scope, session: session)
         let subject = to == "all" ? "agents.broadcast" : "agents.\(c.identity).to.\(to)"
         let (st, out) = runNats(["--server", c.url, "pub", subject, msg], timeout: 10)
-        guard st == 0 else { throw AgtError.refused("ÉCHEC : bus injoignable (\(c.url)). Message NON envoyé. \(out)") }
-        return SendResult(output: "envoyé sur \(subject) via « \(c.name) » (\(text.count) car.)", via: "nats pub")
+        guard st == 0 else { throw AgtError.refused(L(format: "FAILED: bus unreachable (%@). Message NOT sent. %@", c.url, out)) }
+        return SendResult(output: L(format: "sent on %@ via “%@” (%lld chars)", subject, c.name, text.count), via: "nats pub")
     }
 }
 
-/// Un `nats sub --stream` qui tourne tant que le bus est actif, relancé avec un délai croissant s'il meurt.
+/// A `nats sub --stream` that runs as long as the bus is active, restarted with an increasing delay if it dies.
 final class BusReader: @unchecked Sendable {
     let cfg: BusConfig
     let nats: String
@@ -591,7 +591,7 @@ final class BusReader: @unchecked Sendable {
     private var process: Process?
     private var stopped = false
     private var backoff: TimeInterval = 2
-    /// Dernière séquence reçue, pertinente ou non (le magasin ne garde que ce qui concerne ce poste).
+    /// Last sequence received, relevant or not (the store only keeps what concerns this machine).
     var lastSeen: Int64 = 0
     var connected = false
     var lagging = 0
@@ -635,7 +635,7 @@ final class BusReader: @unchecked Sendable {
                 }
             }
         }
-        // « Subscribing to subject … » arrive sur la sortie d'erreur : c'est le signe que le consommateur est en place.
+        // "Subscribing to subject …" arrives on stderr: it is the sign that the consumer is in place.
         err.fileHandleForReading.readabilityHandler = { [weak self] h in
             let d = h.availableData
             guard !d.isEmpty else { return }
@@ -663,7 +663,7 @@ final class BusReader: @unchecked Sendable {
                     return
                 }
                 let why = errText.split(separator: "\n").last.map(String.init)?.trimmingCharacters(in: .whitespaces)
-                self.onState("injoignable", why ?? "nats sub terminé (code \(proc.terminationStatus))")
+                self.onState("injoignable", why ?? L(format: "nats sub ended (code %lld)", Int64(proc.terminationStatus)))
                 let delay = self.backoff
                 self.backoff = min(self.backoff * 2, 60)
                 self.queue.asyncAfter(deadline: .now() + delay) { self.start() }
@@ -673,11 +673,11 @@ final class BusReader: @unchecked Sendable {
             try p.run()
             process = p
         } catch {
-            onState("injoignable", "nats introuvable (\(nats))")
+            onState("injoignable", L(format: "nats not found (%@)", nats))
         }
     }
 
-    /// Relance : le `terminationHandler` repart de la séquence suivante.
+    /// Restart: the `terminationHandler` resumes from the next sequence.
     func restart() {
         restarting = true
         if let p = process, p.isRunning { p.terminate() }

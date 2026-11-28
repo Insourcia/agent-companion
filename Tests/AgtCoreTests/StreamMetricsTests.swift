@@ -2,7 +2,7 @@
 import Foundation
 import Testing
 
-/// Compteur du flux d'événements du démon : débit, regroupement, file d'écriture d'un abonné lent.
+/// Daemon event stream counter: throughput, coalescing, write queue of a slow subscriber.
 @Suite struct StreamMetricsTests {
     final class Clock: @unchecked Sendable {
         var ms: Int64 = 1_000_000
@@ -23,7 +23,7 @@ import Testing
         #expect(s.frames == 5 && s.bytes == 80 + 100 + 100)
         #expect(s.response_frames == 1 && s.response_bytes == 300)
         #expect(s.uptime_s == 10)
-        #expect(StreamMetrics.diagnosticLines(s).contains { $0.contains("6 signalements de tables regroupés en 2 db.changed (3.0 pour 1)") })
+        #expect(StreamMetrics.diagnosticLines(s).contains { $0.contains("6 table notifications grouped into 2 db.changed (3.0 per 1)") })
     }
 
     @Test func theWindowKeepsTheLastMinuteAndThePeakSecond() {
@@ -34,7 +34,7 @@ import Testing
         m.emitted("db.changed", size: 1, subscribers: 1)
         #expect(m.snapshot().events_in_window == 5)
         #expect(m.snapshot().peak_per_second == 4)
-        // Une minute plus tard, la seconde à 4 événements est sortie de la fenêtre ; le pic reste.
+        // A minute later, the second with 4 events has left the window; the peak stays.
         c.ms += 59_500
         m.emitted("db.changed", size: 1, subscribers: 1)
         let s = m.snapshot()
@@ -45,7 +45,7 @@ import Testing
 
     @Test func aSubscriberThatStopsReadingShowsInThePendingBytes() {
         let m = StreamMetrics()
-        // Les objets restent en vie : deux temporaires libérés aussitôt pourraient partager une adresse.
+        // The objects stay alive: two temporaries freed right away could share an address.
         let a = Clock(), b = Clock()
         let slow = ObjectIdentifier(a), fast = ObjectIdentifier(b)
         defer { withExtendedLifetime((a, b)) {} }

@@ -4,7 +4,7 @@ import Foundation
 import GRDB
 import Testing
 
-/// Quotas par compte (schéma v8) : deux profils du même compte ont les mêmes quotas. Valeurs inventées.
+/// Per-account quotas (schema v8): two profiles of the same account have the same quotas. Made-up values.
 @Suite struct AccountQuotaTests {
     func pool() throws -> DatabasePool {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("agco-acct-\(UUID().uuidString)")
@@ -36,7 +36,7 @@ import Testing
         #expect(cur.first { $0.profileID == 1 }?.windows.first?.utilization == 40)
         #expect(try db.read { try Int.fetchOne($0, sql: "SELECT count(*) FROM quota_readings WHERE account_uuid='A'") } == 2, "chaque relevé porte son compte")
 
-        // Le relevé n'est repris qu'une fois tant qu'il n'y en a pas de nouveau.
+        // The reading is picked up only once as long as there is no new one.
         sent = []
         svc.fetcher = { _ in .failure(.network("hors ligne")) }
         _ = svc.refresh(force: true)
@@ -49,8 +49,8 @@ import Testing
         let other = QuotaQueries.Current(profileID: 3, windows: [QuotaWindow(window: "seven_day", utilization: 30, resetsAt: nil)], source: "endpoint", readAt: 1)
         let labels: [Int64: String] = [1: "claude", 2: "claude-1", 3: "claude-2"]
         let accounts: [Int64: String] = [1: "A", 2: "A", 3: "B"]
-        #expect(QuotaQueries.advice([full, twin, other], labels: labels, accounts: accounts)[1]?.contains("vers claude-2") == true)
-        #expect(QuotaQueries.advice([full, twin], labels: labels, accounts: accounts)[1]?.contains("aucun autre profil") == true)
+        #expect(QuotaQueries.advice([full, twin, other], labels: labels, accounts: accounts)[1]?.contains("move sessions to claude-2") == true)
+        #expect(QuotaQueries.advice([full, twin], labels: labels, accounts: accounts)[1]?.contains("no other profile") == true)
     }
 
     @Test func ledgerAddsUpTheProfilesOfOneAccount() throws {
@@ -63,7 +63,7 @@ import Testing
                 INSERT INTO session_copies(id, session_id, profile_id, transcript_path, is_subagent)
                 VALUES(1, 's1', 1, '/a.jsonl', 0), (2, 's2', 2, '/b.jsonl', 0), (3, 's3', 3, '/c.jsonl', 0)
                 """)
-            // 1 M d'entrée simple sur Opus 5.5 par réponse : 5 $ chacune.
+            // 1 M of plain input on Opus 5.5 per response: $5 each.
             for copy in [1, 2, 3] {
                 try db.execute(sql: """
                     INSERT INTO messages(uuid, session_id, type, ts, model, tokens_in, tokens_out, copy_id, cache_write, cache_write_1h, cache_read)
@@ -85,7 +85,7 @@ import Testing
             return .init(profileID: id, windows: w, source: "endpoint", readAt: now - age)
         }
         let c: [ProfilePicker.Candidate] = [.init(id: 1, configDir: "/p/1"), .init(id: 2, configDir: "/p/2"), .init(id: 3, configDir: "/p/3")]
-        // 1 : semaine large mais session presque vide ; 2 : Ultra sans fenêtre de 5 h ; 3 : relevé périmé.
+        // 1: wide week but nearly empty session; 2: Ultra without a 5 h window; 3: stale reading.
         let readings = [cur(1, five: 90, week: 20), cur(2, five: nil, week: 40), cur(3, five: 0, week: 0, age: 2 * 3_600_000)]
         #expect(ProfilePicker.pick(c, current: readings, pinned: nil, now: now)?.id == 2)
         #expect(ProfilePicker.pick(c, current: readings, pinned: 1, now: now)?.id == 1, "l'épingle l'emporte")

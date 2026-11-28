@@ -29,7 +29,7 @@ func tempPaths() -> AgtPaths {
     @Test func tokenizerKeepsPathsWhole() throws {
         let pool = try AgtDatabase.openWriter(paths: tempPaths())
         try pool.write { db in
-            try db.execute(sql: "INSERT INTO search_docs(rowid, session_id, message_uuid, kind, ts, body) VALUES(1,'s','u','outil',0,'lancer notion-summarizer.py maintenant')")
+            try db.execute(sql: "INSERT INTO search_docs(rowid, session_id, message_uuid, kind, ts, body) VALUES(1,'s','u','tool',0,'lancer notion-summarizer.py maintenant')")
             try db.execute(sql: "INSERT INTO search_fts(rowid, body) VALUES(1,'lancer notion-summarizer.py maintenant')")
         }
         let n = try pool.read { db in
@@ -51,7 +51,7 @@ func tempPaths() -> AgtPaths {
         let pool = try AgtDatabase.openWriter(paths: paths, knownMigrations: Array(AgtSchema.migrationIDs.prefix(1)))
         try pool.write { db in try db.execute(sql: "INSERT INTO settings(key, value) VALUES('t', '1')") }
         try pool.close()
-        // Démon plus récent : une migration de plus à appliquer.
+        // Newer daemon: one more migration to apply.
         let newer = Array(AgtSchema.migrationIDs.prefix(1)) + ["v1-socle-test"]
         _ = try? AgtDatabase.openWriter(paths: paths, knownMigrations: newer)
         #expect(FileManager.default.fileExists(atPath: paths.backup(forVersion: 1).path))
@@ -63,8 +63,8 @@ func tempPaths() -> AgtPaths {
         let paths = tempPaths()
         let ids = AgtSchema.migrationIDs
         try AgtDatabase.openWriter(paths: paths, knownMigrations: Array(ids.prefix(11))).close()
-        // Copies laissées par des migrations plus anciennes : `bak-10` doit passer avant `bak-9`, que l'ordre des noms
-        // mettrait devant. Plus un fichier voisin qui n'est pas une copie.
+        // Copies left by older migrations: `bak-10` must come before `bak-9`, which name order would put
+        // first. Plus a neighboring file that is not a copy.
         for v in [2, 9, 10] { FileManager.default.createFile(atPath: paths.backup(forVersion: v).path, contents: Data()) }
         let notes = paths.supportDir.appendingPathComponent("agent-companion.sqlite.bak-notes")
         FileManager.default.createFile(atPath: notes.path, contents: Data())
@@ -82,7 +82,7 @@ func tempPaths() -> AgtPaths {
         let paths = tempPaths()
         let ids = AgtSchema.migrationIDs
         let pool = try AgtDatabase.openWriter(paths: paths, knownMigrations: Array(ids.prefix(4)))
-        // La colonne que v5 ajoute existe déjà : v5 échoue, après la copie.
+        // The column v5 adds already exists: v5 fails, after the copy.
         try pool.write { db in try db.execute(sql: "ALTER TABLE bus_messages ADD COLUMN scope TEXT") }
         try pool.close()
         for v in 1...3 { FileManager.default.createFile(atPath: paths.backup(forVersion: v).path, contents: Data()) }

@@ -3,10 +3,10 @@ import AgtCore
 import Foundation
 import Testing
 
-/// Le pont devant un faux serveur stdio (`faux_serveur_mcp.py`, lancé par `python3 -I`), interrogé en HTTP comme
-/// le ferait Claude Code. Aucun profil réel n'est lu : la clé de session vit dans un dossier temporaire.
+/// The bridge in front of a fake stdio server (`faux_serveur_mcp.py`, run with `python3 -I`), queried over HTTP the
+/// way Claude Code would. No real profile is read: the session key lives in a temporary folder.
 @Suite(.serialized) struct MCPBridgeTests {
-    static let script = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("faux_serveur_mcp.py").path
+    static let script = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("fake_mcp_server.py").path
 
     static func spec(_ name: String = "faux") -> MCPServerSpec {
         MCPServerSpec(name: name, command: "python3", args: ["-I", script], env: ["FAUX_SECRET": "ne-sort-jamais"])
@@ -23,7 +23,7 @@ import Testing
         return (b, k)
     }
 
-    /// Clé commune à tous les ponts des essais, écrite une fois : le client HTTP et le relais s'authentifient avec elle.
+    /// Key shared by all the test bridges, written once: the HTTP client and the relay authenticate with it.
     static let sharedKey: URL = {
         let k = FileManager.default.temporaryDirectory.appendingPathComponent("agco-pont-\(UUID().uuidString)/cle")
         try? FileManager.default.createDirectory(at: k.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -83,7 +83,7 @@ import Testing
             return try JSONDecoder().decode(JSONValue.self, from: Data(t.utf8))
         }
 
-        /// Flux SSE (GET) : messages reçus, lus en tâche de fond.
+        /// SSE stream (GET): received messages, read in the background.
         func listen() -> Inbox {
             let inbox = Inbox()
             let req = request("GET")
@@ -106,7 +106,7 @@ import Testing
         func add(_ m: JSONValue) { lock.lock(); items.append(m); lock.unlock() }
         var messages: [JSONValue] { lock.lock(); defer { lock.unlock() }; return items }
         func methods() -> [String] { messages.compactMap { $0["method"]?.stringValue } }
-        /// Attend qu'un message vérifie `p` (5 s au plus).
+        /// Waits for a message satisfying `p` (5 s at most).
         func wait(_ p: (JSONValue) -> Bool) async -> Bool {
             for _ in 0..<100 {
                 if messages.contains(where: p) { return true }
@@ -135,7 +135,7 @@ import Testing
         #expect(sa["init_params"]?["capabilities"] == .object([:]), "aucune capacité cliente annoncée au serveur")
         #expect(sa["init_params"]?["clientInfo"]?["name"] == "agcod-pont-mcp")
         let st = b.status()["servers"]?.arrayValue?.first
-        #expect(st?["sessions"] == 2 && st?["state"] == "pret")
+        #expect(st?["sessions"] == 2 && st?["state"] == "ready")
         let text = String(decoding: try JSONEncoder().encode(b.status()), as: UTF8.self)
         #expect(!text.contains("ne-sort-jamais") && text.contains("FAUX_SECRET"), "noms des variables, jamais leurs valeurs")
     }
@@ -146,7 +146,7 @@ import Testing
         let a = Client(b.url(for: "faux")), c = Client(b.url(for: "faux"))
         try await a.initialize()
         try await c.initialize()
-        // Même identifiant chez les deux clients, réponses dans l'ordre inverse des requêtes.
+        // Same identifier on both clients, responses in the reverse order of the requests.
         async let ra = a.call(1, "slow", ["text": "A", "ms": 400])
         async let rc = c.call(1, "slow", ["text": "C", "ms": 50])
         async let rs = c.call("chaîne-1", "echo", ["text": "S"])
@@ -169,7 +169,7 @@ import Testing
         #expect(await ia.wait { $0["method"] == "notifications/tools/list_changed" })
         #expect(await ic.wait { $0["method"] == "notifications/tools/list_changed" })
 
-        // Abonnement aux ressources : le serveur n'est abonné qu'une fois, la mise à jour ne va qu'à l'abonné.
+        // Resource subscription: the server is subscribed only once, the update goes only to the subscriber.
         for cl in [a, a] {
             let (_, r, _) = try await cl.post(["jsonrpc": "2.0", "id": 3, "method": "resources/subscribe", "params": ["uri": "file:///x"]])
             #expect(r?["result"] == .object([:]))
@@ -179,7 +179,7 @@ import Testing
         #expect(try await a.stats()["subscriptions"] == ["file:///x"])
         #expect(!ic.methods().contains("notifications/resources/updated"))
 
-        // Progression : sur le flux SSE de la requête, jeton d'origine rétabli.
+        // Progress: on the request's SSE stream, original token restored.
         var req = a.request("POST", ["jsonrpc": "2.0", "id": 5, "method": "tools/call",
                                      "params": ["name": "slow", "arguments": ["text": "P", "ms": 100], "_meta": ["progressToken": "mon-jeton"]]])
         req.timeoutInterval = 10
@@ -219,12 +219,12 @@ import Testing
         defer { inbox.task?.cancel() }
         let pid1 = try await a.stats()["pid"]
         let r = try await a.call(7, "crash")
-        #expect(r["id"] == 7 && r["error"]?["message"]?.stringValue?.contains("s'est arrêté") == true)
-        // Relance après 0,2 s ; la session reste valable, sans nouvel initialize de sa part.
+        #expect(r["id"] == 7 && r["error"]?["message"]?.stringValue?.contains("stopped during the request") == true)
+        // Restart after 0.2 s; the session stays valid, without a new initialize on its side.
         var stats: JSONValue = .null
         for _ in 0..<50 {
             try await Task.sleep(nanoseconds: 100_000_000)
-            if b.status()["servers"]?.arrayValue?.first?["state"] == "pret" { stats = try await a.stats(); break }
+            if b.status()["servers"]?.arrayValue?.first?["state"] == "ready" { stats = try await a.stats(); break }
         }
         #expect(stats["pid"] != nil && stats["pid"] != pid1)
         #expect(stats["initialize"] == 1)
@@ -239,7 +239,7 @@ import Testing
         try await a.initialize()
         let port = b1.port
         b1.stop()
-        // Même clé, même port : la session signée est reprise sans initialize.
+        // Same key, same port: the signed session is resumed without initialize.
         let (b2, _) = try Self.bridge(key: key, port: port)
         defer { b2.stop() }
         let r = try await a.call(8, "echo", ["text": "encore"])
@@ -251,7 +251,7 @@ import Testing
         let none = Client(b2.url(for: "faux"))
         #expect(try await none.post(["jsonrpc": "2.0", "id": 1, "method": "ping"]).0 == 400)
 
-        // DELETE : la session est close, puis refusée.
+        // DELETE: the session is closed, then rejected.
         let (_, _, _) = try await a.post(["jsonrpc": "2.0", "method": "notifications/initialized"])
         let (_, del) = try await URLSession.shared.data(for: a.request("DELETE"))
         #expect((del as? HTTPURLResponse)?.statusCode == 200)
@@ -272,18 +272,18 @@ import Testing
         #expect(s2 == 200)
         a.sid = r2.value(forHTTPHeaderField: "Mcp-Session-Id")
         #expect(try await a.post(["jsonrpc": "2.0", "id": 1, "method": "ping"]).0 == 200)
-        // Sans la clé du pont, ou avec un en-tête déjà servi : refusé.
+        // Without the bridge key, or with a header already used: rejected.
         #expect(try await a.post(["jsonrpc": "2.0", "id": 2, "method": "ping"], headers: [MCPBridgeAuth.header: "0.0.0"]).0 == 401)
         let once = Self.auth!.requestHeader()
         #expect(try await a.post(["jsonrpc": "2.0", "id": 3, "method": "ping"], headers: [MCPBridgeAuth.header: once]).0 == 200)
         #expect(try await a.post(["jsonrpc": "2.0", "id": 4, "method": "ping"], headers: [MCPBridgeAuth.header: once]).0 == 401)
-        // Retiré de la liste : le serveur s'arrête, ses sessions reçoivent 404.
+        // Removed from the list: the server stops, its sessions get 404.
         b.setServers([])
         #expect(b.serverNames.isEmpty)
         #expect(try await a.post(["jsonrpc": "2.0", "id": 1, "method": "ping"]).0 == 404)
     }
 
-    /// Un pont arrêté a rendu son port : le suivant l'ouvre aussitôt (réglage coupé puis remis, pont relancé).
+    /// A stopped bridge has released its port: the next one opens it right away (setting turned off then on, bridge restarted).
     @Test func aStoppedBridgeHasFreedItsPort() throws {
         let first = try MCPBridge(port: 0, keyFile: Self.sharedKey)
         try first.start()
@@ -296,7 +296,7 @@ import Testing
         }
     }
 
-    /// Un port tenu par un autre pont reste refusé, avec son motif : le réessai de l'ouverture ne l'avale pas.
+    /// A port held by another bridge stays refused, with its reason: the open retry does not swallow it.
     @Test func aPortHeldBySomeoneElseIsStillRefused() throws {
         let holder = try MCPBridge(port: 0, keyFile: Self.sharedKey)
         try holder.start()

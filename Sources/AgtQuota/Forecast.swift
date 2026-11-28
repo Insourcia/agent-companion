@@ -1,31 +1,31 @@
-// Porté d'Agent Burn (MIT, voir THIRD_PARTY_NOTICES.md) : `Forecast` et les aides des courbes de
-// apps/macos/Sources/AgentBurn/Usage.swift, le verdict et le rythme de ClaudeAccountView.swift.
-// Réécrit en français ; la mécanique (projection, rythme régulier, segments d'avance et de retard) est la même.
+// Ported from Agent Burn (MIT, see THIRD_PARTY_NOTICES.md): `Forecast` and the curve helpers from
+// apps/macos/Sources/AgentBurn/Usage.swift, the verdict and the rhythm from ClaudeAccountView.swift.
+// Rewritten for this codebase; the mechanics (projection, steady pace, ahead and behind segments) are the same.
 import AgtCore
 import Foundation
 
-/// Un relevé tel que la courbe le trace : ce qui reste, en pour cent.
+/// A reading as the curve plots it: what remains, in percent.
 public struct QuotaSample: Equatable, Sendable {
     public var date: Date
     public var remaining: Double
     public init(date: Date, remaining: Double) { self.date = date; self.remaining = remaining }
 }
 
-/// Une fenêtre de quota à l'instant du relevé : ce qui reste, l'écart au rythme régulier et la projection
-/// jusqu'à la réinitialisation. La philosophie d'Agent Burn : on montre ce qui **reste**, pas ce qui est consommé.
+/// A quota window at the time of the reading: what remains, the gap to the steady pace and the projection
+/// up to the reset. Agent Burn's philosophy: show what **remains**, not what is consumed.
 public struct QuotaForecast: Equatable, Sendable {
     public var window: String
     public var used: Double
     public var observedAt: Date
     public var reset: Date
     public var duration: TimeInterval
-    /// Remise à zéro anticipée (geste d'Anthropic : la date de réinitialisation ne bouge pas) ; le cycle repart de là.
+    /// Early reset (Anthropic's doing: the reset date does not move); the cycle restarts from there.
     public var cycleStart: Date?
-    /// Rythme mesuré sur les jours passés. Sans lui (moins d'une journée de relevés, fenêtre de 5 h), la projection
-    /// prolonge la moyenne du cycle en cours.
+    /// Rhythm measured over past days. Without it (less than a day of readings, 5 h window), the projection
+    /// extends the average of the current cycle.
     public var rhythm: QuotaRhythm?
 
-    /// 5 h pour la session, une semaine pour la limite hebdomadaire et les limites par modèle.
+    /// 5 h for the session, one week for the weekly limit and per-model limits.
     public static func duration(of window: String) -> TimeInterval { window == "five_hour" ? 5 * 3_600 : 7 * 86_400 }
 
     public init(window: String, used: Double, observedAt: Date, reset: Date, cycleStart: Date? = nil, rhythm: QuotaRhythm? = nil) {
@@ -38,8 +38,8 @@ public struct QuotaForecast: Equatable, Sendable {
         self.rhythm = rhythm
     }
 
-    /// Sans heure de réinitialisation (fenêtre pas encore ouverte), il n'y a rien à projeter. `cycleStart` et
-    /// `rhythm` viennent du démon (`quota.status`), qui les calcule sur les relevés gardés en base.
+    /// Without a reset time (window not open yet), there is nothing to project. `cycleStart` and
+    /// `rhythm` come from the daemon (`quota.status`), which computes them from the readings stored in the database.
     public init?(window: String, utilization: Double, resetsAt: Int64?, readAt: Int64, cycleStart: Int64? = nil, rhythm: [Double]? = nil) {
         guard let r = resetsAt else { return nil }
         self.init(window: window, used: utilization, observedAt: Date(ms: readAt), reset: Date(ms: r),
@@ -47,21 +47,21 @@ public struct QuotaForecast: Equatable, Sendable {
     }
 
     public var remaining: Double { max(0, min(100, 100 - used)) }
-    /// Ouverture nominale de la fenêtre : la réinitialisation moins sa durée.
+    /// Nominal opening of the window: the reset minus its duration.
     public var start: Date { reset.addingTimeInterval(-duration) }
-    /// Début du cycle en cours : l'ouverture de la fenêtre, ou la remise à zéro anticipée.
+    /// Start of the current cycle: the opening of the window, or the early reset.
     public var cycleOpen: Date { cycleStart.map { min(max($0, start), reset) } ?? start }
     var span: TimeInterval { max(1, reset.timeIntervalSince(cycleOpen)) }
-    /// Part écoulée du cycle au moment du relevé, de 0 à 1.
+    /// Elapsed share of the cycle at the time of the reading, from 0 to 1.
     public var elapsed: Double { max(0, min(1, observedAt.timeIntervalSince(cycleOpen) / span)) }
-    /// Consommation projetée à la réinitialisation (peut dépasser 100) : au rythme mesuré heure par heure, ou à
-    /// défaut à la moyenne du cycle en cours.
+    /// Projected consumption at the reset (may exceed 100): at the rhythm measured hour by hour, or failing that
+    /// at the average of the current cycle.
     public var projectedUse: Double? {
         if let rhythm { return used + rhythm.use(from: observedAt, to: reset) }
         guard elapsed > 0, used > 0 else { return nil }
         return used / elapsed
     }
-    /// Heure où le quota s'épuise à ce rythme, ou la réinitialisation s'il tient.
+    /// Time at which the quota runs out at this rhythm, or the reset if it holds.
     public var projectedEnd: Date {
         guard let p = projectedUse, p > 100 else { return reset }
         if let rhythm { return rhythm.date(reaching: remaining, from: observedAt, until: reset) ?? reset }
@@ -69,31 +69,31 @@ public struct QuotaForecast: Equatable, Sendable {
     }
     public var projectedRemaining: Double { max(0, 100 - (projectedUse ?? 0)) }
     public var runsOut: Bool { remaining <= 0 || projectedEnd < reset }
-    /// Le relevé est récent (le démon relève toutes les 5 min) et la fenêtre n'est pas close.
+    /// The reading is recent (the daemon reads every 5 min) and the window is not closed.
     public func isFresh(at now: Date) -> Bool {
         let age = now.timeIntervalSince(observedAt)
         return age >= -60 && age <= 15 * 60 && now < reset
     }
 
-    /// Ce qu'il resterait à rythme régulier : 100 % à l'ouverture du cycle, 0 % à la réinitialisation. Avant une
-    /// remise à zéro anticipée, le rythme régulier de la fenêtre nominale.
+    /// What would remain at a steady pace: 100% at the opening of the cycle, 0% at the reset. Before an
+    /// early reset, the steady pace of the nominal window.
     public func idealRemaining(at date: Date) -> Double {
         if date < cycleOpen { return nominalIdealRemaining(at: date) }
         return max(0, min(100, 100 * (1 - date.timeIntervalSince(cycleOpen) / span)))
     }
 
-    /// Rythme régulier de la fenêtre nominale, de son ouverture à sa réinitialisation.
+    /// Steady pace of the nominal window, from its opening to its reset.
     public func nominalIdealRemaining(at date: Date) -> Double {
         max(0, min(100, 100 * (1 - date.timeIntervalSince(start) / duration)))
     }
 
-    /// Ce qui reste moins le rythme régulier, en points : positif en avance, négatif en retard.
+    /// What remains minus the steady pace, in points: positive when ahead, negative when behind.
     public var paceDelta: Double { remaining - idealRemaining(at: observedAt) }
     public var behindPace: Bool { paceDelta < -0.05 }
 
-    /// Ce qui resterait à une date, sur la droite qui va du relevé à l'épuisement ou à la réinitialisation projetés.
-    /// La droite garde la fin calculée au rythme mesuré (heure d'épuisement, reste à la réinitialisation) sans en
-    /// tracer les paliers de nuit : ils n'apprenaient rien de plus.
+    /// What would remain at a given date, on the line from the reading to the projected exhaustion or reset.
+    /// The line keeps the end computed at the measured rhythm (exhaustion time, remainder at the reset) without
+    /// drawing its overnight plateaus: they taught nothing more.
     public func forecastRemaining(at date: Date) -> Double? {
         guard projectedUse != nil, date >= observedAt else { return nil }
         if date >= projectedEnd { return projectedRemaining }
@@ -108,26 +108,26 @@ extension Date {
     public init(ms: Int64) { self.init(timeIntervalSince1970: Double(ms) / 1000) }
 }
 
-// MARK: - Courbe jusqu'à la réinitialisation
+// MARK: - Curve up to the reset
 
 public enum QuotaCurve {
-    /// Relevés du cycle en cours, prêts à tracer : on garde ceux de cette fenêtre (même réinitialisation, à une heure
-    /// près : l'endpoint la donne à la milliseconde près, avec du bruit) depuis l'ouverture du cycle, on repart de
-    /// zéro après une remontée (réinitialisation ou correction), et on ancre la courbe à 100 % à l'ouverture du cycle.
+    /// Readings of the current cycle, ready to plot: keeps those of this window (same reset, within an hour:
+    /// the endpoint gives it to the millisecond, with noise) since the opening of the cycle, restarts from
+    /// zero after a rise (reset or correction), and anchors the curve at 100% at the opening of the cycle.
     public static func samples(_ readings: [QuotaReading], forecast f: QuotaForecast) -> [QuotaSample] {
         let since = f.cycleOpen.addingTimeInterval(-60)
         return anchored(cycle(window(readings, forecast: f).filter { $0.date >= since }), at: f.cycleOpen)
     }
 
-    /// Ce que la fenêtre a consommé avant une remise à zéro anticipée, tracé en retrait ; vide sans remise.
+    /// What the window consumed before an early reset, drawn faded; empty without a reset.
     public static func earlier(_ readings: [QuotaReading], forecast f: QuotaForecast) -> [QuotaSample] {
         guard f.cycleStart != nil, f.cycleOpen > f.start else { return [] }
         let before = cycle(window(readings, forecast: f).filter { $0.date <= f.cycleOpen })
         return before.isEmpty ? [] : anchored(before, at: f.start)
     }
 
-    /// Remise à zéro anticipée : dans la fenêtre en cours (même réinitialisation annoncée), une remontée de plus d'un
-    /// point jusqu'à 90 % restants au moins. Rend l'heure du dernier relevé d'avant, d'où repart le cycle.
+    /// Early reset: within the current window (same announced reset), a rise of more than one
+    /// point up to at least 90% remaining. Returns the time of the last reading before it, where the cycle restarts.
     public static func earlyReset(_ readings: [QuotaReading], forecast f: QuotaForecast) -> Date? {
         let s = window(readings, forecast: f)
         var found: Date?
@@ -135,7 +135,7 @@ public enum QuotaCurve {
         return found
     }
 
-    /// Relevés de la fenêtre nominale jusqu'au relevé de la prévision, triés.
+    /// Readings of the nominal window up to the forecast's reading, sorted.
     static func window(_ readings: [QuotaReading], forecast f: QuotaForecast) -> [QuotaSample] {
         let since = f.start.addingTimeInterval(-60)
         return readings.compactMap { r -> QuotaSample? in
@@ -146,7 +146,7 @@ public enum QuotaCurve {
         }.sorted { $0.date < $1.date }
     }
 
-    /// Une remontée de plus d'un point signale une réinitialisation ou une correction : on ne garde que la suite.
+    /// A rise of more than one point signals a reset or a correction: only what follows is kept.
     static func cycle(_ samples: [QuotaSample]) -> [QuotaSample] {
         var out: [QuotaSample] = []
         for s in samples.sorted(by: { $0.date < $1.date }) {
@@ -163,10 +163,10 @@ public enum QuotaCurve {
         return [anchor] + samples
     }
 
-    /// Points de la courbe : un point à chaque changement du relevé, reliés en courbe monotone par la vue. L'endpoint
-    /// donne un pourcentage entier : tracé tel quel, le relevé descendait en marches. Un long palier (plus de
-    /// `idleGap` sans changement : une nuit, une pause) reste plat jusqu'à son dernier relevé, pour que la courbe
-    /// ne descende pas pendant qu'on ne consomme rien.
+    /// Curve points: one point at each change of the reading, joined into a monotone curve by the view. The endpoint
+    /// gives an integer percentage: plotted as is, the reading went down in steps. A long plateau (more than
+    /// `idleGap` without change: a night, a break) stays flat until its last reading, so that the curve
+    /// does not go down while nothing is being consumed.
     public static func smoothed(_ samples: [QuotaSample], idleGap: TimeInterval = 2 * 3_600) -> [QuotaSample] {
         let sorted = samples.sorted { $0.date < $1.date }
         guard var previous = sorted.first else { return [] }
@@ -194,13 +194,13 @@ public enum QuotaCurve {
         public var points: [DeltaPoint]
     }
 
-    /// Segments du relevé en avance (vert) ou en retard (rouge) sur le rythme régulier, coupés là où ils le croisent.
+    /// Segments of the reading ahead of (green) or behind (red) the steady pace, split where they cross it.
     public static func deltaSegments(_ samples: [QuotaSample], forecast f: QuotaForecast) -> [DeltaSegment] {
         var points: [DeltaPoint] = []
         for s in samples.sorted(by: { $0.date < $1.date }) {
             let p = DeltaPoint(date: s.date, recorded: s.remaining, ideal: f.idealRemaining(at: s.date))
             if let q = points.last, q.delta * p.delta < 0 {
-                // Rythme et relevé sont linéaires entre deux points : le croisement est exact.
+                // Pace and reading are linear between two points: the crossing is exact.
                 let t = q.delta / (q.delta - p.delta)
                 let at = q.date.addingTimeInterval(t * p.date.timeIntervalSince(q.date))
                 let v = f.idealRemaining(at: at)
@@ -222,7 +222,7 @@ public enum QuotaCurve {
         return segments
     }
 
-    /// Valeur relevée à une date, interpolée entre deux relevés.
+    /// Value read at a given date, interpolated between two readings.
     public static func recorded(at date: Date, _ samples: [QuotaSample]) -> Double? {
         let sorted = samples.sorted { $0.date < $1.date }
         guard let first = sorted.first else { return nil }
@@ -236,7 +236,7 @@ public enum QuotaCurve {
         return nil
     }
 
-    /// Lecture du curseur : relevé avant le dernier relevé, projection après ; écart au rythme régulier.
+    /// Cursor readout: reading before the last reading, projection after; gap to the steady pace.
     public struct Reading: Equatable, Sendable {
         public var value: Double?
         public var ideal: Double
@@ -244,7 +244,7 @@ public enum QuotaCurve {
         public var paceDelta: Double? { value.map { $0 - ideal } }
     }
 
-    /// Avant une remise à zéro anticipée, le curseur lit la courbe d'avant (`earlier`).
+    /// Before an early reset, the cursor reads the earlier curve (`earlier`).
     public static func reading(at date: Date, _ samples: [QuotaSample], earlier: [QuotaSample] = [], forecast f: QuotaForecast) -> Reading {
         let projected = date > f.observedAt
         let recorded = date < f.cycleOpen && !earlier.isEmpty ? recorded(at: date, earlier) : recorded(at: date, samples)
@@ -252,7 +252,7 @@ public enum QuotaCurve {
                        ideal: f.idealRemaining(at: date), projected: projected)
     }
 
-    /// Repères verticaux : chaque heure pour la session, chaque jour pour la semaine.
+    /// Vertical markers: every hour for the session, every day for the week.
     public static func gridDates(_ domain: ClosedRange<Date>, calendar: Calendar = .current) -> [Date] {
         let component: Calendar.Component = domain.upperBound.timeIntervalSince(domain.lowerBound) <= 86_400 ? .hour : .day
         guard var cursor = calendar.dateInterval(of: component, for: domain.lowerBound)?.start else { return [domain.lowerBound] }
@@ -265,8 +265,8 @@ public enum QuotaCurve {
         return out
     }
 
-    /// Où poser l'étiquette « rythme régulier » : devant le relevé, avant un éventuel épuisement, ou derrière lui
-    /// quand il reste trop peu de fenêtre.
+    /// Where to place the "steady pace" label: in front of the reading, before a possible exhaustion, or behind it
+    /// when too little of the window is left.
     public static func paceLabelDate(_ f: QuotaForecast) -> Date {
         let end = f.projectedEnd.timeIntervalSince(f.cycleOpen) / f.span
         let fraction = end - f.elapsed >= 0.25 ? f.elapsed + (end - f.elapsed) * 0.5 : f.elapsed * 0.5
@@ -276,7 +276,7 @@ public enum QuotaCurve {
 
 // MARK: - Verdict
 
-/// La phrase qui dit si les limites tiennent jusqu'à leur réinitialisation.
+/// The sentence that says whether the limits hold until their reset.
 public struct QuotaVerdict: Equatable, Sendable {
     public var atRisk: Bool
     public var headline: String
@@ -284,25 +284,25 @@ public struct QuotaVerdict: Equatable, Sendable {
 }
 
 public enum QuotaText {
-    /// « 90 % », « 96,5 % » ; « 90% », « 96.5% » en anglais.
-    public static func percent(_ v: Double) -> String { L(format: "%@ %%", number(v)) }
+    /// "90 %", "96,5 %" in French; "90%", "96.5%" in English.
+    public static func percent(_ v: Double) -> String { L(format: "%@%%", number(v)) }
 
-    /// Nombre à une décimale au plus, avec le séparateur de la langue de l'interface.
+    /// Number with at most one decimal, using the interface language's separator.
     public static func number(_ v: Double) -> String {
         v.formatted(.number.precision(.fractionLength(0...1)).locale(Lang.locale))
     }
 
-    /// « 2 h 22 », « 45 min », « 1 j 4 h ».
+    /// "2 h 22", "45 min", "1 j 4 h".
     public static func duration(_ seconds: TimeInterval) -> String {
         let minutes = Int(max(0, seconds) / 60)
         let days = minutes / 1_440, hours = minutes % 1_440 / 60
-        if days > 0 { return hours > 0 ? L(format: "%lld j %lld h", days, hours) : L(format: "%lld j", days) }
+        if days > 0 { return hours > 0 ? L(format: "%lld d %lld h", days, hours) : L(format: "%lld d", days) }
         if hours > 0 { return String(format: "%d h %02d", hours, minutes % 60) }
         return L(format: "%lld min", minutes)
     }
 
-    /// Le motif est écrit pour le français ; en anglais il sert de gabarit, que macOS remet dans l'ordre
-    /// de la langue (« mer. 18 » devient « Wed 18 », « 18 nov. » devient « Nov 18 »).
+    /// The pattern is written for French; in English it serves as a template that macOS reorders for
+    /// the language ("mer. 18" becomes "Wed 18", "18 nov." becomes "Nov 18").
     public static func format(_ d: Date, _ pattern: String) -> String {
         let f = DateFormatter()
         f.locale = Lang.locale
@@ -310,8 +310,8 @@ public enum QuotaText {
         return f.string(from: d)
     }
 
-    /// Étiquettes des bords de la courbe : l'heure pour la session, le jour à l'ouverture et le jour avec l'heure
-    /// à la réinitialisation pour la semaine.
+    /// Labels at the edges of the curve: the time for the session, the day at the opening and the day with the time
+    /// at the reset for the week.
     public static func edge(_ d: Date, isStart: Bool, forecast f: QuotaForecast) -> String {
         if f.duration <= 86_400 { return format(d, "HH:mm") }
         return format(d, isStart ? "EEE d" : "EEE d HH:mm")
@@ -321,44 +321,44 @@ public enum QuotaText {
         f.duration <= 86_400 ? format(f.projectedEnd, "HH:mm") : format(f.projectedEnd, "EEE HH:mm")
     }
 
-    /// « +10 pts d'avance », « −18 pts de retard », « Au rythme ».
+    /// "+10 pts d'avance", "−18 pts de retard", "Au rythme".
     public static func pace(_ delta: Double) -> String {
-        if abs(delta) < 0.05 { return L("Au rythme") }
+        if abs(delta) < 0.05 { return L("On pace") }
         let m = number(abs(delta))
-        return delta > 0 ? L(format: "+%@ pts d'avance", m) : L(format: "−%@ pts de retard", m)
+        return delta > 0 ? L(format: "+%@ pts ahead", m) : L(format: "−%@ pts behind", m)
     }
 
-    /// Vendredi 09:00, ou 14:30 si c'est aujourd'hui.
+    /// Friday 09:00, or 14:30 if it is today.
     public static func resetDate(_ d: Date, now: Date = Date()) -> String {
         Calendar.current.isDate(d, inSameDayAs: now) ? format(d, "HH:mm") : format(d, "EEEE d MMMM HH:mm")
     }
 }
 
 public enum QuotaVerdicts {
-    /// La session passe d'abord : c'est elle qui bloque le plus tôt.
+    /// The session comes first: it is the one that blocks earliest.
     public static func verdict(session: QuotaForecast?, weekly: QuotaForecast?, now: Date) -> QuotaVerdict? {
-        if let s = session, let v = runOut(s, emptiesAt: { L(format: "La session s'épuise vers %@.", $0) },
-                                           reached: L("Session épuisée."), now: now) { return v }
-        if let w = weekly, let v = runOut(w, emptiesAt: { L(format: "La limite hebdomadaire s'épuise vers %@.", $0) },
-                                          reached: L("Limite hebdomadaire atteinte."), now: now) { return v }
+        if let s = session, let v = runOut(s, emptiesAt: { L(format: "The session runs out around %@.", $0) },
+                                           reached: L("Session used up."), now: now) { return v }
+        if let w = weekly, let v = runOut(w, emptiesAt: { L(format: "The weekly limit runs out around %@.", $0) },
+                                          reached: L("Weekly limit reached."), now: now) { return v }
         guard session != nil || weekly != nil else { return nil }
-        return QuotaVerdict(atRisk: false, headline: L("Dans les temps."),
+        return QuotaVerdict(atRisk: false, headline: L("On track."),
                             detail: session != nil && weekly != nil
-                                ? L("À ce rythme, les deux limites tiennent jusqu'à leur réinitialisation.")
-                                : L("À ce rythme, la limite tient jusqu'à sa réinitialisation."))
+                                ? L("At this pace, both limits last until they reset.")
+                                : L("At this pace, the limit lasts until it resets."))
     }
 
     static func runOut(_ f: QuotaForecast, emptiesAt: (String) -> String, reached: String, now: Date) -> QuotaVerdict? {
         let reset = QuotaText.edge(f.reset, isStart: false, forecast: f)
         if f.remaining <= 0 {
-            return QuotaVerdict(atRisk: true, headline: reached, detail: L(format: "Réinitialisation %@.", reset))
+            return QuotaVerdict(atRisk: true, headline: reached, detail: L(format: "Resets %@.", reset))
         }
         guard f.projectedEnd < f.reset else { return nil }
         let empty = QuotaText.edge(f.projectedEnd, isStart: false, forecast: f)
         let left = max(60, f.reset.timeIntervalSince(max(now, f.observedAt)))
         let detail = f.duration <= 86_400
-            ? L(format: "Ralentis à %@/h pour tenir jusqu'à la réinitialisation de %@.", QuotaText.percent(f.remaining / (left / 3_600)), reset)
-            : L(format: "Reste sous %@/jour pour tenir jusqu'à la réinitialisation de %@.", QuotaText.percent(f.remaining / (left / 86_400)), reset)
+            ? L(format: "Slow down to %@/h to last until the %@ reset.", QuotaText.percent(f.remaining / (left / 3_600)), reset)
+            : L(format: "Stay under %@/day to last until the %@ reset.", QuotaText.percent(f.remaining / (left / 86_400)), reset)
         return QuotaVerdict(atRisk: true, headline: emptiesAt(empty), detail: detail)
     }
 }

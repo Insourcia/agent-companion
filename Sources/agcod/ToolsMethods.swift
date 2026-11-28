@@ -4,7 +4,7 @@ import AgtTools
 import Foundation
 import GRDB
 
-/// Après la v1 : vue des MCP, hooks des profils (lecture et édition), coût par projet.
+/// After v1: MCP view, profile hooks (reading and editing), cost per project.
 extension Services {
     static func toolProfiles(_ d: Daemon) -> [ToolsReader.Profile] {
         quotaProfiles(d).map { ($0.configDir, $0.label) }
@@ -14,10 +14,10 @@ extension Services {
         do { return try f() } catch let e as ToolsFailure { throw AgtError.refused(e.message) }
     }
 
-    /// Poids des sessions ouvertes : leur processus `claude`, et chacun de leurs enfants (avec sa descendance),
-    /// rangé sous le serveur MCP stdio qu'il fait tourner, ou sous un nom court (serveur de langage, shell…).
-    /// Une session relance sa propre copie de chaque serveur stdio : c'est là que part la mémoire (23/11 : plus
-    /// de la moitié du poids des sessions).
+    /// Weight of the open sessions: their `claude` process, and each of their children (with its descendants),
+    /// filed under the stdio MCP server it runs, or under a short name (language server, shell…).
+    /// A session starts its own copy of each stdio server: that is where the memory goes (11/23: more
+    /// than half of the sessions' weight).
     static func liveWeight(_ d: Daemon, servers: [MCPServer]) throws -> (byTarget: [String: (copies: Int, bytes: Int64)], summary: JSONValue) {
         let live = try d.db.read { try Row.fetchAll($0, sql: "SELECT pid, rss_bytes, session_id FROM live_processes") }
         let table = Processes.all()
@@ -53,7 +53,7 @@ extension Services {
             }
         }
         let mcpBytes = byTarget.values.reduce(Int64(0)) { $0 + $1.bytes }
-        // Copies partagées par le pont du démon : hors des sessions, mais à compter dans le bilan.
+        // Copies shared through the daemon's bridge: outside the sessions, but counted in the total.
         var sharedBytes: Int64 = 0, sharedCopies = 0
         for srv in mcpBridge?.status()["servers"]?.arrayValue ?? [] {
             guard let pid = srv["pid"]?.intValue.map({ pid_t(truncatingIfNeeded: $0) }) else { continue }
@@ -61,9 +61,9 @@ extension Services {
             sharedBytes += tree.reduce(Int64(0)) { $0 + (Processes.usage($1.pid)?.footprint ?? 0) }
             sharedCopies += 1
         }
-        // Serveurs qui pèsent sans servir : aucun appel en 30 jours (un appel isolé compte comme inutilisé).
-        // Une commande lancée par plusieurs serveurs n'est inutilisée que si aucun d'eux ne sert. Un serveur
-        // déclaré dans deux profils a deux entrées, mais ses appels (comptés par nom) ne comptent qu'une fois.
+        // Servers that weigh without serving: no call in 30 days (a single call counts as unused).
+        // A command launched by several servers is unused only if none of them serves. A server declared in
+        // two profiles has two entries, but its calls (counted by name) count only once.
         var callsByName: [String: [String: Int]] = [:]
         for s in servers { callsByName[s.target, default: [:]][s.name] = s.calls30d }
         let callsByTarget = callsByName.mapValues { $0.values.reduce(0, +) }
@@ -104,7 +104,7 @@ extension Services {
             for i in servers.indices {
                 if let w = weight.byTarget[servers[i].target] { servers[i].copies = w.copies; servers[i].memoryBytes = w.bytes }
             }
-            // Outils appelés sans serveur déclaré (plugins, connecteurs claude.ai) : listés aussi.
+            // Tools called with no declared server (plugins, claude.ai connectors): listed too.
             let declared = Set(servers.map { ToolsReader.toolPrefix($0.name) })
             var o: [String: JSONValue] = ["servers": try JSONValue.from(servers)]
             o["weight"] = weight.summary
@@ -121,13 +121,13 @@ extension Services {
         }
         func configDir(_ p: JSONValue?) throws -> String {
             guard let dir = p?["config_dir"]?.stringValue, toolProfiles(d).contains(where: { $0.configDir == dir }) else {
-                throw AgtError.invalid("config_dir d'un profil suivi attendu")
+                throw AgtError.invalid(L("config_dir of a tracked profile expected"))
             }
             return dir
         }
         s.register("tools.hooks.add") { p in
             let dir = try configDir(p)
-            guard let event = p?["event"]?.stringValue, let command = p?["command"]?.stringValue else { throw AgtError.invalid("event et command attendus") }
+            guard let event = p?["event"]?.stringValue, let command = p?["command"]?.stringValue else { throw AgtError.invalid(L("event and command expected")) }
             try toolsWrap {
                 try HookEditor.add(configDir: dir, event: event, matcher: p?["matcher"]?.stringValue, command: command,
                                    timeout: p?["timeout"]?.intValue.map(Int.init), expected: p?["fingerprint"]?.stringValue)
@@ -139,7 +139,7 @@ extension Services {
         s.register("tools.hooks.remove") { p in
             let dir = try configDir(p)
             guard let event = p?["event"]?.stringValue, let g = p?["group"]?.intValue, let i = p?["index"]?.intValue else {
-                throw AgtError.invalid("event, group et index attendus")
+                throw AgtError.invalid(L("event, group and index expected"))
             }
             try toolsWrap {
                 try HookEditor.remove(configDir: dir, event: event, group: Int(g), index: Int(i), command: p?["command"]?.stringValue,

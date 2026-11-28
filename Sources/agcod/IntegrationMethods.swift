@@ -59,7 +59,7 @@ extension Services {
                 var data: [String: JSONValue] = ["task": .string(publicTaskKind(job.type))]
                 if let provider { data["provider"] = .string(publicProvider(provider)) }
                 if job.sessions.count == 1 { data["session_id"] = .string(job.sessions[0]) }
-                data["trigger"] = .string(job.trigger == "fond" ? "background" : "user")
+                data["trigger"] = .string(job.trigger == "background" ? "background" : "user")
                 events?.publish(AppEvent(.taskFailed, data: data))
             }
         }
@@ -103,9 +103,9 @@ extension Services {
         try? d.db.read { db in
             try String.fetchOne(db, sql: """
                 SELECT COALESCE(
-                  NULLIF((SELECT user_value FROM text_fields WHERE session_id=s.id AND field='titre'), ''),
+                  NULLIF((SELECT user_value FROM text_fields WHERE session_id=s.id AND field='title'), ''),
                   NULLIF(s.cc_custom_title, ''), NULLIF(s.cc_ai_title, ''),
-                  NULLIF((SELECT generated_value FROM text_fields WHERE session_id=s.id AND field='titre'), ''))
+                  NULLIF((SELECT generated_value FROM text_fields WHERE session_id=s.id AND field='title'), ''))
                 FROM sessions s WHERE s.id=?
                 """, arguments: [id])
         }
@@ -132,14 +132,14 @@ extension Services {
 
     static func publicTaskKind(_ t: TaskType) -> String {
         switch t {
-        case .titre: "title"
+        case .title: "title"
         case .journal: "journal"
         case .retrospective: "retrospective"
-        case .rapport: "report"
-        case .nettoyage: "cleanup"
-        case .doublons: "duplicates"
+        case .report: "report"
+        case .cleanup: "cleanup"
+        case .duplicates: "duplicates"
         case .export: "export_draft"
-        case .recherche: "search"
+        case .search: "search"
         }
     }
 

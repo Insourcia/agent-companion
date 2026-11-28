@@ -2,13 +2,13 @@ import AgtTools
 import Foundation
 import Testing
 
-/// Bascule de l'ancien bus vers l'espace d'équipe (écart 109) : seuls les hooks `agent-bus-*` partent, et le retour
-/// remet le profil à l'identique.
+/// Switching from the old bus to the team space (gap 109): only the `agent-bus-*` hooks go, and switching back
+/// restores the profile exactly.
 struct LegacyBusSwitchTests {
     let agco = "'/Users/x/Applications/Agent Companion.app/Contents/Helpers/agco'"
 
-    /// Disposition d'un vrai profil le 2026-11-26 : hooks de l'app, de l'ancien bus (dont la veille de la branche
-    /// `feat/bus-reveil-silencieux`), et un hook de l'utilisateur dans le même groupe qu'un script du bus.
+    /// Layout of a real profile on 2026-11-26: the app's hooks, the old bus's (including the watch from the
+    /// `feat/bus-reveil-silencieux` branch), and a user hook in the same group as a bus script.
     var settings: [String: Any] {
         [
             "model": "opus",
@@ -51,11 +51,11 @@ struct LegacyBusSwitchTests {
         let ups = hooks["UserPromptSubmit"] as! [[String: Any]]
         #expect(ups.count == 2, "le groupe partagé garde le hook de l'utilisateur")
         #expect(((ups[0]["hooks"] as! [[String: Any]]).map { $0["command"] as? String }) == ["~/.claude/hooks/titre.sh"])
-        // Les options de la veille de l'ancien bus sont gardées telles quelles.
+        // The old bus watch's options are kept as they are.
         let rewake = try #require(removed.first { $0.event == "Stop" })
         #expect(rewake.entry.contains("\"asyncRewake\":true"))
 
-        // Retour : chaque hook revient dans son événement, sans doublon à un second passage.
+        // Switching back: each hook returns to its event, without duplicates on a second pass.
         let back = LegacyBusSwitch.restore(after, removed)
         #expect(LegacyBusSwitch.strip(back).removed.count == removed.count)
         let backHooks = back["hooks"] as! [String: Any]
@@ -63,7 +63,7 @@ struct LegacyBusSwitchTests {
         #expect((backHooks["SessionStart"] as! [[String: Any]]).count == 3)
         let twice = LegacyBusSwitch.restore(back, removed)
         #expect(NSDictionary(dictionary: twice).isEqual(to: back))
-        // Un profil sans ancien bus ne change pas.
+        // A profile without the old bus does not change.
         let (same, none) = LegacyBusSwitch.strip(after)
         #expect(none.isEmpty && NSDictionary(dictionary: same).isEqual(to: after))
     }
@@ -76,7 +76,7 @@ struct LegacyBusSwitchTests {
         try JSONSerialization.data(withJSONObject: settings).write(to: url)
         #expect(LegacyBusSwitch.legacyHooks(configDir: dir.path).count == 4)
 
-        // Fichier modifié depuis l'aperçu : refus, rien n'est écrit.
+        // File modified since the preview: refused, nothing is written.
         #expect(throws: (any Error).self) { try LegacyBusSwitch.stripProfile(configDir: dir.path, expected: "empreinte-perimee") }
         #expect(LegacyBusSwitch.legacyHooks(configDir: dir.path).count == 4)
 

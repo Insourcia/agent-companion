@@ -1,11 +1,11 @@
 import AgtCore
 import Foundation
 
-/// Bascule d'une déclaration stdio vers le relais `agco mcp-relais`, et retour, dans un fichier `{"mcpServers": …}`.
-/// Seuls `command` et `args` de l'entrée changent ; le reste du texte (ordre des clés, retraits, autres serveurs)
-/// reste octet pour octet, et le résultat est relu avant d'être rendu.
+/// Switches a stdio declaration to the `agco mcp-relay` relay, and back, in a `{"mcpServers": …}` file.
+/// Only the entry's `command` and `args` change; the rest of the text (key order, indentation, other servers)
+/// stays byte for byte, and the result is reread before being returned.
 public enum MCPDeclarationFile {
-    /// Serveurs dont la déclaration passe déjà par le relais.
+    /// Servers whose declaration already goes through the relay.
     public static func relayed(_ url: URL) -> [String] {
         guard let data = try? Data(contentsOf: url),
               let o = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return [] }
@@ -17,22 +17,22 @@ public enum MCPDeclarationFile {
         }.sorted()
     }
 
-    /// Fichier `.claude.json` d'un profil Claude Code : dans son dossier quand `CLAUDE_CONFIG_DIR` le désigne,
-    /// à côté de `~/.claude` sinon (profil par défaut).
+    /// `.claude.json` file of a Claude Code profile: in its folder when `CLAUDE_CONFIG_DIR` points to it,
+    /// next to `~/.claude` otherwise (default profile).
     public static func profileFile(configDir: String) -> URL {
         let base = URL(fileURLWithPath: (configDir as NSString).expandingTildeInPath)
         let inside = base.appendingPathComponent(".claude.json")
         return FileManager.default.fileExists(atPath: inside.path) ? inside : base.deletingLastPathComponent().appendingPathComponent(".claude.json")
     }
 
-    /// Déclarations de la portée utilisateur d'un profil (`mcpServers` à la racine de `.claude.json`).
+    /// Declarations of a profile's user scope (`mcpServers` at the root of `.claude.json`).
     public static func userServers(_ file: URL) -> [String: [String: Any]] {
         guard let data = try? Data(contentsOf: file), let o = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return [:] }
         return (o["mcpServers"] as? [String: [String: Any]]) ?? [:]
     }
 
-    /// Déclaration relayée (`relay`) ou rendue à sa commande d'origine ; nil si elle est déjà dans cet état
-    /// ou si ce n'est pas une déclaration stdio.
+    /// Declaration relayed (`relay`) or restored to its original command; nil if it is already in that state
+    /// or if it is not a stdio declaration.
     public static func relayEntry(_ entry: [String: Any], name: String, relay: Bool, agco: String) -> [String: Any]? {
         if let type = entry["type"] as? String, type != "stdio" { return nil }
         guard let command = entry["command"] as? String else { return nil }
@@ -51,34 +51,34 @@ public enum MCPDeclarationFile {
         return out
     }
 
-    /// Déclaration relayée dans un dictionnaire `mcpServers` ?
+    /// Is the declaration relayed, in an `mcpServers` dictionary?
     public static func isRelayed(_ entry: [String: Any]) -> Bool {
         guard let c = entry["command"] as? String else { return false }
         return MCPRelayDecl.unwrap(command: c, args: (entry["args"] as? [String]) ?? []) != nil
     }
 
-    /// Texte du fichier avec l'entrée `name` relayée (`relay`) ou rendue à sa commande d'origine.
-    /// Rend nil si rien ne change (déjà dans l'état voulu).
+    /// File text with entry `name` relayed (`relay`) or restored to its original command.
+    /// Returns nil if nothing changes (already in the desired state).
     public static func setRelay(_ text: String, name: String, relay: Bool, agco: String) throws -> String? {
         let b = Array(text.utf8)
         guard let root = JSONText.skipWS(b, 0), root < b.count, b[root] == UInt8(ascii: "{"),
-              let top = JSONText.members(b, object: root) else { throw MCPBridgeFailure("fichier de déclarations : objet JSON attendu") }
-        // `{"mcpServers": {...}}`, ou directement `{nom: déclaration}`.
+              let top = JSONText.members(b, object: root) else { throw MCPBridgeFailure(L("declarations file: JSON object expected")) }
+        // `{"mcpServers": {...}}`, or directly `{name: declaration}`.
         var servers = top
         if let m = top.first(where: { $0.key == "mcpServers" }) {
             guard b[m.value.lowerBound] == UInt8(ascii: "{"), let inner = JSONText.members(b, object: m.value.lowerBound) else {
-                throw MCPBridgeFailure("mcpServers : objet attendu")
+                throw MCPBridgeFailure(L("mcpServers: object expected"))
             }
             servers = inner
         }
-        guard let entry = servers.first(where: { $0.key == name }) else { throw MCPBridgeFailure("serveur \(name) absent du fichier") }
+        guard let entry = servers.first(where: { $0.key == name }) else { throw MCPBridgeFailure(L(format: "server %@ missing from the file", name)) }
         guard b[entry.value.lowerBound] == UInt8(ascii: "{"), let fields = JSONText.members(b, object: entry.value.lowerBound),
               let cmdField = fields.first(where: { $0.key == "command" }) else {
-            throw MCPBridgeFailure("« \(name) » : déclaration stdio (command) attendue")
+            throw MCPBridgeFailure(L(format: "“%@”: stdio declaration (command) expected", name))
         }
         let decoded = try JSONSerialization.jsonObject(with: Data(b[entry.value]), options: []) as? [String: Any] ?? [:]
-        if let type = decoded["type"] as? String, type != "stdio" { throw MCPBridgeFailure("« \(name) » : serveur \(type), pas stdio") }
-        guard let command = decoded["command"] as? String else { throw MCPBridgeFailure("« \(name) » : command attendue") }
+        if let type = decoded["type"] as? String, type != "stdio" { throw MCPBridgeFailure(L(format: "“%@”: %@ server, not stdio", name, type)) }
+        guard let command = decoded["command"] as? String else { throw MCPBridgeFailure(L(format: "“%@”: command expected", name)) }
         let args = (decoded["args"] as? [String]) ?? []
         let current = MCPRelayDecl.unwrap(command: command, args: args)
 
@@ -97,7 +97,7 @@ public enum MCPDeclarationFile {
         if let argsField {
             edits.append((argsField.value, JSONText.array(newArgs, like: b, at: argsField)))
         } else {
-            // Pas d'`args` : ajouté juste après `command`, au même retrait.
+            // No `args`: added right after `command`, at the same indentation.
             let indent = JSONText.indent(b, before: cmdField.keyRange.lowerBound)
             let sep = indent.map { ",\n\($0)" } ?? ", "
             let insert = "\(sep)\"args\": " + JSONText.array(newArgs, like: b, at: cmdField)
@@ -107,10 +107,10 @@ public enum MCPDeclarationFile {
         for (r, s) in edits.sorted(by: { $0.0.lowerBound > $1.0.lowerBound }) { out.replaceSubrange(r, with: Array(s.utf8)) }
         let result = String(decoding: out, as: UTF8.self)
 
-        // Relecture : l'entrée a bien la nouvelle commande, et tout le reste est identique.
+        // Reread: the entry does have the new command, and everything else is identical.
         guard let before = try JSONSerialization.jsonObject(with: Data(text.utf8)) as? NSDictionary,
               let after = try JSONSerialization.jsonObject(with: Data(out)) as? NSDictionary else {
-            throw MCPBridgeFailure("relecture du fichier modifié impossible")
+            throw MCPBridgeFailure(L("cannot reread the modified file"))
         }
         let expected = NSMutableDictionary(dictionary: before)
         let path: [String] = top.contains { $0.key == "mcpServers" } ? ["mcpServers", name] : [name]
@@ -125,24 +125,24 @@ public enum MCPDeclarationFile {
             expected[name] = entryDict
         }
         guard after.isEqual(to: expected as! [AnyHashable: Any]) else {
-            throw MCPBridgeFailure("modification refusée : le fichier relu ne correspond pas à l'attendu")
+            throw MCPBridgeFailure(L("change refused: the file read back does not match what was expected"))
         }
         return result
     }
 
-    /// Remplace la déclaration de `name` dans la portée utilisateur d'un profil, par `claude mcp` (jamais en éditant
-    /// `.claude.json`, que les sessions ouvertes réécrivent).
+    /// Replaces the declaration of `name` in a profile's user scope, through `claude mcp` (never by editing
+    /// `.claude.json`, which open sessions rewrite).
     public static func redeclare(_ name: String, entry: [String: Any], label: String, configDir: String, file: URL,
                                  binary: String? = ClaudeCLI.binary()) -> (ok: Bool, output: String) {
         let p = (label: label, configDir: configDir, file: file)
-        guard let bin = binary else { return (false, "\(p.label) : binaire claude introuvable") }
+        guard let bin = binary else { return (false, L(format: "%@: claude binary not found", p.label)) }
         var env = ClaudeCLI.cleanEnvironment(configDir: p.configDir)
-        // Profil par défaut : `.claude.json` à côté de `~/.claude`, sans CLAUDE_CONFIG_DIR.
+        // Default profile: `.claude.json` next to `~/.claude`, without CLAUDE_CONFIG_DIR.
         if p.file.deletingLastPathComponent().path != URL(fileURLWithPath: (p.configDir as NSString).expandingTildeInPath).path {
             env["CLAUDE_CONFIG_DIR"] = nil
         }
         guard let data = try? JSONSerialization.data(withJSONObject: entry, options: [.sortedKeys, .withoutEscapingSlashes]) else {
-            return (false, "\(p.label) : déclaration illisible")
+            return (false, L(format: "%@: unreadable declaration", p.label))
         }
         func run(_ args: [String]) -> (Int32, String) {
             let proc = Process()
@@ -153,33 +153,33 @@ public enum MCPDeclarationFile {
             let out = Pipe()
             proc.standardOutput = out
             proc.standardError = out
-            guard (try? proc.run()) != nil else { return (-1, "lancement de claude impossible") }
+            guard (try? proc.run()) != nil else { return (-1, L("cannot launch claude")) }
             let text = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
             proc.waitUntilExit()
             return (proc.terminationStatus, text.trimmingCharacters(in: .whitespacesAndNewlines))
         }
         _ = run(["mcp", "remove", "-s", "user", name])
         let (status, text) = run(["mcp", "add-json", "-s", "user", name, String(decoding: data, as: UTF8.self)])
-        // Vérification : la portée utilisateur du profil porte bien la nouvelle commande.
+        // Check: the profile's user scope does carry the new command.
         let now = MCPDeclarationFile.userServers(p.file)[name]
         guard status == 0, now?["command"] as? String == entry["command"] as? String,
               now?["args"] as? [String] == entry["args"] as? [String] else {
-            return (false, "\(p.label) : \(text.isEmpty ? "déclaration non remplacée" : text)")
+            return (false, L(format: "%@: %@", p.label, text.isEmpty ? L("declaration not replaced") : text))
         }
-        return (true, "\(p.label) : \(name) déclaré")
+        return (true, L(format: "%@: %@ declared", p.label, name))
     }
 
-    /// Écrit le fichier en gardant ses droits ; une copie `<fichier>.agt-bak` est gardée avant la première écriture.
+    /// Writes the file keeping its permissions; a `<file>.agt-bak` copy is kept before the first write.
     public static func write(_ text: String, to url: URL) throws {
         let fm = FileManager.default
         let bak = url.appendingPathExtension("agt-bak")
         if !fm.fileExists(atPath: bak.path) {
             try fm.copyItem(at: url, to: bak)
-            // La copie porte les mêmes clés que le fichier : lisible par son propriétaire seulement.
+            // The copy holds the same keys as the file: readable by its owner only.
             try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: bak.path)
         }
-        // Le fichier neuf naît en 0600 à côté de la cible, reçoit les droits de l'ancien, puis le remplace : il n'est
-        // à aucun moment plus ouvert que lui. Un lien symbolique est suivi, pas remplacé.
+        // The new file is created as 0600 next to the target, gets the old one's permissions, then replaces it: it is
+        // never more open than the old one. A symbolic link is followed, not replaced.
         let target = url.resolvingSymlinksInPath()
         let perms = ((try? fm.attributesOfItem(atPath: target.path))?[.posixPermissions] as? NSNumber)?.uint16Value ?? 0o600
         let tmp = target.deletingLastPathComponent().appendingPathComponent(".\(target.lastPathComponent).agt-\(getpid())")
@@ -198,7 +198,7 @@ public enum MCPDeclarationFile {
     }
 }
 
-/// Lecture de texte JSON par positions, pour modifier un fichier sans le réécrire en entier.
+/// Position-based reading of JSON text, to modify a file without rewriting it entirely.
 enum JSONText {
     struct Member { let key: String; let keyRange: Range<Int>; let value: Range<Int> }
 
@@ -208,7 +208,7 @@ enum JSONText {
         return i
     }
 
-    /// Fin (exclue) de la chaîne qui commence par le guillemet en `i`.
+    /// End (exclusive) of the string starting with the quote at `i`.
     static func stringEnd(_ b: [UInt8], _ i: Int) -> Int? {
         var j = i + 1
         while j < b.count {
@@ -219,7 +219,7 @@ enum JSONText {
         return nil
     }
 
-    /// Fin (exclue) de la valeur qui commence en `i`.
+    /// End (exclusive) of the value starting at `i`.
     static func valueEnd(_ b: [UInt8], _ i: Int) -> Int? {
         guard i < b.count else { return nil }
         switch b[i] {
@@ -245,7 +245,7 @@ enum JSONText {
         }
     }
 
-    /// Membres de l'objet qui commence par l'accolade en `start`.
+    /// Members of the object starting with the brace at `start`.
     static func members(_ b: [UInt8], object start: Int) -> [Member]? {
         var out: [Member] = []
         guard var i = skipWS(b, start + 1) else { return nil }
@@ -263,7 +263,7 @@ enum JSONText {
         return nil
     }
 
-    /// Retrait de la ligne où se trouve `pos`, si `pos` n'a que des espaces devant lui sur sa ligne.
+    /// Indentation of the line containing `pos`, if `pos` has only spaces before it on its line.
     static func indent(_ b: [UInt8], before pos: Int) -> String? {
         var j = pos
         while j > 0, b[j - 1] == 0x20 || b[j - 1] == 0x09 { j -= 1 }
@@ -277,8 +277,8 @@ enum JSONText {
         return String(decoding: try e.encode(s), as: UTF8.self)
     }
 
-    /// Tableau de chaînes au format de l'existant : sur plusieurs lignes si la valeur d'origine l'était
-    /// (ou si le membre est sur sa propre ligne et qu'il n'y avait pas de tableau), sinon sur une ligne.
+    /// String array in the existing format: on several lines if the original value was
+    /// (or if the member is on its own line and there was no array), otherwise on one line.
     static func array(_ items: [String], like b: [UInt8], at m: Member) -> String {
         let enc = items.map { (try? encode($0)) ?? "\"\"" }
         let original = b[m.value]

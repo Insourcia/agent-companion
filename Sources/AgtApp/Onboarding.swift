@@ -3,31 +3,31 @@ import AppKit
 import SwiftUI
 import UserNotifications
 
-/// Assistant de premier lancement (feuille de route B1) : profils suivis, terminal et notifications,
-/// hibernation, commande `agco`, plusieurs comptes. Les quotas partent sur le jeton de Claude Code, sans étape :
-/// le relais de statusline reste dans Réglages › Profils. L'hibernation, elle, se choisit ici : une installation
-/// neuve observe et n'endort rien avant ce choix. Montré une fois sur une installation neuve, rouvrable par le
-/// menu Aide. Chaque étape agit par les mêmes méthodes du démon que les Réglages.
+/// First-launch setup assistant (roadmap B1): tracked profiles, terminal and notifications,
+/// hibernation, `agco` command, multiple accounts. Quotas start on Claude Code's token, with no step:
+/// the statusline relay stays in Settings › Profiles. Hibernation, however, is chosen here: a fresh install
+/// observes and puts nothing to sleep before this choice. Shown once on a fresh install, can be reopened from the
+/// Help menu. Each step acts through the same daemon methods as Settings.
 struct OnboardingSheet: View {
     @EnvironmentObject var model: AppModel
     @Environment(\.dismiss) private var dismiss
     @Environment(\.theme) private var theme
-    @State var step: Step = .bienvenue
+    @State var step: Step = .welcome
 
     enum Step: Int, CaseIterable {
-        case bienvenue, profils, terminal, hibernation, commande
+        case welcome, profiles, terminal, hibernation, command
         var title: String {
             switch self {
-            case .bienvenue: return L("Bienvenue")
-            case .profils: return L("Profils Claude Code")
-            case .terminal: return L("Terminal et notifications")
-            case .hibernation: return L("Sessions inactives")
-            case .commande: return L("Commande et comptes")
+            case .welcome: return L("Welcome")
+            case .profiles: return L("Claude Code profiles")
+            case .terminal: return L("Terminal and notifications")
+            case .hibernation: return L("Idle sessions")
+            case .command: return L("Command and accounts")
             }
         }
     }
 
-    /// À montrer : installation neuve, assistant jamais terminé, profils jamais choisis.
+    /// To show: fresh install, assistant never finished, profiles never chosen.
     static var needed: Bool {
         !UserDefaults.standard.bool(forKey: "onboardingDone") && !UserDefaults.standard.bool(forKey: "profilesChosen")
     }
@@ -45,11 +45,11 @@ struct OnboardingSheet: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     switch step {
-                    case .bienvenue: WelcomeStep()
-                    case .profils: ProfilesStep()
+                    case .welcome: WelcomeStep()
+                    case .profiles: ProfilesStep()
                     case .terminal: TerminalStep()
                     case .hibernation: HibernationStep()
-                    case .commande: CommandStep()
+                    case .command: CommandStep()
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -57,15 +57,15 @@ struct OnboardingSheet: View {
             }
             Divider()
             HStack {
-                Button("Plus tard") { finish() }
+                Button("Later") { finish() }
                 Spacer()
-                if step != .bienvenue {
-                    Button("Précédent") { step = Step(rawValue: step.rawValue - 1) ?? .bienvenue }
+                if step != .welcome {
+                    Button("Previous") { step = Step(rawValue: step.rawValue - 1) ?? .welcome }
                 }
-                if step == .commande {
-                    Button("Terminer") { finish() }.keyboardShortcut(.defaultAction)
+                if step == .command {
+                    Button("Finish") { finish() }.keyboardShortcut(.defaultAction)
                 } else {
-                    Button("Continuer") { advance() }.keyboardShortcut(.defaultAction)
+                    Button("Continue") { advance() }.keyboardShortcut(.defaultAction)
                 }
             }
             .padding(16)
@@ -75,9 +75,9 @@ struct OnboardingSheet: View {
     }
 
     private func advance() {
-        // Passer l'étape des profils vaut choix : les profils cochés restent suivis.
-        if step == .profils { UserDefaults.standard.set(true, forKey: "profilesChosen") }
-        step = Step(rawValue: step.rawValue + 1) ?? .commande
+        // Skipping the profiles step counts as a choice: the checked profiles stay tracked.
+        if step == .profiles { UserDefaults.standard.set(true, forKey: "profilesChosen") }
+        step = Step(rawValue: step.rawValue + 1) ?? .command
     }
 
     private func finish() {
@@ -89,7 +89,7 @@ struct OnboardingSheet: View {
 private struct Paragraph: View {
     let text: Text
     init(_ text: LocalizedStringKey) { self.text = Text(text) }
-    /// Texte déjà traduit (composé par `L(format:)`).
+    /// Already translated text (built by `L(format:)`).
     init(verbatim text: String) { self.text = Text(verbatim: text) }
     var body: some View {
         text.font(Typo.secondary).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
@@ -98,15 +98,15 @@ private struct Paragraph: View {
 
 private struct WelcomeStep: View {
     var body: some View {
-        Text("Agent Companion suit tes sessions Claude Code : il les retrouve, les endort pour libérer la mémoire, les réveille au même point et montre ce qui reste de tes quotas.")
+        Text("Agent Companion follows your Claude Code sessions: it finds them, puts them to sleep to free memory, wakes them at the same point and shows what is left of your quotas.")
             .fixedSize(horizontal: false, vertical: true)
         VStack(alignment: .leading, spacing: 8) {
-            Label("Il lit les transcripts et les fichiers de compte des dossiers ~/.claude* que tu choisis de suivre.", systemImage: "doc.text.magnifyingglass")
-            Label("Tout reste sur ce Mac, dans ~/Library/Application Support/AgentCompanion. Aucun transcript n'est modifié.", systemImage: "lock")
-            Label("Le relevé des quotas interroge Anthropic avec le jeton de Claude Code. Le reste ne part que vers les fournisseurs LLM que tu configures pour les résumés.", systemImage: "network")
+            Label("It reads the transcripts and account files of the ~/.claude* folders you choose to follow.", systemImage: "doc.text.magnifyingglass")
+            Label("Everything stays on this Mac, in ~/Library/Application Support/AgentCompanion. No transcript is modified.", systemImage: "lock")
+            Label("Reading the quotas queries Anthropic with Claude Code's token. Everything else only goes to the LLM providers you set up for summaries.", systemImage: "network")
         }
         .font(Typo.secondary)
-        Paragraph("Les étapes suivantes règlent le minimum : quels profils suivre, quel terminal piloter, s'il faut endormir les sessions inactives, et la commande agco. Les quotas sont relevés par le jeton de Claude Code. Un second canal, le relais de statusline, est dans Réglages › Profils.")
+        Paragraph("The next steps set the minimum: which profiles to follow, which terminal to drive, whether to put idle sessions to sleep, and the agco command. Quotas are read with Claude Code's token. A second channel, the statusline relay, is in Settings › Profiles.")
     }
 }
 
@@ -114,36 +114,36 @@ private struct ProfilesStep: View {
     @EnvironmentObject var model: AppModel
     @State private var several: Bool?
     var profiles: [ProfileRow] { model.profiles.filter { $0.agent == "claude-code" } }
-    /// Comptes distincts déjà connectés dans les dossiers suivis.
+    /// Distinct accounts already signed in within the tracked folders.
     var distinctAccounts: Int { Set(profiles.filter(\.enabled).compactMap(\.accountUUID)).count }
 
     var body: some View {
-        Picker("Utilises-tu plusieurs comptes Claude ?", selection: $several) {
-            Text("Oui").tag(Bool?.some(true))
-            Text("Non").tag(Bool?.some(false))
+        Picker("Do you use several Claude accounts?", selection: $several) {
+            Text("Yes").tag(Bool?.some(true))
+            Text("No").tag(Bool?.some(false))
         }
         .pickerStyle(.segmented)
         .fixedSize()
         if several == true { multiAccount }
         Divider()
-        Paragraph("Un profil est un dossier de configuration de Claude Code (~/.claude, ou un CLAUDE_CONFIG_DIR). Chaque compte Claude a le sien. Un profil non suivi n'est pas lu.")
+        Paragraph("A profile is a Claude Code configuration folder (~/.claude, or a CLAUDE_CONFIG_DIR). Each Claude account has its own. A profile that isn't followed is not read.")
         if profiles.isEmpty {
             Text(model.daemonConnected
-                 ? "Aucun profil trouvé. Lance Claude Code une première fois dans un terminal, puis reviens ici."
-                 : "Le démon ne répond pas encore. S'il reste injoignable, regarde Réglages › Démon.")
+                 ? "No profile found. Run Claude Code once in a terminal, then come back here."
+                 : "The daemon is not responding yet. If it stays unreachable, see Settings › Daemon.")
         }
         profileToggles
     }
 
-    /// Plusieurs comptes : séparer un dossier qui change de compte, sinon dire que c'est fait, sinon en ajouter un.
+    /// Multiple accounts: split a folder that switches account, otherwise say it is done, otherwise add one.
     @ViewBuilder private var multiAccount: some View {
         if let w = model.accountSwitches.first {
-            Paragraph("\(AccountSwitch.shorten(w.configDir)) a vu \(w.otherName) puis \(w.currentName) : tu te reconnectes à chaque changement. Claude Code garde une connexion par dossier ; avec un dossier par compte, les deux restent connectés. Les sessions déjà là ne bougent pas.")
+            Paragraph("\(AccountSwitch.shorten(w.configDir)) has seen \(w.otherName) then \(w.currentName): you sign in again at each switch. Claude Code keeps one sign-in per folder; with one folder per account, both stay signed in. Existing sessions don't move.")
             AccountSplitForm(sw: w, source: profiles.first { $0.id == w.profileID })
         } else if distinctAccounts > 1 {
-            Paragraph("Tes comptes ont déjà chacun leur dossier : rien à créer. La fonction claude du shell, à la dernière étape, choisit le compte à chaque lancement.")
+            Paragraph("Your accounts already have their own folders: nothing to create. The claude shell function, in the last step, picks the account at each launch.")
         } else {
-            Paragraph("Chaque compte a son dossier ~/.claude-<nom>. On en crée un pour l'autre compte, avec ta configuration partagée, et Claude Code y demande la connexion une seule fois. Le compte déjà connecté reste dans son dossier.")
+            Paragraph("Each account has its own ~/.claude-<name> folder. One is created for the other account, with your shared configuration, and Claude Code asks you to sign in there only once. The account already signed in stays in its folder.")
             AccountSplitForm(sw: nil, source: profiles.first { $0.enabled && $0.accountUUID != nil } ?? profiles.first)
         }
     }
@@ -156,7 +156,7 @@ private struct ProfilesStep: View {
             })) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(p.displayLabel)
-                    Text("\(p.configDir) · \(p.accountEmail ?? (p.accountUUID == nil ? "aucun compte connecté" : "compte connecté"))")
+                    Text("\(p.configDir) · \(p.accountEmail ?? (p.accountUUID == nil ? L("no account signed in") : L("account signed in")))")
                         .font(Typo.secondary).foregroundStyle(.secondary)
                 }
             }
@@ -177,9 +177,9 @@ private struct TerminalStep: View {
     var appName: String { chosen == "iterm" ? "iTerm2" : "Terminal" }
 
     var body: some View {
-        Paragraph("Pour aller à l'onglet d'une session, la reprendre ou ouvrir la connexion d'un nouveau compte, l'app pilote ton terminal par AppleScript.")
+        Paragraph("To go to a session's tab, resume it, or open the sign-in of a new account, the app drives your terminal through AppleScript.")
         Picker("Terminal", selection: $setting) {
-            Text(itermInstalled ? "Automatique (iTerm2)" : "Automatique (Terminal)").tag("auto")
+            Text(itermInstalled ? "Automatic (iTerm2)" : "Automatic (Terminal)").tag("auto")
             if itermInstalled { Text("iTerm2").tag("iterm") }
             Text("Terminal").tag("terminal")
         }
@@ -187,10 +187,10 @@ private struct TerminalStep: View {
             Task { await model.act("settings.set", ["key": "terminal.app", "value": .string(new)]); await refresh(ask: false) }
         }
         HStack {
-            Text("Autorisation de piloter \(appName) : \(TerminalSettings.label(permission[chosen] ?? "?", app: appName))")
+            Text("Permission to control \(appName): \(TerminalSettings.label(permission[chosen] ?? "?", app: appName))")
             Spacer()
             if running[chosen] == false {
-                Button("Ouvrir \(appName)") {
+                Button("Open \(appName)") {
                     let id = chosen == "iterm" ? "com.googlecode.iterm2" : "com.apple.Terminal"
                     if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) {
                         NSWorkspace.shared.openApplication(at: url, configuration: .init()) { _, _ in
@@ -199,26 +199,26 @@ private struct TerminalStep: View {
                     }
                 }
             } else if permission[chosen] != "granted" {
-                Button("Autoriser…") { Task { await refresh(ask: true) } }
+                Button("Allow…") { Task { await refresh(ask: true) } }
             }
         }
         if chosen == "terminal" {
-            Paragraph("Avec Terminal, une session reprise s'ouvre dans une nouvelle fenêtre, et la commande de reprise d'une session endormie s'affiche dans son onglet. La recréation des onglets après un redémarrage demande iTerm2.")
+            Paragraph("With Terminal, a resumed session opens in a new window, and the resume command of a sleeping session shows in its tab. Recreating tabs after a restart requires iTerm2.")
         }
         Divider()
         HStack {
-            Text("Notifications : \(notifications)")
+            Text("Notifications: \(notifications)")
             Spacer()
             if notifStatus == .denied {
-                Button("Ouvrir Réglages Système…") { Notifier.openSystemSettings() }
+                Button("Open System Settings…") { Notifier.openSystemSettings() }
             } else if notifStatus == .notDetermined {
-                Button("Autoriser…") { Task { notifStatus = await Notifier.shared.requestOrOpenSettings(); describe() } }
+                Button("Allow…") { Task { notifStatus = await Notifier.shared.requestOrOpenSettings(); describe() } }
             }
         }
         if notifStatus == .denied {
-            Paragraph("macOS ne repose pas la question une fois les notifications refusées : active « Autoriser les notifications » pour Agent Companion dans la page qui s'ouvre, puis reviens ici.")
+            Paragraph("macOS doesn't ask again once notifications are denied: turn on “Allow notifications” for Agent Companion in the page that opens, then come back here.")
         }
-        Paragraph("Elles annoncent une session endormie (avec un bouton Réveiller), un quota qui s'épuise et les messages du bus.")
+        Paragraph("They announce a session put to sleep (with a Wake button), a quota running out, and bus messages.")
             .task { await refresh(ask: false); await refreshNotifications() }
             .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
                 Task { await refreshNotifications() }
@@ -239,52 +239,52 @@ private struct TerminalStep: View {
     }
 
     private func refreshNotifications() async {
-        guard Bundle.main.bundleIdentifier != nil else { notifications = L("indisponibles hors de l'app"); return }
+        guard Bundle.main.bundleIdentifier != nil else { notifications = L("unavailable outside the app"); return }
         notifStatus = await Notifier.shared.status()
         describe()
     }
 
     private func describe() {
         switch notifStatus {
-        case .authorized, .provisional, .ephemeral: notifications = L("autorisées")
-        case .denied: notifications = L("refusées")
-        default: notifications = L("pas encore demandées")
+        case .authorized, .provisional, .ephemeral: notifications = L("allowed")
+        case .denied: notifications = L("not allowed")
+        default: notifications = L("not asked yet")
         }
     }
 }
 
-/// Hibernation automatique, proposée plutôt qu'imposée : une installation neuve observe, et le choix fait ici est
-/// celui de Réglages › Hibernation (mêmes réglages `hibernation.enabled` et `hibernation.mode`).
+/// Automatic hibernation, offered rather than imposed: a fresh install observes, and the choice made here is
+/// the one in Settings › Hibernation (same `hibernation.enabled` and `hibernation.mode` settings).
 private struct HibernationStep: View {
     @EnvironmentObject var model: AppModel
     @State private var choice: HibernationSettings.Auto?
 
     var body: some View {
-        Paragraph("Une session Claude Code ouverte garde en mémoire son processus, ses serveurs MCP et ses shells, même quand elle ne fait rien. L'app peut endormir les sessions inactives quand la mémoire manque : la session s'arrête, puis reprend au même point quand tu la réveilles.")
-        Picker("Sessions inactives", selection: Binding(get: { choice ?? .observe }, set: { set($0) })) {
-            Text("Endormir quand la mémoire manque").tag(HibernationSettings.Auto.on)
-            Text("Observer d'abord").tag(HibernationSettings.Auto.observe)
-            Text("Ne rien endormir").tag(HibernationSettings.Auto.off)
+        Paragraph("An open Claude Code session keeps its process, its MCP servers and its shells in memory, even when it does nothing. The app can put idle sessions to sleep when memory runs short: the session stops, then resumes at the same point when you wake it.")
+        Picker("Idle sessions", selection: Binding(get: { choice ?? .observe }, set: { set($0) })) {
+            Text("Put to sleep when memory runs short").tag(HibernationSettings.Auto.on)
+            Text("Observe first").tag(HibernationSettings.Auto.observe)
+            Text("Never put to sleep").tag(HibernationSettings.Auto.off)
         }
         .pickerStyle(.radioGroup)
         .labelsHidden()
         .disabled(choice == nil)
         Paragraph(verbatim: caption)
         Divider()
-        Paragraph("Ne sont jamais endormies : les sessions les plus récentes, celles qui travaillent ou attendent ta réponse, les épinglées, celles qui exécutent une commande et celles qui ont un réveil programmé. Chaque session endormie est annoncée par une notification, avec un bouton Réveiller. Ce choix se change dans Réglages › Hibernation.")
+        Paragraph("Never put to sleep: the most recent sessions, those working or waiting for your answer, pinned ones, those running a command and those with a scheduled wake-up. Each session put to sleep is announced by a notification, with a Wake button. This choice can be changed in Settings › Hibernation.")
             .task { await load() }
     }
 
     private var caption: String {
         switch choice ?? .observe {
         case .on:
-            let level = HibernationLevel.equilibre
-            return L(format: "Quand les sessions occupent plus de %lld %% de la mémoire du Mac, celles qui sont inactives depuis au moins %@ sont endormies, les plus inactives d'abord. Sur un Mac bien pourvu en mémoire, cela n'arrive presque jamais.",
+            let level = HibernationLevel.balanced
+            return L(format: "When sessions take more than %lld%% of the Mac's memory, those idle for at least %@ are put to sleep, the most idle first. On a Mac with plenty of memory, this almost never happens.",
                      Int64(level.percent), PressureTable.delay(level.minIdleHours))
         case .observe:
-            return L("Rien n'est endormi. L'app note ce qu'elle aurait endormi, et Réglages › Hibernation en montre le bilan : de quoi décider plus tard. C'est le réglage d'une installation neuve.")
+            return L("Nothing is put to sleep. The app records what it would have put to sleep, and Settings › Hibernation shows the report: enough to decide later. This is the setting of a fresh install.")
         case .off:
-            return L("Aucune session n'est endormie automatiquement. Tu peux toujours en endormir une à la main.")
+            return L("No session is put to sleep automatically. You can still put one to sleep by hand.")
         }
     }
 
@@ -306,32 +306,32 @@ private struct HibernationStep: View {
     }
 }
 
-/// Lien `agco` dans un dossier du PATH : `~/.local/bin` par défaut, comme le README.
+/// `agco` link in a PATH folder: `~/.local/bin` by default, as in the README.
 enum AgcoLink {
     static var helper: String { Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/agco").path }
     static var home: String { NSHomeDirectory() }
     static var target: String { "\(home)/.local/bin/agco" }
 
-    /// Premier `agco` exécutable trouvé dans les dossiers usuels.
+    /// First executable `agco` found in the usual folders.
     static func installed() -> String? {
         ["\(home)/.local/bin", "/opt/homebrew/bin", "/usr/local/bin"].map { "\($0)/agco" }
             .first { FileManager.default.isExecutableFile(atPath: $0) }
     }
 
-    /// Le fichier du shell mentionne-t-il `~/.local/bin` ? Sinon la commande ne sera pas trouvée.
+    /// Does the shell file mention `~/.local/bin`? Otherwise the command will not be found.
     static func pathMentioned() -> Bool {
         let rc = ShellHook.rcFile(home: home)
         let text = (try? String(contentsOfFile: rc, encoding: .utf8)) ?? ""
         return text.contains(".local/bin") || (ProcessInfo.processInfo.environment["PATH"] ?? "").contains("\(home)/.local/bin")
     }
 
-    /// Crée le lien ; refuse d'écraser un fichier qui n'est pas un lien.
+    /// Creates the link; refuses to overwrite a file that is not a link.
     static func install() throws {
         let fm = FileManager.default
         try fm.createDirectory(atPath: "\(home)/.local/bin", withIntermediateDirectories: true)
         if let attrs = try? fm.attributesOfItem(atPath: target) {
             guard attrs[.type] as? FileAttributeType == .typeSymbolicLink else {
-                throw AgtError.refused(L(format: "%@ existe déjà et n'est pas un lien : rien n'est écrasé", target))
+                throw AgtError.refused(L(format: "%@ already exists and is not a link: nothing is overwritten", target))
             }
             try fm.removeItem(atPath: target)
         }
@@ -355,39 +355,39 @@ private struct CommandStep: View {
     var body: some View {
         HStack {
             VStack(alignment: .leading, spacing: 2) {
-                Text("La commande agco dans le terminal")
-                Paragraph(linked != nil ? "Installée. Tape agco sessions dans un terminal pour voir tes sessions ; agco --help liste le reste."
-                          : "Facultatif. Pour faire depuis le terminal ce que fait l'app : agco sessions, agco sleep --self, agco wake <id>.")
+                Text("The agco command in the terminal")
+                Paragraph(linked != nil ? "Installed. Type agco sessions in a terminal to see your sessions; agco --help lists the rest."
+                          : "Optional. To do from the terminal what the app does: agco sessions, agco sleep --self, agco wake <id>.")
             }
             Spacer()
             if linked == nil {
-                Button("Installer") {
+                Button("Install") {
                     do { try AgcoLink.install(); linked = AgcoLink.installed(); pathOK = AgcoLink.pathMentioned() }
                     catch { message = "\(error)" }
                 }
             }
         }
         if linked != nil && !pathOK {
-            Paragraph("Ton terminal ne la trouvera pas encore : ajoute cette ligne à \(rcName) :")
+            Paragraph("Your terminal won't find it yet: add this line to \(rcName):")
             Text("export PATH=\"$HOME/.local/bin:$PATH\"").font(Typo.mono).textSelection(.enabled)
         }
         Divider()
-        Text("Tu as plusieurs comptes Claude ?")
-        Paragraph("Par exemple un compte perso et un compte de travail. Plutôt que de te déconnecter et reconnecter, donne à chaque compte son dossier : tu t'y connectes une fois, et les deux restent connectés. Le bouton « Ajouter un compte Claude », dans Réglages › Profils, prépare le dossier et ouvre la connexion.")
+        Text("Do you have several Claude accounts?")
+        Paragraph("For example a personal account and a work account. Instead of signing out and in again, give each account its own folder: you sign in once, and both stay signed in. The “Add a Claude account” button, in Settings › Profiles, prepares the folder and opens the sign-in.")
         if enabledProfiles > 1 {
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("Choisir le compte quand tu tapes claude")
+                    Text("Choose the account when you type claude")
                     Paragraph(shellInstalled
-                        ? "Installé. Dans un nouveau terminal, claude part sur le compte qui a le plus de quota restant (ou celui que tu épingles), et claude --resume <id> rouvre la session dans le compte qui la garde. Pour l'enlever : Réglages › Profils › Retirer."
-                        : "Sans ça, claude part toujours sur le même compte. Avec, il part sur celui qui a le plus de quota restant, ou celui que tu épingles. Ajoute quelques lignes à \(rcName), qu'on retire d'un clic.")
+                        ? "Installed. In a new terminal, claude starts on the account with the most quota left (or the one you pin), and claude --resume <id> reopens the session in the account that holds it. To remove it: Settings › Profiles › Remove."
+                        : "Without it, claude always starts on the same account. With it, it starts on the one with the most quota left, or the one you pin. Adds a few lines to \(rcName), removable in one click.")
                     if !shellInstalled, let line = conflict {
-                        Paragraph("Attention : \(rcName) définit déjà sa propre commande claude (« \(line) »). L'installer la remplacerait, donc le bouton est désactivé.")
+                        Paragraph("Warning: \(rcName) already defines its own claude command (“\(line)”). Installing would replace it, so the button is disabled.")
                     }
                 }
                 Spacer()
                 if !shellInstalled {
-                    Button("Installer") {
+                    Button("Install") {
                         do {
                             try ShellHook.install(rc: rc, agco: AgcoLink.helper)
                             shellInstalled = true
@@ -397,7 +397,7 @@ private struct CommandStep: View {
                 }
             }
         }
-        SettingsLink { Text("Ouvrir les Réglages…") }
+        SettingsLink { Text("Open Settings…") }
         if let message { Text(message).font(Typo.secondary) }
     }
 }

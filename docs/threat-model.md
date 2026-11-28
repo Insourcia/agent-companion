@@ -84,7 +84,7 @@ When two Macs cannot reach each other directly, their connection goes through a 
 
 ### The invitation link
 
-`agentcompanion://rejoindre` carries the inviter's peer identifier, its relay addresses, an invitation identifier, a single-use secret, the expiry and the team name. It is sent by direct message.
+`agentcompanion://rejoindre` (also accepted as `agentcompanion://join`, which later versions will generate) carries the inviter's peer identifier, its relay addresses, an invitation identifier, a single-use secret, the expiry and the team name. It is sent by direct message.
 
 - Whoever has the link can join, under the name of their choice. There is no mailbox to control as in the team space, so the link is the only proof. Send it to one person, over a channel you trust.
 - The secret never travels on the network. The two nodes run SPAKE2 with it, and a relay or an onlooker that records the exchange learns nothing from it. A wrong secret cancels the invitation after three attempts.

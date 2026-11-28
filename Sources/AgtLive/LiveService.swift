@@ -2,8 +2,8 @@ import AgtCore
 import Foundation
 import GRDB
 
-/// État vivant (spec §5.1) : toutes les 5 s et à chaque événement sur `sessions/`, la table
-/// `live_processes` est recalculée depuis le registre, les processus et iTerm.
+/// Live state (spec §5.1): every 5 s and on every event on `sessions/`, the
+/// `live_processes` table is recomputed from the registry, the processes and iTerm.
 public final class LiveService: @unchecked Sendable {
     public let db: DatabasePool
     let queue = DispatchQueue(label: "agcod.live", qos: .utility)
@@ -11,37 +11,37 @@ public final class LiveService: @unchecked Sendable {
     var lastSignature = ""
     var current: [LiveSession] = []
     var currentTabs: [ITerm.Tab] = []
-    /// Liste des onglets des terminaux, lue par AppleScript sur sa propre file : le relevé des processus (toutes les
-    /// 5 s, et `refreshNow` des requêtes) n'attend jamais un terminal lent ou une vérification d'autorisation.
+    /// List of the terminals' tabs, read through AppleScript on its own queue: the process scan (every
+    /// 5 s, and `refreshNow` from requests) never waits for a slow terminal or a permission check.
     let tabsQueue = DispatchQueue(label: "agcod.live.tabs", qos: .utility)
     var tabsByKind: [TerminalKind: [ITerm.Tab]] = [:]
     var tabsInFlight = false
     var tabsReadAt: Int64 = 0
     var tabsTTYKey = ""
-    /// Relecture des onglets sans changement des terminaux des sessions : la liste ne sert qu'à nommer l'onglet
-    /// d'une session (vue, mise au premier plan), et chaque lecture interroge le terminal par Apple Events.
+    /// Tab reread with no change in the sessions' terminals: the list only serves to name the tab
+    /// of a session (view, bring to front), and each read queries the terminal through Apple Events.
     static let tabsMaxAgeMs: Int64 = 30_000
     public var iterm: ITerm?
-    /// Terminal de macOS, lu en plus d'iTerm : une session peut tourner dans l'un ou l'autre.
+    /// macOS Terminal, read in addition to iTerm: a session can run in either.
     public var terminal: ITerm?
     public var onChange: (([String]) -> Void)?
-    /// Profils découverts par l'environnement des processus (CLAUDE_CONFIG_DIR).
+    /// Profiles discovered through the process environment (CLAUDE_CONFIG_DIR).
     public var onConfigDirsSeen: ((Set<String>) -> Void)?
-    /// Sessions endormies qui tournent de nouveau (reprises à la main ou par `wake`).
+    /// Sleeping sessions running again (resumed by hand or by `wake`).
     public var onWoke: (([String]) -> Void)?
     /// Called after each refresh with the live sessions it found (outbound events, `EventHub`).
     public var onSnapshot: (([LiveSession]) -> Void)?
     var tick = 0
     let lock = NSLock()
-    /// Mesures de la vue Performance, une par minute.
+    /// Performance view measurements, one per minute.
     let perf = PerfSampler()
-    /// Dernier instant où le processus a consommé du CPU de façon notable, par (pid, démarrage).
+    /// Last instant the process used a noticeable amount of CPU, per (pid, start).
     var cpuSeen: [String: (cpuMs: Int64, at: Int64, activeAt: Int64)] = [:]
-    /// Seuil d'activité : plus de 3 s de CPU depuis l'échantillon précédent pris au moins 60 s plus tôt.
+    /// Activity threshold: more than 3 s of CPU since the previous sample taken at least 60 s earlier.
     static let cpuActiveDeltaMs: Int64 = 3000
 
-    /// Dossier des `claude -p` lancés par l'app (moteur LLM, test de fusion) : leurs processus ne sont pas des
-    /// sessions de l'utilisateur (§7.4), ni eux ni leurs sous-dossiers.
+    /// Folder of the `claude -p` runs started by the app (LLM engine, merge test): their processes are not
+    /// user sessions (§7.4), nor are their subfolders.
     public var excludedCwd: String?
 
     public init(db: DatabasePool) { self.db = db }
@@ -51,7 +51,7 @@ public final class LiveService: @unchecked Sendable {
         return c == ex || c.hasPrefix(ex + "/")
     }
 
-    /// Retire les lignes de session vides créées par ces processus avant que l'exclusion existe.
+    /// Removes the empty session rows created by these processes before the exclusion existed.
     public func purgeExcluded() {
         guard let ex = excludedCwd else { return }
         _ = try? db.write { db in
@@ -87,14 +87,14 @@ public final class LiveService: @unchecked Sendable {
         return snapshot()
     }
 
-    /// Dernière activité CPU vue pour ce processus (ms), ou nil si jamais observée.
+    /// Last CPU activity seen for this process (ms), or nil if never observed.
     public func cpuActiveAt(pid: Int32, startSec: Int) -> Int64? {
         lock.lock(); defer { lock.unlock() }
         let a = cpuSeen["\(pid):\(startSec)"]?.activeAt
         return a == 0 ? nil : a
     }
 
-    /// Relit les onglets quand les terminaux des sessions ont changé, ou après 30 s ; jamais deux lectures à la fois.
+    /// Rereads the tabs when the sessions' terminals have changed, or after 30 s; never two reads at once.
     func scheduleTabsIfNeeded(ttyKey: String, now: Int64) {
         lock.lock()
         let due = !tabsInFlight && (ttyKey != tabsTTYKey || now - tabsReadAt >= Self.tabsMaxAgeMs)
@@ -104,9 +104,9 @@ public final class LiveService: @unchecked Sendable {
         tabsQueue.async { [self] in
             var read: [TerminalKind: [ITerm.Tab]] = [:]
             for driver in [iterm, terminal].compactMap({ $0 }) {
-                // nil : terminal illisible pour l'instant, sa liste précédente reste.
+                // nil: terminal unreadable for now, its previous list stays.
                 guard var part = driver.sessionsIfAllowed() else { continue }
-                // Numéro de fenêtre stable (rang de l'identifiant AppleScript, par terminal), comme le CLI.
+                // Stable window number (rank of the AppleScript id, per terminal), like the CLI.
                 let windowIDs = Array(Set(part.map(\.window))).sorted()
                 for i in part.indices { part[i].window = (windowIDs.firstIndex(of: part[i].window) ?? 0) + 1 }
                 read[driver.kind] = part
@@ -119,7 +119,7 @@ public final class LiveService: @unchecked Sendable {
             tabsInFlight = false
             tabsReadAt = nowMs()
             lock.unlock()
-            // Les onglets nommés dans `live_processes` suivent au relevé suivant, tout de suite s'ils ont changé.
+            // Tabs named in `live_processes` follow on the next scan, right away if they changed.
             if changed { refreshSoon() }
         }
     }
@@ -128,8 +128,8 @@ public final class LiveService: @unchecked Sendable {
         snapshot().first { $0.entry.sessionId == sessionID }
     }
 
-    /// Applique aux sessions vivantes ce que les hooks en savent : une attente signalée par un hook (Notification,
-    /// PreToolUse d'une question) passe dans le statut tant que le registre n'a pas changé après elle.
+    /// Applies to live sessions what the hooks know about them: a wait reported by a hook (Notification,
+    /// PreToolUse of a question) goes into the status as long as the registry has not changed after it.
     static func overlayHooks(_ live: inout [LiveSession], _ states: [String: HookState]) {
         for i in live.indices {
             guard let h = states[live[i].entry.sessionId] else { continue }
@@ -143,14 +143,14 @@ public final class LiveService: @unchecked Sendable {
         }
     }
 
-    /// Lecture du premier plan en cours (une à la fois, sur la file des onglets).
+    /// Frontmost read in progress (one at a time, on the tabs queue).
     var focusInFlight = false
 
-    /// Un tour fini n'est « non lu » que jusqu'à ce que l'onglet passe au premier plan. Quand une session non lue
-    /// existe et qu'un terminal est l'application de devant, le démon regarde quel onglet est devant (un script
-    /// court, sans demande d'autorisation) et note le passage. Rien n'est lu tant qu'aucune session n'est non lue.
+    /// A finished turn is "unread" only until its tab comes to the front. When an unread session
+    /// exists and a terminal is the front application, the daemon checks which tab is in front (a short
+    /// script, with no permission prompt) and records the visit. Nothing is read while no session is unread.
     func trackFocus(_ live: [LiveSession]) {
-        // Toutes les 10 s : un passage plus bref devant l'onglet ne compte pas comme une lecture.
+        // Every 10 s: a briefer visit to the tab does not count as a read.
         guard tick % 2 == 0 else { return }
         let unread = live.filter { $0.hook?.unread == true && $0.tty != nil }
         guard !unread.isEmpty else { return }
@@ -170,7 +170,7 @@ public final class LiveService: @unchecked Sendable {
         }
     }
 
-    /// tty de l'onglet au premier plan, dans iTerm ou dans Terminal.
+    /// tty of the frontmost tab, in iTerm or in Terminal.
     public func frontTTY() -> String? {
         for driver in [iterm, terminal].compactMap({ $0 }) {
             if let t = driver.frontTTY() { return t }
@@ -207,7 +207,7 @@ public final class LiveService: @unchecked Sendable {
         }
         cpuSeen = seen
         lock.unlock()
-        // Découverte de profils par CLAUDE_CONFIG_DIR, toutes les minutes environ.
+        // Profile discovery through CLAUDE_CONFIG_DIR, about every minute.
         if tick % 12 == 1 { onConfigDirsSeen?(Registry.configDirsInUse()) }
         let sig = live.map { "\($0.entry.pid):\($0.entry.sessionId):\($0.entry.status ?? ""):\($0.entry.waitingFor ?? ""):\($0.memory / 50_000_000):\($0.tty.flatMap { byTTY[$0]?.id } ?? "")" }
             .sorted().joined(separator: "|")
@@ -215,7 +215,7 @@ public final class LiveService: @unchecked Sendable {
         do {
             try db.write { db in
                 try db.execute(sql: "DELETE FROM live_processes")
-                // Copies de « Demander à cette session… » (`claude -p` le temps d'une question) : ni vivantes ni listées.
+                // Copies made by "Demander à cette session…" (`claude -p` for the length of a question): neither live nor listed.
                 let forks = Set(try String.fetchAll(db, sql: "SELECT fork_id FROM ask_forks"))
                 for s in live where !forks.contains(s.entry.sessionId) {
                     let tab = s.tty.flatMap { byTTY[$0] }
@@ -228,7 +228,7 @@ public final class LiveService: @unchecked Sendable {
                                          s.memory, s.childrenMemory, s.cpuMs, now,
                                          s.entry.status == "waiting" ? (s.entry.waitingFor ?? "input needed") : nil,
                                          s.entry.statusUpdatedAt])
-                    // Une session vivante sans transcript encore ingéré apparaît quand même.
+                    // A live session with no transcript ingested yet shows up anyway.
                     var projectID: Int64?
                     if let cwd = s.entry.cwd {
                         try db.execute(sql: "INSERT INTO projects(cwd) VALUES(?) ON CONFLICT(cwd) DO NOTHING", arguments: [normalizeCwd(cwd)])
@@ -240,8 +240,8 @@ public final class LiveService: @unchecked Sendable {
                           cwd=COALESCE(sessions.cwd, excluded.cwd)
                         """, arguments: [s.entry.sessionId, projectID, s.entry.cwd.map(normalizeCwd), Int64(s.startSec) * 1000])
                 }
-                // Une session endormie qui tourne de nouveau n'est plus endormie. Le délai de 10 s couvre
-                // l'arrêt en cours (l'état est écrit avant le signal).
+                // A sleeping session running again is no longer asleep. The 10 s delay covers
+                // the stop in progress (the state is written before the signal).
                 let asleep = try Row.fetchAll(db, sql: "SELECT session_id, slept_at FROM sleep_states")
                 let liveIDs = Set(live.map(\.entry.sessionId))
                 for r in asleep {
@@ -263,7 +263,7 @@ public final class LiveService: @unchecked Sendable {
         trackFocus(live)
         if now - perf.lastAt >= PerfSampler.interval {
             let forks = Set((try? db.read { try String.fetchAll($0, sql: "SELECT fork_id FROM ask_forks") }) ?? [])
-            // Pas d'événement : la vue Performance relit ses mesures d'elle-même, sans recharger toute l'app.
+            // No event: the Performance view rereads its measurements on its own, without reloading the whole app.
             perf.sample(live, skip: forks, db: db, now: now)
         }
         if sig != lastSignature || !woke.isEmpty {

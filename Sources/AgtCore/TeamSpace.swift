@@ -2,50 +2,50 @@ import CryptoKit
 import Foundation
 import GRDB
 
-/// Espace d'équipe : le seau des cartes sur un bus d'équipe, plus une description de l'espace rangée dans le seau
-/// lui-même (clé `_espace`) : son nom et les dépôts qu'il suit. Un collègue qui rejoint n'a donc rien à taper : il
-/// choisit le bus et coche « Participer », les règles de dépôts viennent du seau.
+/// Team space: the card bucket on a team bus, plus a description of the space stored in the bucket
+/// itself (key `_espace`): its name and the repositories it tracks. A colleague who joins has nothing to type: they
+/// pick the bus and tick "Participer", and the repository rules come from the bucket.
 ///
-/// Clés réservées du seau, toutes préfixées par `_` (jamais des cartes, jamais rapprochées) :
-/// - `_espace` : la description (`TeamSpace`), entretenue par les membres actifs ;
-/// - `_membre.<identité>` : la présence de chaque membre actif (`TeamPresence`) ;
-/// - `_verif.<identité>` : la clé d'essai de « Vérifier l'accès », écrite, relue puis purgée.
+/// Reserved bucket keys, all prefixed with `_` (never cards, never matched):
+/// - `_espace`: the description (`TeamSpace`), maintained by the active members;
+/// - `_membre.<identity>`: the presence of each active member (`TeamPresence`);
+/// - `_verif.<identity>`: the test key of "Vérifier l'accès", written, read back, then purged.
 public enum TeamKeys {
     public static let space = "_espace"
     public static let presencePrefix = "_membre."
     public static let checkPrefix = "_verif."
 
-    /// Une clé réservée n'est jamais une carte : ni lue comme telle, ni rapprochée, ni retirée par un autre membre.
+    /// A reserved key is never a card: not read as one, not matched, not removed by another member.
     public static func isReserved(_ key: String) -> Bool { key.hasPrefix("_") }
 
     public static func presence(_ identity: String) -> String { presencePrefix + TeamCard.keyPart(identity) }
     public static func check(_ identity: String) -> String { checkPrefix + TeamCard.keyPart(identity) }
 
-    /// Clés qui appartiennent à ce membre : ses cartes et sa présence. Les seules qu'il ait le droit de retirer.
+    /// Keys that belong to this member: their cards and their presence. The only ones they are allowed to remove.
     public static func isOwn(_ key: String, identity: String) -> Bool {
         let me = TeamCard.keyPart(identity)
         return key.hasPrefix(me + ".") || key == presence(identity) || key == check(identity)
     }
 
-    /// Identité propriétaire d'une clé de carte (`<identité>.<session>`), nil pour une clé réservée.
+    /// Owner identity of a card key (`<identity>.<session>`), nil for a reserved key.
     public static func cardOwner(_ key: String) -> String? {
         guard !isReserved(key), let dot = key.firstIndex(of: ".") else { return nil }
         return String(key[..<dot])
     }
 }
 
-/// Règles de dépôts : une URL de dépôt exacte (`gitlab.com/acme/app`), ou un espace de noms
-/// (`gitlab.com/acme`) qui suit tous les dépôts du groupe, sous-groupes compris.
+/// Repository rules: an exact repository URL (`gitlab.com/acme/app`), or a namespace
+/// (`gitlab.com/acme`) that tracks every repository of the group, subgroups included.
 public enum TeamRules {
-    /// Au plus 200 règles par espace : la description doit tenir dans une valeur du seau.
+    /// At most 200 rules per space: the description must fit in one bucket value.
     public static let maxRules = 200
 
-    /// Règle normalisée comme une URL de remote (`hôte/chemin`). nil si illisible ou réduite à l'hôte.
+    /// Rule normalized like a remote URL (`host/path`). nil if unreadable or reduced to the host.
     public static func normalize(_ raw: String) -> String? { TeamRepo.normalize(raw) }
 
-    /// Le dépôt est-il couvert par la règle ? Égalité, ou préfixe arrêté à une limite de segment :
-    /// `gitlab.com/acme` couvre `gitlab.com/acme/data/ingest`, pas `gitlab.com/acme-perso/x`.
-    /// Sans casse : GitLab et GitHub ne distinguent pas `Acme` d'`acme`.
+    /// Is the repository covered by the rule? Equality, or a prefix that stops at a segment boundary:
+    /// `gitlab.com/acme` covers `gitlab.com/acme/data/ingest`, not `gitlab.com/acme-perso/x`.
+    /// Case-insensitive: GitLab and GitHub do not distinguish `Acme` from `acme`.
     public static func matches(_ remote: String, rule: String) -> Bool {
         let r = remote.lowercased(), p = rule.lowercased()
         return r == p || r.hasPrefix(p + "/")
@@ -53,42 +53,42 @@ public enum TeamRules {
 
     public static func follows(_ remote: String, rules: [String]) -> Bool { rules.contains { matches(remote, rule: $0) } }
 
-    /// Règles suivies : celles de l'espace, plus les ajouts locaux de ce Mac (`team.repos`), sans doublon.
+    /// Tracked rules: the space's, plus this Mac's local additions (`team.repos`), without duplicates.
     public static func effective(space: [String], local: [String]) -> [String] {
         var out: [String] = []
         for r in space + local where !out.contains(where: { $0.lowercased() == r.lowercased() }) { out.append(r) }
         return out
     }
 
-    /// Règles saisies : normalisées, sans doublon. Refuse une règle illisible ou une liste trop longue.
+    /// Entered rules: normalized, without duplicates. Rejects an unreadable rule or a list that is too long.
     public static func validate(_ raw: [String]) throws -> [String] {
         var out: [String] = []
         for r in raw {
             let t = r.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !t.isEmpty else { continue }
-            guard let n = normalize(t) else { throw AgtError.invalid("règle de dépôt illisible : \(t) (attendu hôte/groupe ou URL de dépôt)") }
+            guard let n = normalize(t) else { throw AgtError.invalid(L(format: "unreadable repository rule: %@ (expected host/group or repository URL)", t)) }
             if !out.contains(where: { $0.lowercased() == n.lowercased() }) { out.append(n) }
         }
-        guard out.count <= maxRules else { throw AgtError.invalid("\(out.count) règles : \(maxRules) au plus") }
+        guard out.count <= maxRules else { throw AgtError.invalid(L(format: "%lld rules: %lld at most", out.count, maxRules)) }
         return out
     }
 
-    /// Espace de noms proposé à partir des dépôts connus de l'utilisateur.
+    /// Namespace suggested from the user's known repositories.
     public struct Proposal: Codable, Sendable, Equatable, Identifiable {
         public var id: String { rule }
         /// `gitlab.com/acme/data`.
         public var rule: String
         public var host: String
-        /// Chemin sous l'hôte : `acme/data`.
+        /// Path under the host: `acme/data`.
         public var path: String
-        /// 1 pour un groupe de premier niveau, 2 pour un sous-groupe…
+        /// 1 for a top-level group, 2 for a subgroup…
         public var depth: Int
-        /// Dépôts connus couverts par cette règle.
+        /// Known repositories covered by this rule.
         public var repos: [String]
     }
 
-    /// Groupes et sous-groupes des dépôts connus : chaque espace de noms qui contient au moins un dépôt, avec ses
-    /// dépôts, rangés par hôte puis par chemin. Un dépôt posé directement sous l'hôte n'a pas d'espace de noms.
+    /// Groups and subgroups of the known repositories: every namespace that contains at least one repository, with its
+    /// repositories, sorted by host then by path. A repository placed directly under the host has no namespace.
     public static func proposals(_ repos: [String]) -> [Proposal] {
         var byRule: [String: Proposal] = [:]
         for repo in Set(repos) {
@@ -105,20 +105,20 @@ public enum TeamRules {
     }
 }
 
-/// Description de l'espace, sous la clé `_espace` du seau.
+/// Description of the space, under the `_espace` key of the bucket.
 public struct TeamSpace: Codable, Sendable, Equatable {
     public static let currentVersion = 1
     public var v: Int
     public var name: String
-    /// Règles de dépôts (`TeamRules`).
+    /// Repository rules (`TeamRules`).
     public var repos: [String]
-    /// Identités sur le bus (`BUS_ID`) : c'est ce qui signe un accès au bus ; l'app montre le nom affiché du membre.
+    /// Identities on the bus (`BUS_ID`): that is what signs a bus access; the app shows the member's display name.
     public var createdBy: String
     public var createdAt: Int64
     public var updatedBy: String
     public var updatedAt: Int64
-    /// Numéro de la modification, +1 à chaque édition (jamais à l'entretien). Si l'entrée a expiré puis été recréée
-    /// depuis une copie plus ancienne, le membre qui a une édition plus récente du même espace la remet.
+    /// Edit number, +1 on each edit (never on maintenance). If the entry expired and was then recreated
+    /// from an older copy, the member who has a newer edit of the same space puts it back.
     public var edition: Int
 
     enum CodingKeys: String, CodingKey {
@@ -131,7 +131,7 @@ public struct TeamSpace: Codable, Sendable, Equatable {
         createdBy = by; createdAt = at; updatedBy = by; updatedAt = at; edition = 1
     }
 
-    /// Même espace (même création), quelle que soit l'édition.
+    /// Same space (same creation), whatever the edit.
     public func sameSpace(_ o: TeamSpace) -> Bool { createdAt == o.createdAt && createdBy == o.createdBy }
 
     public func encoded() throws -> Data {
@@ -140,29 +140,29 @@ public struct TeamSpace: Codable, Sendable, Equatable {
         return try e.encode(self)
     }
 
-    /// Description lue dans le seau ; nil si elle n'est pas d'un format connu (version future, valeur étrangère).
+    /// Description read from the bucket; nil if it is not in a known format (future version, foreign value).
     public static func decode(_ data: Data) -> TeamSpace? {
         guard let s = try? JSONDecoder().decode(TeamSpace.self, from: data), s.v == currentVersion, !s.name.isEmpty else { return nil }
         return s
     }
 
-    /// Nom et règles saisis : nom d'une ligne (60 caractères), au moins une règle.
+    /// Entered name and rules: a one-line name (60 characters), at least one rule.
     public static func validate(name: String, repos: [String]) throws -> (name: String, repos: [String]) {
         let n = oneLine(name, max: 60)
-        guard !n.isEmpty else { throw AgtError.invalid("nom de l'espace attendu") }
+        guard !n.isEmpty else { throw AgtError.invalid(L("space name expected")) }
         let r = try TeamRules.validate(repos)
-        guard !r.isEmpty else { throw AgtError.invalid("au moins une règle de dépôt attendue (hôte/groupe ou URL de dépôt)") }
+        guard !r.isEmpty else { throw AgtError.invalid(L("at least one repository rule expected (host/group or repository URL)")) }
         return (n, r)
     }
 }
 
-/// Présence d'un membre actif, sous la clé `_membre.<identité>`.
+/// Presence of an active member, under the key `_membre.<identity>`.
 public struct TeamPresence: Codable, Sendable, Equatable {
     public static let currentVersion = 1
     public var v: Int
     public var person: String
     public var name: String
-    /// Version de l'app du membre : dit qui doit mettre à jour quand le format change.
+    /// The member's app version: tells who needs to update when the format changes.
     public var version: String
     public var cards: Int
     public var updatedAt: Int64
@@ -176,12 +176,12 @@ public struct TeamPresence: Codable, Sendable, Equatable {
 
     public var key: String { TeamKeys.presence(person) }
 
-    /// Republiée toutes les 6 h (le seau efface au bout de 72 h), au changement de nom ou de version, et quand le
-    /// nombre de cartes change, au plus une fois par demi-heure.
+    /// Republished every 6 h (the bucket deletes after 72 h), on a name or version change, and when the
+    /// number of cards changes, at most once every half hour.
     public static let refreshMs: Int64 = 6 * 3_600_000
     public static let cardsChangeMs: Int64 = 30 * 60_000
 
-    /// Empreinte sans la date ni le nombre de cartes.
+    /// Fingerprint without the date or the number of cards.
     public var identityHash: String {
         SHA256.hash(data: Data("\(v)|\(person)|\(name)|\(version)".utf8)).map { String(format: "%02x", $0) }.joined()
     }
@@ -204,12 +204,12 @@ public struct TeamPresence: Codable, Sendable, Equatable {
     }
 }
 
-/// Un membre tel que l'app le montre : nom, vu il y a, cartes en cours.
+/// A member as the app shows them: name, last seen, current cards.
 public struct TeamMember: Codable, Sendable, Equatable, Identifiable {
     public var id: String { person }
     public var person: String
     public var name: String
-    /// Dernière trace (présence ou carte), arrondie aux cinq minutes : l'état présent, pas un relevé d'heures.
+    /// Last trace (presence or card), rounded to five minutes: the current state, not a timesheet.
     public var lastSeen: Int64?
     public var cards: Int
     public var version: String?
@@ -221,9 +221,9 @@ public struct TeamMember: Codable, Sendable, Equatable, Identifiable {
         self.person = person; self.name = name; self.lastSeen = lastSeen; self.cards = cards; self.version = version; self.me = me
     }
 
-    /// Membres d'après les clés du seau : ceux qui ont une présence, plus ceux qui publient des cartes sans présence
-    /// (une version de l'app d'avant les espaces). Le nombre de cartes vient des clés, la dernière trace de la
-    /// présence et des cartes connues. Soi d'abord, puis par nom.
+    /// Members according to the bucket keys: those with a presence, plus those publishing cards without a presence
+    /// (an app version from before spaces). The number of cards comes from the keys, the last trace from the
+    /// presence and the known cards. Self first, then by name.
     public static func list(keys: [String], presence: [TeamPresence], cards: [TeamCard], me: String) -> [TeamMember] {
         let meKey = TeamCard.keyPart(me)
         var counts: [String: Int] = [:]
@@ -249,7 +249,7 @@ public struct TeamMember: Codable, Sendable, Equatable, Identifiable {
     static func round5(_ ms: Int64) -> Int64 { ms - ms % 300_000 }
 }
 
-/// L'espace tel que l'app et `agco team espace` le montrent (méthode `team.space` du démon).
+/// The space as the app and `agco team space` show it (the daemon's `team.space` method).
 public struct TeamSpaceView: Codable, Sendable, Equatable {
     /// `sans_bus`, `seau_absent`, `sans_espace`, `illisible`, `pret`, `injoignable`.
     public var state: String
@@ -266,14 +266,14 @@ public struct TeamSpaceView: Codable, Sendable, Equatable {
     public struct Me: Codable, Sendable, Equatable {
         public var enabled: Bool
         public var name: String
-        /// État de la publication (`desactive`, `sans_bus`, `seau_absent`, `injoignable`, `actif`).
+        /// Publication status (`desactive`, `sans_bus`, `seau_absent`, `injoignable`, `actif`).
         public var status: String
         public var published: Int
-        /// Ajouts de ce Mac (`team.repos`).
+        /// This Mac's additions (`team.repos`).
         public var localRules: [String]
-        /// Règles suivies en tout : celles de l'espace que ce Mac suit, plus les ajouts.
+        /// All tracked rules: the space's rules that this Mac tracks, plus the additions.
         public var rules: [String]
-        /// Règles de l'espace que ce Mac ne suit pas encore : ajoutées par un autre, elles attendent un accord ici.
+        /// Space rules this Mac does not track yet: added by someone else, they await approval here.
         public var pendingRules: [String]?
 
         enum CodingKeys: String, CodingKey {
@@ -294,13 +294,13 @@ public struct TeamSpaceView: Codable, Sendable, Equatable {
         self.state = state; self.bucket = bucket; self.me = me; members = []
     }
 
-    /// Nom affiché d'une identité, d'après les membres (sinon l'identité elle-même).
+    /// Display name of an identity, according to the members (otherwise the identity itself).
     public func displayName(_ identity: String) -> String {
         members.first { $0.person == TeamCard.keyPart(identity) }?.name ?? identity
     }
 }
 
-/// Entrée d'un seau : valeur exacte, révision (séquence du flux) et date d'écriture, d'où part l'âge maximal.
+/// Bucket entry: exact value, revision (stream sequence) and write date, from which the maximum age is counted.
 public struct TeamKVEntry: Sendable, Equatable {
     public var key: String
     public var value: Data
@@ -312,22 +312,22 @@ public struct TeamKVEntry: Sendable, Equatable {
 }
 
 public enum TeamKVError: Error, Equatable, CustomStringConvertible {
-    /// Écriture conditionnelle refusée : la clé existe déjà (création) ou a changé depuis la révision lue (mise à jour).
+    /// Conditional write refused: the key already exists (create) or has changed since the revision read (update).
     case conflict(String)
     public var description: String {
-        switch self { case .conflict(let k): return "\(k) a changé entre la lecture et l'écriture" }
+        switch self { case .conflict(let k): return L(format: "%@ changed between the read and the write", k) }
     }
 }
 
-/// Ce dont l'entretien de l'espace a besoin d'un seau ; `TeamKV` (client `nats`) l'implémente, les tests le simulent.
+/// What space maintenance needs from a bucket; `TeamKV` (`nats` client) implements it, the tests simulate it.
 public protocol TeamKVStore {
-    /// Dernière valeur d'une clé, nil si elle est absente, expirée ou supprimée.
+    /// Latest value of a key, nil if it is absent, expired or deleted.
     func entry(_ key: String) throws -> TeamKVEntry?
-    /// Écrit seulement si la clé n'existe pas ; `TeamKVError.conflict` sinon.
+    /// Writes only if the key does not exist; `TeamKVError.conflict` otherwise.
     func create(_ key: String, _ value: Data) throws
-    /// Écrit seulement si la dernière révision est encore `revision` ; `TeamKVError.conflict` sinon.
+    /// Writes only if the latest revision is still `revision`; `TeamKVError.conflict` otherwise.
     func update(_ key: String, _ value: Data, revision: UInt64) throws
-    /// Ce Mac a-t-il le droit d'écrire la description `_espace` ? Sur une équipe de l'espace, seul un admin.
+    /// Is this Mac allowed to write the `_espace` description? On a space team, only an admin.
     var writesSpace: Bool { get }
 }
 
@@ -335,34 +335,34 @@ public extension TeamKVStore {
     var writesSpace: Bool { true }
 }
 
-/// Entretien de `_espace` par chaque membre actif, au passage de lecture du démon (toutes les deux minutes).
+/// Maintenance of `_espace` by each active member, during the daemon's read pass (every two minutes).
 ///
-/// Le seau efface toute entrée au bout de 72 h, la description comprise. Quand elle a plus de 24 h, un membre
-/// la réécrit à l'identique, octet pour octet, par une écriture conditionnelle sur la révision lue : si un autre
-/// membre l'a modifiée (ou déjà rafraîchie) entre-temps, l'écriture est refusée et la version du seau reste.
-/// Un membre en retard ne peut donc jamais défaire une modification.
+/// The bucket deletes every entry after 72 h, the description included. When it is more than 24 h old, a member
+/// rewrites it identically, byte for byte, with a conditional write on the revision read: if another
+/// member modified (or already refreshed) it in the meantime, the write is refused and the bucket's version stays.
+/// A member who is behind can therefore never undo a change.
 ///
-/// Si elle a disparu (personne en ligne pendant 72 h), le premier membre qui repasse la recrée depuis sa copie
-/// locale, par une création conditionnelle : un seul y arrive. Si la copie recréée était plus ancienne que celle
-/// d'un autre membre (même espace, édition inférieure), celui-ci remet la sienne, toujours par écriture conditionnelle.
+/// If it has disappeared (nobody online for 72 h), the first member to come back recreates it from their local
+/// copy, with a conditional create: only one succeeds. If the recreated copy was older than another
+/// member's (same space, lower edit), that member puts theirs back, again with a conditional write.
 public enum TeamSpaceKeeper {
     public static let refreshAfterMs: Int64 = 24 * 3_600_000
 
     public enum Action: String, Sendable, Equatable {
-        /// Rien à faire, ou rien dans le seau ni en copie locale.
+        /// Nothing to do, or nothing in the bucket nor in a local copy.
         case none
-        /// Réécrite à l'identique (plus de 24 h).
+        /// Rewritten identically (more than 24 h old).
         case refreshed
-        /// Recréée depuis la copie locale (elle avait expiré).
+        /// Recreated from the local copy (it had expired).
         case recreated
-        /// Remplacée par la copie locale, une édition plus récente du même espace.
+        /// Replaced with the local copy, a newer edit of the same space.
         case restored
-        /// Un autre membre a écrit le premier : sa version est gardée.
+        /// Another member wrote first: their version is kept.
         case lostRace
     }
 
     public struct Outcome: Sendable, Equatable {
-        /// Dernière entrée connue du seau après l'entretien.
+        /// Latest known bucket entry after maintenance.
         public var entry: TeamKVEntry?
         public var space: TeamSpace?
         public var action: Action
@@ -370,7 +370,7 @@ public enum TeamSpaceKeeper {
 
     public static func maintain(_ store: TeamKVStore, cached: Data?, now: Int64) throws -> Outcome {
         let key = TeamKeys.space
-        // Sans le droit de l'écrire, ce Mac la lit seulement : ceux qui l'ont l'entretiennent.
+        // Without the right to write it, this Mac only reads it: those who have that right maintain it.
         guard store.writesSpace else {
             let e = try store.entry(key)
             return Outcome(entry: e, space: e.flatMap { TeamSpace.decode($0.value) }, action: .none)
@@ -410,14 +410,14 @@ public enum TeamSpaceKeeper {
     }
 }
 
-/// Copie locale de la description, par bus et par seau (réglage `team.space.cache`) : c'est d'elle que la
-/// description est recréée si elle a expiré du seau, et d'elle que viennent les règles tant que le bus ne répond pas.
-/// Jamais reprise sur un autre bus ou un autre seau.
+/// Local copy of the description, per bus and per bucket (`team.space.cache` setting): the description is
+/// recreated from it if it expired from the bucket, and the rules come from it while the bus does not answer.
+/// Never reused on another bus or another bucket.
 public struct TeamSpaceCache: Codable, Sendable, Equatable {
     public static let settingKey = "team.space.cache"
     public var bus: String
     public var bucket: String
-    /// Valeur exacte, telle que lue dans le seau.
+    /// Exact value, as read from the bucket.
     public var value: String
     public var revision: UInt64
 
@@ -440,13 +440,13 @@ public struct TeamSpaceCache: Codable, Sendable, Equatable {
     }
 }
 
-/// Règles de l'espace que ce Mac a accepté de suivre (réglage `team.space.accepted`), par bus et par seau.
+/// Space rules this Mac has agreed to track (`team.space.accepted` setting), per bus and per bucket.
 ///
-/// Sur un bus d'équipe en clair, quiconque écrit dans le seau peut changer `_espace`. Les règles qu'un autre y ajoute
-/// ne sont donc pas suivies d'office : sans cela, un collègue ferait publier à ce Mac les cartes de dépôts hors de
-/// l'équipe. Ce Mac suit celles de l'espace tel qu'il l'a rejoint, créé ou modifié lui-même, et celles acceptées
-/// depuis dans les réglages. Sur une équipe de l'espace, la description n'est lue que signée par un admin : elle
-/// est suivie telle quelle, et ce réglage ne sert pas.
+/// On a plaintext team bus, anyone who writes to the bucket can change `_espace`. Rules someone else adds there
+/// are therefore not tracked automatically: otherwise, a colleague could make this Mac publish cards for repositories
+/// outside the team. This Mac tracks the rules of the space as it joined, created or modified it itself, and those
+/// accepted since in the settings. On a space team, the description is only read when signed by an admin: it
+/// is tracked as is, and this setting is not used.
 public struct TeamSpaceAccepted: Codable, Sendable, Equatable {
     public static let settingKey = "team.space.accepted"
     public var bus: String
@@ -469,8 +469,8 @@ public struct TeamSpaceAccepted: Codable, Sendable, Equatable {
                        arguments: [Self.settingKey, String(decoding: data, as: UTF8.self)])
     }
 
-    /// Partage les règles de l'espace entre celles que ce Mac suit et celles qui attendent son accord. Une règle est
-    /// suivie si elle a été acceptée, ou si une règle acceptée plus large la couvre : resserrer n'élargit rien.
+    /// Splits the space's rules into those this Mac tracks and those awaiting its approval. A rule is
+    /// tracked if it was accepted, or if a broader accepted rule covers it: narrowing widens nothing.
     public static func split(_ space: [String], accepted: [String]) -> (followed: [String], pending: [String]) {
         var followed: [String] = [], pending: [String] = []
         for r in space {
@@ -480,12 +480,12 @@ public struct TeamSpaceAccepted: Codable, Sendable, Equatable {
     }
 }
 
-/// Résultat de « Vérifier l'accès » : écriture, relecture et purge d'une clé d'essai, plus la configuration du seau.
+/// Result of "Vérifier l'accès" (check access): write, read back and purge of a test key, plus the bucket configuration.
 public struct TeamAccessCheck: Codable, Sendable, Equatable {
     public var write: Bool
     public var read: Bool
     public var cleaned: Bool
-    /// Aller-retour écriture puis relecture, en millisecondes.
+    /// Write-then-read round trip, in milliseconds.
     public var latencyMs: Int?
     public var error: String?
     public var ttlHours: Double?

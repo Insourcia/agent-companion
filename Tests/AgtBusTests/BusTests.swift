@@ -4,7 +4,7 @@ import Foundation
 import GRDB
 import Testing
 
-/// Jeux d'essai synthétiques : aucun message réel du bus d'équipe.
+/// Synthetic fixtures: no real message from the team bus.
 @Suite struct BusTests {
     func tempDir() -> URL {
         let u = FileManager.default.temporaryDirectory.appendingPathComponent("agco-bus-\(UUID().uuidString)", isDirectory: true)
@@ -31,14 +31,14 @@ import Testing
         #expect(BusEnvelope.parse("2026-11-21 bob@x#1>alice: fichier déposé : « a.txt » (3 o)")?.kind == "fichier")
     }
 
-    /// Contrat avec les scripts du bus d'équipe (`agent-bus-say.sh` et `bus_sender` d'`agent-bus-common.sh`, dépôt
-    /// partagé de l'équipe), qui écrivent ces lignes, et avec le miroir Discord de l'ancien bus, dans un autre dépôt,
-    /// qui les relit de son côté. Chacun a son propre décodage : un format changé d'un côté seulement
-    /// ferait ignorer les messages ici, sans erreur. Les lignes sont composées comme le fait le script :
-    ///   réseau   : « $(date +%Y-%m-%d) ${FROM}>${to}${SCOPE:+ [${SCOPE}]}: ${body} »
-    ///   sent.log : même chose avec « %Y-%m-%d %H:%M »
-    ///   FROM     : identité, puis « @dépôt » (espaces remplacés par « _ », « parent/enfant » pour un sous-module),
-    ///              puis « #<8 premiers caractères de la session> », dépôt et session facultatifs
+    /// Contract with the team bus scripts (`agent-bus-say.sh` and `bus_sender` from `agent-bus-common.sh`, the team's
+    /// shared repository), which write these lines, and with the legacy bus Discord mirror, in another repository,
+    /// which reads them back on its side. Each has its own decoding: a format changed on one side only
+    /// would make messages ignored here, without error. The lines are built the way the script does:
+    ///   network  : « $(date +%Y-%m-%d) ${FROM}>${to}${SCOPE:+ [${SCOPE}]}: ${body} »
+    ///   sent.log : same with « %Y-%m-%d %H:%M »
+    ///   FROM     : identity, then « @repo » (spaces replaced by « _ », « parent/child » for a submodule),
+    ///              then « #<first 8 characters of the session> », repo and session optional
     @Test func linesWrittenByTheBusScriptsAreRecognized() throws {
         func say(_ from: String, _ to: String, _ scope: String?, _ body: String, time: String? = nil) -> String {
             "2026-11-26\(time.map { " \($0)" } ?? "") \(from)>\(to)\(scope.map { " [\($0)]" } ?? ""): \(body)"
@@ -49,16 +49,16 @@ import Testing
         let spaced = try #require(BusEnvelope.parse(say("bob.martin@Mon_Projet#1234abcd", "all", nil, "a\nb")))
         #expect(spaced.senderName == "bob.martin" && spaced.senderRepo == "Mon_Projet" && spaced.kind == "info")
         #expect(spaced.text == "a\nb")
-        // Sans dépôt ni session : `bus_sender` échoue et le script retombe sur l'identité seule.
+        // No repo or session: `bus_sender` fails and the script falls back to the identity alone.
         let bare = try #require(BusEnvelope.parse(say("carol", "bob", nil, "court")))
         #expect(bare.senderName == "carol" && bare.senderRepo == nil && bare.senderTag == nil)
-        // `sent.log` ajoute l'heure, et une ligne y commence chaque message.
+        // `sent.log` adds the time, and each message starts a line there.
         let logged = say("alice@app#abcdef12", "bob", "infra", "suite", time: "09:41")
         #expect(BusEnvelope.parse(logged)?.time == "09:41")
         #expect(BusEnvelope.startsMessage(Substring(logged)))
         #expect(!BusEnvelope.startsMessage("suite du message précédent: sans en-tête"))
-        // Ancien format, sans destinataire (« AAAA-MM-JJ auteur[ [scope]]: corps ») : le miroir le publie encore, l'app
-        // l'ignore. Le changer ici est une décision, pas un effet de bord.
+        // Old format, with no recipient (« YYYY-MM-DD author[ [scope]]: body »): the mirror still publishes it, the app
+        // ignores it. Changing it here is a decision, not a side effect.
         #expect(BusEnvelope.parse("2026-11-26 bob [infra]: ancien format") == nil)
     }
 
@@ -73,7 +73,7 @@ import Testing
         #expect(m.seq == 42 && m.stream == "AGENTS" && m.subject == "agents.bob.to.alice")
         #expect(m.data == body)
         #expect(p.feed("") == nil)
-        // Au-delà de 999, nats sépare les milliers.
+        // Above 999, nats separates the thousands.
         _ = p.feed("[#2] Received JetStream message: stream: AGENTS seq: 1,000 / pending: 1,156 / subject: agents.bob.to.alice / time: 2026-11-21 21:45:23")
         #expect(p.feed(Data(body.utf8).base64EncodedString())?.seq == 1000)
     }
@@ -114,7 +114,7 @@ import Testing
              try BusStore.insert(db, bus: c, stream: "AGENTS", seq: 2, subject: nil, ts: 1500, env: other)]
         }
         #expect(first == ["1234abcd", nil, nil], "nouveau, doublon, hors périmètre")
-        // Les scripts lient le fil à la session qui répond : threads/<fil> contient son identifiant.
+        // The scripts bind the thread to the replying session: threads/<fil> contains its identifier.
         try FileManager.default.createDirectory(at: dir.appendingPathComponent("threads"), withIntermediateDirectories: true)
         try "cafe0001-0000-0000-0000-000000000000\n".write(to: dir.appendingPathComponent("threads/1234abcd"), atomically: true, encoding: .utf8)
         try BusStore.refreshClaims(pool, bus: c)
@@ -133,8 +133,8 @@ import Testing
         #expect(try pool.read { try Int.fetchOne($0, sql: "SELECT count(*) FROM bus_fts WHERE bus_fts MATCH 'verifier'") } == 1)
     }
 
-    /// Écrit `inbox.log` et, pour chaque message réservé, `claims/<décalage en octets>/sid` daté de `at`, comme le
-    /// drain des scripts.
+    /// Writes `inbox.log` and, for each claimed message, `claims/<byte offset>/sid` dated `at`, like the scripts'
+    /// drain.
     func writeInbox(_ dir: URL, _ messages: [(text: String, session: String?, at: Int64?)]) throws {
         var data = Data()
         for m in messages {
@@ -179,7 +179,7 @@ import Testing
         #expect(BusReceipts.read(bus(tempDir())).lines.isEmpty)
     }
 
-    /// La boîte ne note que le jour : c'est la date de la réservation qui dit ce qu'une session avait en main.
+    /// The inbox only records the day: the claim's date is what tells what a session had in hand.
     @Test func receptionsAreDatedByTheirReservationNotByTheDayOfTheLine() {
         let day: Int64 = 1_800_000_000_000, hour: Int64 = 3_600_000, sid = "cafe0001-0000-0000-0000-000000000000"
         let r = BusReceipts(lines: [
@@ -202,34 +202,34 @@ import Testing
             let e = try #require(BusEnvelope.parse(text))
             return try pool.write { try BusStore.insert($0, bus: c, stream: "AGENTS", seq: seq, subject: nil, ts: ts, env: e, hint: hint, receipts: receipts) }
         }
-        // Bob mène un sujet avec la session cafe0001, qui le tient.
+        // Bob leads a topic with session cafe0001, which holds it.
         #expect(try put(1, 1000, "2026-11-24 bob@app#aaaa1111>alice [app]: design system ?") == "aaaa1111")
         try FileManager.default.createDirectory(at: dir.appendingPathComponent("threads"), withIntermediateDirectories: true)
         try "cafe0001-0000-0000-0000-000000000000\n".write(to: dir.appendingPathComponent("threads/aaaa1111"), atomically: true, encoding: .utf8)
         try BusStore.refreshClaims(pool, bus: c)
         #expect(try put(2, 2000, "2026-11-24 alice@app#cafe0001>bob [app]: réponse design system") == "aaaa1111")
-        // Une autre session écrit à Bob sur un autre sujet : son propre fil, pas « le dernier fil de Bob ».
+        // Another session writes to Bob on another topic: its own thread, not "Bob's last thread".
         #expect(try put(3, 3000, "2026-11-24 alice@data#feed0002>bob [data]: des workers en plus ?") == "feed0002bob")
         #expect(try put(4, 3500, "2026-11-24 alice@data#feed0002>bob [data]: complément") == "feed0002bob")
-        // Diffusion de la même session : son fil de diffusion, distinct.
+        // Broadcast from the same session: its broadcast thread, a separate one.
         #expect(try put(5, 3600, "2026-11-24 alice@data#feed0002>all: info") == "feed0002")
-        // Bob répond depuis une autre session, que feed0002 reçoit (réservation du drain) puis à laquelle elle répond.
+        // Bob replies from another session, which feed0002 receives (drain claim) and then replies to.
         #expect(try put(6, 4000, "2026-11-24 bob@data#bbbb2222>alice [data]: oui, 2000 docs par lot") == "bbbb2222")
         let receipts = BusReceipts(lines: [.init(ts: 0, sender: "bob", thread: "bbbb2222", session: "feed0002-0000-0000-0000-000000000000", at: 4500)])
         #expect(try put(7, 5000, "2026-11-24 alice@data#feed0002>bob [data]: parfait", receipts: receipts) == "bbbb2222")
-        // Ses premiers messages, restés en attente, rejoignent la conversation qui leur répond.
+        // Its first messages, left pending, join the conversation that answers them.
         #expect(try threads(pool) == ["aaaa1111": [1, 2], "bbbb2222": [3, 4, 6, 7], "feed0002": [5]])
-        // La suite reste dans ce fil sans autre preuve : c'est là que cette session a écrit à Bob la dernière fois.
+        // The follow-up stays in this thread with no other proof: that is where this session last wrote to Bob.
         #expect(try put(8, 6000, "2026-11-24 alice@data#feed0002>bob: suite") == "bbbb2222")
-        // Fil désigné par l'app à l'envoi : il prime, même pour une session qui ne tient rien.
+        // Thread designated by the app when sending: it takes precedence, even for a session that holds nothing.
         #expect(try put(9, 7000, "2026-11-24 alice@x#0ddba11>bob: réponse depuis l'app", hint: "aaaa1111") == "aaaa1111")
         #expect(try put(10, 7100, "2026-11-24 alice@x#0ddba11>bob: fil inconnu", hint: "inconnu") == "0ddba11bob",
                 "indice sans fil, et le fil où elle a écrit est tenu par une autre session : un fil à elle")
-        // Sans session émettrice : un fil par correspondant.
+        // No sending session: one thread per correspondent.
         #expect(try put(11, 8000, "2026-11-24 alice>bob: sans session") == "bob")
     }
 
-    /// Faute de champ pour le dire, les agents citent la session à laquelle ils répondent.
+    /// Lacking a field to say so, agents quote the session they are replying to.
     @Test func aMessageThatCitesAThreadBelongsToIt() throws {
         let dir = tempDir()
         let pool = try AgtDatabase.openWriter(paths: AgtPaths(supportDir: dir.appendingPathComponent("db")))
@@ -243,16 +243,16 @@ import Testing
         #expect(BusStore.cited("commit #25536b5fe, ticket #1234, file d'attente") == [])
         #expect(try put(1, 1000, "2026-11-24 bob@app#aaaa1111>alice: demande A") == "aaaa1111")
         #expect(try put(2, 2000, "2026-11-24 carol@app#cccc3333>alice: demande de Carol") == "cccc3333")
-        // Une session qui n'a rien reçu répond en citant le fil : elle y entre. Le fil d'un autre correspondant, non.
+        // A session that received nothing replies by quoting the thread: it joins it. Another correspondent's thread: no.
         #expect(try put(3, 3000, "2026-11-24 alice@x#0ddba11e>bob: Re #aaaa1111 : voici") == "aaaa1111")
         #expect(try put(4, 3500, "2026-11-24 alice@x#0ddba11e>bob: à propos de #cccc3333") == "aaaa1111", "pas un fil de Bob : la suite de la session")
-        // Le correspondant cite une session de ce poste : la question qui attendait rejoint sa réponse.
+        // The correspondent quotes a session on this machine: the waiting question joins its answer.
         #expect(try put(5, 4000, "2026-11-24 alice@data#feed0002>bob [data]: question") == "feed0002bob")
         #expect(try put(6, 5000, "2026-11-24 bob@infra#bbbb2222>alice [infra]: [fil feed0002] réponse") == "bbbb2222")
         #expect(try threads(pool) == ["aaaa1111": [1, 3, 4], "cccc3333": [2], "bbbb2222": [5, 6]])
     }
 
-    /// Un sujet nommé en tête de message se suit d'une session à l'autre.
+    /// A topic named at the start of a message is followed from one session to another.
     @Test func aNamedSubjectIsFollowedAcrossSessions() throws {
         let dir = tempDir()
         let pool = try AgtDatabase.openWriter(paths: AgtPaths(supportDir: dir.appendingPathComponent("db")))
@@ -268,16 +268,16 @@ import Testing
         #expect(BusStore.label("un texte [landing-hero] au milieu") == nil)
         #expect(try put(1, 1000, "2026-11-24 alice@l#feed0002>bob: [landing-hero] ton avis sur le titre ?") == "feed0002bob")
         #expect(try put(2, 1500, "2026-11-24 alice@d#dead0003>bob: [promotion-prod] autre sujet") == "dead0003bob")
-        // Bob répond depuis une session quelconque en reprenant le sujet : la question le rejoint, l'autre non.
+        // Bob replies from some session, picking up the topic: the question joins it, the other does not.
         #expect(try put(3, 2000, "2026-11-24 bob@l#bbbb2222>alice: [landing-hero] je préfère attendre") == "bbbb2222")
         #expect(try threads(pool) == ["bbbb2222": [1, 3], "dead0003bob": [2]])
-        // Une autre session de ce poste reprend le sujet : même fil. Sans sujet nommé, elle a son fil.
+        // Another session on this machine picks up the topic: same thread. With no named topic, it has its own thread.
         #expect(try put(4, 3000, "2026-11-24 alice@l#0ddba11e>bob: [landing-hero] entendu, on attend") == "bbbb2222")
         #expect(try put(5, 3500, "2026-11-24 alice@l#0ddba11f>bob: tout autre chose") == "0ddba11fbob")
     }
 
-    /// Le fil qu'une session de ce poste ouvre porte son étiquette et le nom du correspondant : l'app le reconnaît à
-    /// son nom, et ne le confond pas avec celui d'une session du correspondant.
+    /// The thread a session on this machine opens carries its label and the correspondent's name: the app recognizes
+    /// it by its name, and does not mistake it for one of the correspondent's sessions.
     @Test func aThreadOpenedByALocalSessionIsRecognisedByItsName() {
         #expect(BusThreads.own(tag: "cafe0001", remote: "bob") == "cafe0001bob")
         #expect(BusThreads.own(tag: "cafe0001", remote: "zoé.k") == "cafe0001zok")
@@ -286,7 +286,7 @@ import Testing
         #expect(BusThreads.ownTag("cafe0001bob", remote: "alice") == nil)
     }
 
-    /// Une demande de fusion nommée en ouverture vaut sujet ; citée plus loin, elle ne dit rien.
+    /// A merge request named at the opening counts as a topic; mentioned further on, it means nothing.
     @Test func aMergeRequestNamedInTheOpeningIsASubject() throws {
         let dir = tempDir()
         let pool = try AgtDatabase.openWriter(paths: AgtPaths(supportDir: dir.appendingPathComponent("db")))
@@ -299,14 +299,14 @@ import Testing
         #expect(BusStore.subjects("Re !45 / app!2036 : OK sur le fond") == ["!45", "!2036"])
         #expect(BusStore.subjects("Re promotion : \(filler)(a) data!530 a été mergée") == [])
         let now = nowMs(), sid = "cafe0001-0000-0000-0000-000000000000"
-        // La demande nomme ses demandes de fusion loin dans le texte ; une autre conversation suit.
+        // The request names its merge requests far into the text; another conversation follows.
         #expect(try put(1, now - 60_000, "2026-11-24 bob@app#aaaa1111>alice: Demande de relecture. \(filler)Les deux : app!2036 et data!45.") == "aaaa1111")
         #expect(try put(2, now - 50_000, "2026-11-24 bob@app#bbbb2222>alice: autre chose") == "bbbb2222")
-        // Une session qui n'a rien reçu répond en nommant les demandes de fusion : c'est le fil de la demande.
+        // A session that received nothing replies by naming the merge requests: that is the request's thread.
         #expect(try put(3, now - 2000, "2026-11-24 alice@app#cafe0001>bob: Re !45 / !2036 : OK sur le fond") == "aaaa1111")
-        // Citée au passage, une demande de fusion ne range rien.
+        // Mentioned in passing, a merge request files nothing.
         #expect(try put(4, now - 1500, "2026-11-24 alice@app#0ddba11e>bob: Point du soir. \(filler)Au passage, data!45 est mergée.") == "0ddba11ebob")
-        // La liaison du script ne connaît que le dernier message reçu : elle ne sort pas le message de son sujet.
+        // The script's binding only knows the last received message: it does not pull the message out of its topic.
         try FileManager.default.createDirectory(at: dir.appendingPathComponent("threads"), withIntermediateDirectories: true)
         try "\(sid)\n".write(to: dir.appendingPathComponent("threads/bbbb2222"), atomically: true, encoding: .utf8)
         #expect(try BusStore.refreshClaims(pool, bus: c))
@@ -314,7 +314,7 @@ import Testing
         #expect(try threads(pool) == ["aaaa1111": [1, 3], "bbbb2222": [2], "0ddba11ebob": [4]])
     }
 
-    /// Le script publie puis lie le fil qu'il a retenu : cette liaison, datée de l'envoi, l'emporte sur le calcul de l'app.
+    /// The script publishes then binds the thread it picked: that binding, dated at sending, wins over the app's computation.
     @Test func theBindingWrittenAtSendTimeNamesTheThread() throws {
         let dir = tempDir()
         let pool = try AgtDatabase.openWriter(paths: AgtPaths(supportDir: dir.appendingPathComponent("db")))
@@ -326,7 +326,7 @@ import Testing
         let now = nowMs(), sid = "cafe0001-0000-0000-0000-000000000000"
         #expect(try put(1, now - 60_000, "2026-11-24 bob@app#aaaa1111>alice: sujet A") == "aaaa1111")
         #expect(try put(2, now - 50_000, "2026-11-24 bob@app#bbbb2222>alice: sujet B") == "bbbb2222")
-        // La session a eu les deux en main, B en dernier, mais elle répond à A avec --thread.
+        // The session had both in hand, B last, but it replies to A with --thread.
         let receipts = BusReceipts(lines: [
             .init(ts: 0, sender: "bob", thread: "aaaa1111", session: sid, at: now - 55_000),
             .init(ts: 0, sender: "bob", thread: "bbbb2222", session: sid, at: now - 45_000),
@@ -339,7 +339,7 @@ import Testing
         #expect(try BusStore.followBinding(pool, bus: c, stream: "AGENTS", seq: 3) == "aaaa1111")
         #expect(try threads(pool) == ["aaaa1111": [1, 3], "bbbb2222": [2]])
         #expect(try BusStore.followBinding(pool, bus: c, stream: "AGENTS", seq: 3) == nil, "déjà en place")
-        // Un message qui cite son fil n'en bouge pas, et une liaison ancienne ne déplace rien.
+        // A message quoting its thread does not move from it, and an old binding moves nothing.
         #expect(try put(4, now - 500, "2026-11-24 alice@app#cafe0001>bob: Re #bbbb2222 : et pour B") == "bbbb2222")
         #expect(try BusStore.followBinding(pool, bus: c, stream: "AGENTS", seq: 4) == nil)
         #expect(try put(5, now - 30_000_000, "2026-11-24 alice@app#cafe0001>bob: vieux message") == "aaaa1111", "le fil qu'elle tient")
@@ -348,7 +348,7 @@ import Testing
         #expect(try BusStore.followBinding(pool, bus: c, stream: "AGENTS", seq: 5) == nil)
     }
 
-    /// Question, réponse, et rien d'autre : la question rejoint la réponse dès que sa session l'a eue en main.
+    /// Question, answer, and nothing else: the question joins the answer as soon as its session has had it in hand.
     @Test func aPendingQuestionJoinsTheAnswerItsSessionReceived() throws {
         let dir = tempDir()
         let pool = try AgtDatabase.openWriter(paths: AgtPaths(supportDir: dir.appendingPathComponent("db")))
@@ -362,7 +362,7 @@ import Testing
         #expect(try put(2, now - 500_000, "2026-11-24 alice@infra#dead0003>bob [infra]: autre question") == "dead0003bob")
         #expect(try put(3, now - 300_000, "2026-11-24 bob@data#bbbb2222>alice [data]: réponse") == "bbbb2222")
         #expect(try BusStore.adoptAnswered(pool, bus: c, since: week) == 0, "personne ne l'a encore eue en main")
-        // Les deux sessions l'ont en main à tour de rôle : seule celle dont la portée concorde y voit sa réponse.
+        // Both sessions have it in hand in turn: only the one whose scope matches sees its answer there.
         try writeInbox(dir, [("2026-11-24 bob@data#bbbb2222>alice [data]: réponse", "dead0003-0000-0000-0000-000000000000", now - 200_000)])
         #expect(try BusStore.adoptAnswered(pool, bus: c, since: week) == 0, "portée contraire")
         try writeInbox(dir, [("2026-11-24 bob@data#bbbb2222>alice [data]: réponse", "feed0002-0000-0000-0000-000000000000", now - 200_000)])
@@ -382,16 +382,16 @@ import Testing
         let now = nowMs()
         #expect(try put(1, now - 600_000, "2026-11-24 bob@app#aaaa1111>alice [app]: ancien sujet") == "aaaa1111")
         #expect(try put(2, now - 500_000, "2026-11-24 alice@data#feed0002>bob [data]: question sans rapport") == "feed0002bob")
-        // La session prend le fil d'un autre sujet (liaison ancienne de dix minutes) : sa question n'y entre pas,
-        // rien n'y est arrivé depuis, et les portées diffèrent.
+        // The session takes the thread of another topic (ten-minute-old binding): its question does not go in,
+        // nothing has arrived there since, and the scopes differ.
         try FileManager.default.createDirectory(at: dir.appendingPathComponent("threads"), withIntermediateDirectories: true)
         let f = dir.appendingPathComponent("threads/aaaa1111")
         try "feed0002-0000-0000-0000-000000000000\n".write(to: f, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: Double(now - 100_000) / 1000)], ofItemAtPath: f.path)
         try BusStore.refreshClaims(pool, bus: c)
         #expect(try threads(pool) == ["aaaa1111": [1], "feed0002bob": [2]])
-        // Une réponse envoyée avec --thread par une session qui n'a rien reçu : rangée à part le temps que le script
-        // lie le fil, puis remise dans ce fil (la liaison date de l'envoi).
+        // A reply sent with --thread by a session that received nothing: filed apart until the script binds the
+        // thread, then put back into that thread (the binding is dated at sending).
         #expect(try put(3, now - 50_000, "2026-11-24 bob@infra#cccc3333>alice: autre fil") == "cccc3333")
         #expect(try put(4, now - 1000, "2026-11-24 alice@x#0ddba11e>bob: réponse à l'autre sujet") == "0ddba11ebob")
         try "0ddba11e-0000-0000-0000-000000000000\n".write(to: dir.appendingPathComponent("threads/cccc3333"), atomically: true, encoding: .utf8)
@@ -404,20 +404,20 @@ import Testing
         let dir = tempDir()
         let pool = try AgtDatabase.openWriter(paths: AgtPaths(supportDir: dir.appendingPathComponent("db")))
         let c = bus(dir)
-        // Base telle que l'ancienne règle l'a laissée : ce qui part vers Bob est dans son dernier fil.
+        // Database as the old rule left it: what goes to Bob is in his last thread.
         let rows: [(Int64, Int64, String, String, String, String?, String?)] = [
             (1, 1_000_000, "bob@app#aaaa1111", "alice", "aaaa1111", "app", nil),
-            (2, 2_000_000, "alice@app#cafe0001", "bob", "aaaa1111", "app", nil),      // vraie réponse : sa session avait le fil en main
-            (3, 3_000_000, "alice@infra#dead0003", "bob", "aaaa1111", nil, nil),      // intrus, jamais de réponse
-            (4, 4_000_000, "alice@data#feed0002", "bob", "aaaa1111", "data", nil),    // intrus, Bob lui répondra en bbbb2222
+            (2, 2_000_000, "alice@app#cafe0001", "bob", "aaaa1111", "app", nil),      // real reply: its session had the thread in hand
+            (3, 3_000_000, "alice@infra#dead0003", "bob", "aaaa1111", nil, nil),      // intruder, never answered
+            (4, 4_000_000, "alice@data#feed0002", "bob", "aaaa1111", "data", nil),    // intruder, Bob will answer it in bbbb2222
             (5, 5_000_000, "bob@data#bbbb2222", "alice", "bbbb2222", "data", nil),
-            (6, 4_500_000, "alice@data#feed0002", "bob", "aaaa1111", "data", nil),    // complément, mal rangé lui aussi
-            (7, 500_000, "alice@old#01d00000", "bob", "aaaa1111", nil, nil),          // avant toute réservation : laissé
+            (6, 4_500_000, "alice@data#feed0002", "bob", "aaaa1111", "data", nil),    // follow-up, misfiled as well
+            (7, 500_000, "alice@old#01d00000", "bob", "aaaa1111", nil, nil),          // before any claim: left alone
             (8, 6_500_000, "bob@x#cccc3333", "alice", "cccc3333", nil, nil),
-            (9, 7_000_000, "alice@x#0ddba11e", "bob", "cccc3333", nil, nil),          // fil que personne n'a eu en main : aucune preuve, laissé
-            (10, 7_500_000, "alice@l#1abe1000", "bob", "aaaa1111", nil, "[landing-hero] ton avis ?"),   // intrus, sujet nommé
+            (9, 7_000_000, "alice@x#0ddba11e", "bob", "cccc3333", nil, nil),          // thread nobody had in hand: no proof, left alone
+            (10, 7_500_000, "alice@l#1abe1000", "bob", "aaaa1111", nil, "[landing-hero] ton avis ?"),   // intruder, named topic
             (11, 8_000_000, "bob@l#dddd4444", "alice", "dddd4444", nil, "[landing-hero] je préfère attendre"),
-            (12, 8_500_000, "alice@z#5eed0005", "bob", "aaaa1111", nil, "Re #cccc3333 : vu"),   // cite un autre fil
+            (12, 8_500_000, "alice@z#5eed0005", "bob", "aaaa1111", nil, "Re #cccc3333 : vu"),   // quotes another thread
         ]
         try pool.write { db in
             for r in rows {
@@ -433,7 +433,7 @@ import Testing
             .init(ts: 1_000_000, sender: "bob", thread: "aaaa1111", session: "cafe0001-0000-0000-0000-000000000000", at: 1_500_000),
             .init(ts: 1_000_000, sender: "bob", thread: "bbbb2222", session: "feed0002-0000-0000-0000-000000000000", at: 5_500_000),
             .init(ts: 1_000_000, sender: "bob", thread: "cccc3333", session: nil),
-            // La conversation aaaa1111 se poursuit avec la même session après tous ces messages.
+            // Conversation aaaa1111 continues with the same session after all these messages.
             .init(ts: 1_000_000, sender: "bob", thread: "aaaa1111", session: "cafe0001-0000-0000-0000-000000000000", at: 9_000_000),
         ])
         let plan = try pool.read { try BusStore.refilePlan($0, bus: c, receipts: receipts) }
@@ -452,7 +452,7 @@ import Testing
         let dir = tempDir()
         let pool = try AgtDatabase.openWriter(paths: AgtPaths(supportDir: dir.appendingPathComponent("db")))
         let c = bus(dir)
-        // Le drain a réservé le message de Bob pour la session qui lui répond.
+        // The drain claimed Bob's message for the session replying to him.
         let claimed = try #require(ISO8601DateFormatter().date(from: "2026-11-21T08:00:00Z"))
         try writeInbox(dir, [("2026-11-21 bob@data#1234abcd>alice: depuis le journal", "cafe0001-0000-0000-0000-000000000000",
                               Int64(claimed.timeIntervalSince1970 * 1000))])
@@ -470,8 +470,8 @@ import Testing
         #expect(try pool.read { try Int.fetchOne($0, sql: "SELECT count(*) FROM bus_fts WHERE bus_fts MATCH 'journal'") } == 1)
     }
 
-    /// Une session qui a seulement relevé un message d'un fil où une autre session de ce poste mène la conversation
-    /// n'y range pas son information sur un autre sujet. Sortie à la main, une suite quitte le fil.
+    /// A session that only picked up a message from a thread where another session on this machine leads the
+    /// conversation does not file its information on another topic there. Moved out by hand, a follow-up leaves the thread.
     @Test func aSessionThatOnlyPickedUpAMessageDoesNotTakeAnotherSessionsThread() throws {
         let dir = tempDir(), c = bus(dir)
         let pool = try AgtDatabase.openWriter(paths: AgtPaths(supportDir: dir.appendingPathComponent("db")))
@@ -482,10 +482,10 @@ import Testing
         #expect(try put(1, 1000, "2026-11-27 bob@data#aaaa1111>alice: migration demain ?") == "aaaa1111")
         #expect(try put(2, 2000, "2026-11-27 alice@data#dead0001>bob: Re #aaaa1111 oui à 9 h 30") == "aaaa1111")
         #expect(try put(3, 3000, "2026-11-27 bob@data#aaaa1111>alice: noté") == "aaaa1111")
-        // La seconde session d'Alice relève le dernier message de Bob, puis lui écrit sur autre chose.
+        // Alice's second session picks up Bob's last message, then writes to him about something else.
         let receipts = BusReceipts(lines: [.init(ts: 0, sender: "bob", thread: "aaaa1111", session: "cafe0001-0000-0000-0000-000000000000", at: 3500)])
         #expect(try put(4, 4000, "2026-11-27 alice@data#cafe0001>bob: la doc est en ligne", receipts: receipts) == "cafe0001bob")
-        // Sortie à la main d'un message mal rangé.
+        // Moving a misfiled message out by hand.
         #expect(try put(5, 5000, "2026-11-27 alice@data#dead0001>bob: Re #aaaa1111 autre sujet") == "aaaa1111")
         let to = try pool.write { try BusStore.detach($0, bus: c, stream: "AGENTS", seq: 5) }
         #expect(try threads(pool)["aaaa1111"] == [1, 2, 3])

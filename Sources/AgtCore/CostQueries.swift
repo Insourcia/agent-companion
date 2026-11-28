@@ -1,16 +1,16 @@
 import Foundation
 import GRDB
 
-/// Coût par projet (après la v1). Le coût d'une session vient de Claude Code (`cost_usd`, pour toute la session) ;
-/// sur une période, il est réparti au prorata des tokens des messages de cette période.
+/// Cost per project (after v1). A session's cost comes from Claude Code (`cost_usd`, for the whole session);
+/// over a period, it is split pro rata by the tokens of that period's messages.
 public struct ProjectCost: Codable, Sendable, Hashable, Identifiable {
     public var id: String { project ?? "—" }
     public var project: String?
     public var sessions: Int
     public var tokens: Int64
-    /// Nil quand aucune session du projet n'a de coût connu.
+    /// Nil when no session of the project has a known cost.
     public var costUSD: Double?
-    public var projectName: String { project.map { ($0 as NSString).lastPathComponent } ?? "sans projet" }
+    public var projectName: String { project.map { ($0 as NSString).lastPathComponent } ?? L("no project") }
 }
 
 public enum CostQueries {

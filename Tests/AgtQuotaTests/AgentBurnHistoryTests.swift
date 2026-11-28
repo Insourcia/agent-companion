@@ -2,7 +2,7 @@
 import Foundation
 import Testing
 
-/// Croisement de l'historique d'Agent Burn avec nos relevés (critère de retrait, §9). Valeurs inventées.
+/// Cross-checking Agent Burn's history against our readings (removal criterion, §9). Made-up values.
 @Suite struct AgentBurnHistoryTests {
     var utc: Calendar {
         var c = Calendar(identifier: .gregorian); c.timeZone = TimeZone(identifier: "UTC")!; return c
@@ -50,14 +50,14 @@ import Testing
         let h: Int64 = 3_600_000
         let days = AgentBurnHistory.compare(
             theirs: [
-                theirs(day0 + 10 * h, 16),                  // ↔ notre relevé 1 min plus tard : 16,6 → conforme
-                theirs(day0 + 12 * h, 20),                  // aucun relevé à moins de 3 min : ignoré
-                theirs(day0 + 34 * h, 30),                  // jour suivant : 32 chez nous → écart de 2 points
-                theirs(day0 + 34 * h, 50, window: "five_hour"), // fenêtre absente chez nous → écart
+                theirs(day0 + 10 * h, 16),                  // ↔ our reading 1 min later: 16.6 → matches
+                theirs(day0 + 12 * h, 20),                  // no reading within 3 min: ignored
+                theirs(day0 + 34 * h, 30),                  // next day: 32 on our side → 2-point gap
+                theirs(day0 + 34 * h, 50, window: "five_hour"), // window missing on our side → gap
             ],
             ours: [
                 ours(day0 + 10 * h + 60_000, 16.6),
-                ours(day0 + 10 * h + 60_000, 70, window: "seven_day:Fable"), // limite par modèle : Agent Burn ne la relève pas
+                ours(day0 + 10 * h + 60_000, 70, window: "seven_day:Fable"), // per-model limit: Agent Burn does not read it
                 ours(day0 + 12 * h + 240_000, 20),
                 ours(day0 + 34 * h - 30_000, 32),
             ],

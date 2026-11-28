@@ -3,10 +3,10 @@ import AgtLive
 import Foundation
 import GRDB
 
-/// Hibernation automatique (spec §5.2), portée de `ccsleep --auto` : endort les sessions inactives au-delà d'un
-/// délai, hors des N plus récentes et des épinglées. L'inactivité se lit sur le dernier message et sur le temps
-/// CPU du processus, jamais sur le mtime. Délai, budget, sessions protégées et fréquence des passes suivent la
-/// pression mémoire de macOS (`MemoryPressure`, écart 93), relevée chaque minute.
+/// Automatic hibernation (spec §5.2), ported from `ccsleep --auto`: puts to sleep sessions idle beyond a
+/// delay, except the N most recent and the pinned ones. Idleness is read from the last message and from the
+/// process CPU time, never from the mtime. Delay, budget, protected sessions and pass frequency follow
+/// macOS memory pressure (`MemoryPressure`, gap 93), sampled every minute.
 public final class Hibernation: @unchecked Sendable {
     public let lifecycle: Lifecycle
     let queue = DispatchQueue(label: "agcod.hibernation", qos: .utility)
@@ -15,7 +15,7 @@ public final class Hibernation: @unchecked Sendable {
     public let gauge = MemoryPressure.Gauge()
     private var lastPassAt: Int64 = nowMs()
     private let passLock = NSLock()
-    /// Restriction aux sessions listées (identifiants ou préfixes), pour les essais : `AGT_HIBERNATE_ONLY`.
+    /// Restriction to the listed sessions (ids or prefixes), for testing: `AGT_HIBERNATE_ONLY`.
     public var only: [String]? = ProcessInfo.processInfo.environment["AGT_HIBERNATE_ONLY"]
         .map { $0.split(separator: ",").map { String($0).trimmingCharacters(in: .whitespaces) } }
 
@@ -28,32 +28,32 @@ public final class Hibernation: @unchecked Sendable {
         public var idleHours = 24.0
         public var keepRecent = 5
         public var intervalMinutes = 10.0
-        /// Suivre la pression mémoire (écart 93). Coupé : les mêmes règles quelle que soit la mémoire libre.
+        /// Follow memory pressure (gap 93). Off: the same rules whatever the free memory.
         public var adaptive = true
-        public var sensitivity = MemoryPressure.Sensitivity.normale.rawValue
-        /// Sous pression pleine : délai d'inactivité minimal et sessions récentes encore protégées.
+        public var sensitivity = MemoryPressure.Sensitivity.normal.rawValue
+        /// Under full pressure: minimal idle delay and recent sessions still protected.
         public var floorMinutes = 30.0
         public var keepFloor = 3
-        /// `act` endort ; `observe` note seulement ce qui aurait été endormi (portée de `ccsleep --auto observe`).
+        /// `act` puts to sleep; `observe` only records what would have been put to sleep (port of `ccsleep --auto observe`).
         public var mode = "act"
-        /// Règle : un budget mémoire (`econome`, `equilibre`, `large`), ou `heures` (seuils fixes ci-dessus).
-        public var policy = Level.equilibre.rawValue
+        /// Rule: a memory budget (`thrifty`, `balanced`, `wide`, `budget-NN`), or `hours` (fixed thresholds above).
+        public var policy = Level.balanced.rawValue
     }
 
-    /// Budget mémoire selon la machine (écart 89) : les sessions vivantes peuvent occuper une part de la RAM.
-    /// Sous le budget, rien n'est endormi avant `maxIdleHours` ; au-dessus, les plus inactives d'abord, jusqu'à
-    /// redescendre à 80 % du budget. La pression mémoire réduit le budget et le délai minimal (écart 93).
-    /// Une grosse machine n'endort presque jamais, une petite agit vite.
+    /// Memory budget depending on the machine (gap 89): live sessions may take up a share of the RAM.
+    /// Under the budget, nothing is put to sleep before `maxIdleHours`; above it, the most idle go first, until
+    /// usage is back down to 80 % of the budget. Memory pressure lowers the budget and the minimal delay (gap 93).
+    /// A big machine almost never puts anything to sleep, a small one acts quickly.
     public typealias Level = HibernationLevel
 
-    /// Budget en octets pour une machine de `ram` octets ; `factor` vient de la pression (1 au calme).
+    /// Budget in bytes for a machine with `ram` bytes; `factor` comes from the pressure (1 when calm).
     public static func budget(_ level: Level, ram: Int64, factor: Double = 1) -> Int64 {
         Int64(Double(ram) * level.fraction * factor)
     }
 
-    /// Choix sous budget. `candidates` triées de la plus inactive à la moins inactive, `idleMs` dans le même ordre ;
-    /// seules celles sans raison sont en jeu. Celles qu'on garde reçoivent « sous le budget mémoire ».
-    /// `total` : mémoire de toutes les sessions vivantes. Rend la mémoire restante après la passe.
+    /// Selection under budget. `candidates` sorted from most to least idle, `idleMs` in the same order;
+    /// only those without a reason are in play. The ones kept get "sous le budget mémoire".
+    /// `total`: memory of all live sessions. Returns the memory left after the pass.
     @discardableResult
     public static func applyBudget(_ candidates: inout [Candidate], idleMs: [Int64], level: Level, budget: Int64, total: Int64) -> Int64 {
         var left = total
@@ -61,19 +61,19 @@ public final class Hibernation: @unchecked Sendable {
         let target = budget * 8 / 10
         for i in candidates.indices where candidates[i].reason == nil {
             if let max = level.maxIdleHours, Double(idleMs[i]) >= max * 3600_000 { left -= candidates[i].rss_bytes; continue }
-            if over && left > target { left -= candidates[i].rss_bytes } else { candidates[i].reason = L("sous le budget mémoire") }
+            if over && left > target { left -= candidates[i].rss_bytes } else { candidates[i].reason = L("under the memory budget") }
         }
         return left
     }
 
-    /// Journal du mode observe (une ligne JSON par passe), lu par `report`.
+    /// Log of the observe mode (one JSON line per pass), read by `report`.
     public var observeLog: URL?
-    /// Journal de `ccsleep --auto` (lecture seule), pour que le bilan continue l'historique.
+    /// Log of `ccsleep --auto` (read-only), so that the report continues the history.
     public var legacyLog = URL(fileURLWithPath: NSHomeDirectory() + "/.local/state/cc-tabs/auto.jsonl")
 
-    /// Réglage de départ d'une installation neuve : les passes observent. Rien n'est endormi tant que l'utilisateur
-    /// n'a pas choisi dans l'assistant de démarrage (endormir, observer, ne rien faire). Le démon l'appelle quand il
-    /// vient de créer la base ; une base existante garde son réglage, même jamais écrit.
+    /// Starting setting of a fresh install: passes observe. Nothing is put to sleep until the user has
+    /// chosen in the setup assistant (put to sleep, observe, do nothing). The daemon calls it when it has
+    /// just created the database; an existing database keeps its setting, even one never written.
     public static func seedFreshInstall(_ db: DatabasePool) {
         _ = try? db.write { db in
             try db.execute(sql: "INSERT OR IGNORE INTO settings(key, value) VALUES('hibernation.mode', '\"observe\"')")
@@ -93,19 +93,19 @@ public final class Hibernation: @unchecked Sendable {
             case "hibernation.keep_recent": s.keepRecent = Int(v) ?? s.keepRecent
             case "hibernation.interval_minutes": s.intervalMinutes = Double(v) ?? s.intervalMinutes
             case "hibernation.mode": s.mode = v.trimmingCharacters(in: CharacterSet(charactersIn: "\"")) == "observe" ? "observe" : "act"
-            case "hibernation.policy": s.policy = v.trimmingCharacters(in: CharacterSet(charactersIn: "\""))
+            case "hibernation.policy": s.policy = Level.policy(v.trimmingCharacters(in: CharacterSet(charactersIn: "\"")))
             case "hibernation.adaptive": s.adaptive = v != "false"
             case "hibernation.sensitivity":
                 let t = v.trimmingCharacters(in: CharacterSet(charactersIn: "\""))
-                if MemoryPressure.Sensitivity(rawValue: t) != nil { s.sensitivity = t }
+                if let sens = MemoryPressure.Sensitivity(parsing: t) { s.sensitivity = sens.rawValue }
             case "hibernation.floor_minutes": s.floorMinutes = Double(v) ?? s.floorMinutes
             case "hibernation.keep_floor": s.keepFloor = Int(v) ?? s.keepFloor
             default: break
             }
         }
         if !rows.contains(where: { ($0["key"] as String) == "hibernation.policy" }) {
-            // Première lecture : des seuils changés à la main gardent la règle en heures, sinon le budget.
-            s.policy = s.idleHours != 24 ? "heures" : Level.equilibre.rawValue
+            // First read: thresholds changed by hand keep the hours rule, otherwise the budget.
+            s.policy = s.idleHours != 24 ? Level.hoursPolicy : Level.balanced.rawValue
             _ = try? lifecycle.db.write { db in
                 try db.execute(sql: "INSERT OR IGNORE INTO settings(key, value) VALUES('hibernation.policy', ?)", arguments: ["\"\(s.policy)\""])
             }
@@ -113,8 +113,8 @@ public final class Hibernation: @unchecked Sendable {
         return s
     }
 
-    /// Relevé de la pression chaque minute ; une passe quand son intervalle (raccourci par la pression) est écoulé.
-    /// Une alerte critique de macOS déclenche une passe tout de suite, à 2 min au moins de la précédente.
+    /// Pressure sampled every minute; a pass when its interval (shortened by pressure) has elapsed.
+    /// A critical macOS alert triggers a pass right away, at least 2 min after the previous one.
     public func start() {
         gauge.sample()
         let p = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: queue)
@@ -139,9 +139,9 @@ public final class Hibernation: @unchecked Sendable {
 
     func passedAt() -> Int64 { passLock.lock(); defer { passLock.unlock() }; return lastPassAt }
 
-    /// Pression lissée, dernier relevé et effet sur une passe. Adaptation coupée : effet du calme.
+    /// Smoothed pressure, last sample and effect on a pass. Adaptation off: the calm effect.
     public func effect(_ s: Settings) -> (pressure: Double, latest: MemoryPressure.Gauge.Sample, effect: MemoryPressure.Effect) {
-        let sens = MemoryPressure.Sensitivity(rawValue: s.sensitivity) ?? .normale
+        let sens = MemoryPressure.Sensitivity(rawValue: s.sensitivity) ?? .normal
         let r = gauge.reading(sens)
         let p = s.adaptive ? r.pressure : 0
         let calm = Level(rawValue: s.policy)?.minIdleHours ?? s.idleHours
@@ -150,7 +150,7 @@ public final class Hibernation: @unchecked Sendable {
                                                              intervalMinutes: s.intervalMinutes))
     }
 
-    /// Effet au calme et sous pression pleine, avec les réglages `s`.
+    /// Effect when calm and under full pressure, with settings `s`.
     public func bounds(_ s: Settings) -> (calm: MemoryPressure.Effect, full: MemoryPressure.Effect) {
         let calmHours = Level(rawValue: s.policy)?.minIdleHours ?? s.idleHours
         func fx(_ p: Double) -> MemoryPressure.Effect {
@@ -164,16 +164,16 @@ public final class Hibernation: @unchecked Sendable {
         public var session_id: String
         public var title: String
         public var idle_h: Double
-        /// Empreinte mémoire de la session et de ses enfants (le nom vient du format de `ccsleep --auto`).
+        /// Memory footprint of the session and its children (the name comes from the `ccsleep --auto` format).
         public var rss_bytes: Int64
-        public var reason: String?      // nil : à endormir
+        public var reason: String?      // nil: to be put to sleep
     }
 
     public struct Plan: Codable, Sendable {
         public var at: Int64
         public var enabled: Bool
         public var mode: String?
-        /// Pression d'au moins 50 % (le format de `ccsleep --auto` n'avait qu'un oui ou non).
+        /// Pressure of at least 50 % (the `ccsleep --auto` format only had a yes or no).
         public var pressure: Bool
         public var threshold_h: Double
         public var keep_recent: Int
@@ -182,12 +182,12 @@ public final class Hibernation: @unchecked Sendable {
         public var slept: [String]?
         public var freed_bytes: Int64?
         public var policy: String? = nil
-        /// Budget mémoire de la passe (règle à budget), RAM de la machine, mémoire des sessions vivantes.
+        /// Memory budget of the pass (budget rule), machine RAM, memory of live sessions.
         public var budget_bytes: Int64? = nil
         public var ram_bytes: Int64? = nil
         public var total_bytes: Int64? = nil
-        /// Pression lissée (0 à 1, même adaptation coupée), mémoire libre et alerte de macOS, réglages de l'adaptation,
-        /// sessions récentes protégées au calme, intervalle des passes à cette pression.
+        /// Smoothed pressure (0 to 1, same when adaptation is off), free memory and macOS alert, adaptation settings,
+        /// recent sessions protected when calm, pass interval at this pressure.
         public var pressure_index: Double? = nil
         public var free_pct: Int? = nil
         public var macos_level: Int? = nil
@@ -195,13 +195,13 @@ public final class Hibernation: @unchecked Sendable {
         public var sensitivity: String? = nil
         public var keep_recent_calm: Int? = nil
         public var interval_min: Double? = nil
-        /// Les deux bornes de l'adaptation : effet au calme et sous pression pleine (les Réglages les affichent
-        /// côte à côte). Sans adaptation, les deux valent l'effet au calme.
+        /// The two bounds of the adaptation: effect when calm and under full pressure (Settings shows them
+        /// side by side). Without adaptation, both equal the calm effect.
         public var calm: MemoryPressure.Effect? = nil
         public var full: MemoryPressure.Effect? = nil
     }
 
-    /// Calcule ce que ferait une passe (sans rien arrêter).
+    /// Computes what a pass would do (without stopping anything).
     public func plan(overrides: Settings? = nil) -> Plan {
         let s = overrides ?? settings()
         let (pressureIndex, latest, fx) = effect(s)
@@ -226,7 +226,7 @@ public final class Hibernation: @unchecked Sendable {
         struct Item { var l: LiveSession; var idle: Int64 }
         var items: [Item] = []
         for l in live {
-            // Démarrage groupé (≥ 5 sessions à ±5 min : restauration ou redémarrage) : il ne compte pas comme activité.
+            // Grouped startup (≥ 5 sessions within ±5 min: restore or reboot): it does not count as activity.
             let bulk = starts.filter { abs($0 - l.startSec) <= 300 }.count >= 5
             let last: Int64 = rows[l.entry.sessionId]?["last_message_at"] ?? 0
             var activity = max(last, bulk ? 0 : Int64(l.startSec) * 1000)
@@ -240,19 +240,19 @@ public final class Hibernation: @unchecked Sendable {
             let id = it.l.entry.sessionId
             var reason: String?
             if let only, !only.contains(where: { id.hasPrefix($0) }) { continue }
-            if id == myID { reason = L("session appelante") }
-            else if it.idle <= Int64(threshold) { reason = L("active récemment") }
-            else if recent.contains(id) { reason = L(format: "parmi les %lld plus récentes", keepRecent) }
-            else if it.l.entry.status == "waiting" { reason = L("attend ta réponse") }
-            // Le dernier Stop a laissé des tâches de fond (hook `agco hook Stop`) : elles réveilleront la session.
-            else if it.l.hook?.hasBackgroundWork == true { reason = L("tâches de fond en cours") }
-            else if it.l.entry.status != "idle" { reason = L("occupée") }
-            else if (rows[id]?["pinned"] as Int64? ?? 0) != 0 { reason = L("épinglée") }
-            else if rows[id]?["last_message_at"] as Int64? == nil { reason = L("sans transcript") }
-            else if hasRunningCommand(it.l, table: table) { reason = L("commande en cours") }
+            if id == myID { reason = L("calling session") }
+            else if it.idle <= Int64(threshold) { reason = L("recently active") }
+            else if recent.contains(id) { reason = L(format: "among the %lld most recent", keepRecent) }
+            else if it.l.entry.status == "waiting" { reason = L("waiting for your reply") }
+            // The last Stop left background tasks (`agco hook Stop` hook): they will wake the session.
+            else if it.l.hook?.hasBackgroundWork == true { reason = L("background tasks running") }
+            else if it.l.entry.status != "idle" { reason = L("busy") }
+            else if (rows[id]?["pinned"] as Int64? ?? 0) != 0 { reason = L("pinned") }
+            else if rows[id]?["last_message_at"] as Int64? == nil { reason = L("no transcript") }
+            else if hasRunningCommand(it.l, table: table) { reason = L("command running") }
             else if !ScheduledWakeups.pending(db: lifecycle.db, session: id, profileID: it.l.profileID,
                                                    processStart: Int64(it.l.startSec) * 1000, now: now).isEmpty {
-                reason = L("réveil programmé")
+                reason = L("scheduled wake-up")
             }
             let title = (try? lifecycle.db.read { db in try Queries.summary(db, id: id)?.title }) ?? nil
             cands.append(Candidate(session_id: id, title: title ?? id, idle_h: (Double(it.idle) / 3600_000 * 10).rounded() / 10,
@@ -270,7 +270,7 @@ public final class Hibernation: @unchecked Sendable {
         plan.interval_min = fx.intervalMinutes
         (plan.calm, plan.full) = bounds(s)
         if let level {
-            // `cands` suit `ordered`, sauf les sessions hors de `only` : on réaligne par identifiant.
+            // `cands` follows `ordered`, except sessions outside `only`: realign by id.
             let idle = Dictionary(ordered.map { ($0.l.entry.sessionId, $0.idle) }, uniquingKeysWith: { a, _ in a })
             let ram = Int64(ProcessInfo.processInfo.physicalMemory)
             let total = live.reduce(Int64(0)) { $0 + $1.memory + $1.childrenMemory }
@@ -283,7 +283,7 @@ public final class Hibernation: @unchecked Sendable {
         return plan
     }
 
-    /// Un enfant direct exécute une commande (outil Bash, tâche de fond, Monitor).
+    /// A direct child is running a command (Bash tool, background task, Monitor).
     func hasRunningCommand(_ l: LiveSession, table: [Processes.Info]) -> Bool {
         for c in table where c.ppid == l.entry.pid {
             let line = Processes.arguments(c.pid).joined(separator: " ")
@@ -292,7 +292,7 @@ public final class Hibernation: @unchecked Sendable {
         return false
     }
 
-    /// Une passe : endort les candidates retenues si l'hibernation est active.
+    /// One pass: puts the selected candidates to sleep if hibernation is active.
     @discardableResult
     public func tick(overrides: Settings? = nil) -> Plan {
         passLock.lock(); lastPassAt = nowMs(); passLock.unlock()
@@ -301,7 +301,7 @@ public final class Hibernation: @unchecked Sendable {
         if p.mode == "observe" { record(p); appendObserve(p); return p }
         let chosen = p.candidates.filter { $0.reason == nil }.map(\.session_id)
         if !chosen.isEmpty {
-            let r = lifecycle.sleep(chosen, note: "hibernation automatique", reason: .auto)
+            let r = lifecycle.sleep(chosen, note: L("automatic hibernation"), reason: .auto)
             p.slept = r.slept
             p.freed_bytes = r.freedBytes
             notify(p, slept: r.slept, freed: r.freedBytes)
@@ -310,23 +310,23 @@ public final class Hibernation: @unchecked Sendable {
         return p
     }
 
-    /// Une session : sa notification, avec « Réveiller ». Plusieurs (les passes se rapprochent sous pression) :
-    /// une seule notification, qui dit pourquoi et combien de mémoire est rendue.
+    /// One session: its own notification, with "Réveiller". Several (passes get closer together under pressure):
+    /// a single notification, saying why and how much memory is freed.
     func notify(_ p: Plan, slept: [String], freed: Int64) {
         let titles = slept.map { id in p.candidates.first { $0.session_id == id }?.title ?? id }
-        if slept.count == 1 { return lifecycle.onNotify(L("Session endormie"), titles[0], slept[0]) }
+        if slept.count == 1 { return lifecycle.onNotify(L("Session put to sleep"), titles[0], slept[0]) }
         guard slept.count > 1 else { return }
         let size = ByteCountFormatter.string(fromByteCount: freed, countStyle: .memory)
-        let names = titles.prefix(4).map { "« \($0) »" }.joined(separator: ", ") + (titles.count > 4 ? "…" : "")
-        let title = L(format: "%lld sessions endormies", slept.count)
+        let names = titles.prefix(4).map { L(format: "“%@”", $0) }.joined(separator: ", ") + (titles.count > 4 ? "…" : "")
+        let title = L(format: "%lld sessions put to sleep", slept.count)
         let pct = Int64(((p.pressure_index ?? 0) * 100).rounded())
         let body = p.adaptive == true && pct >= 5
-            ? L(format: "Pression mémoire %lld %% : %@ libérés. %@", pct, size, names)
-            : L(format: "%@ libérés. %@", size, names)
+            ? L(format: "Memory pressure %lld%%: %@ freed. %@", pct, size, names)
+            : L(format: "%@ freed. %@", size, names)
         lifecycle.onNotify(title, body, nil)
     }
 
-    /// Même format que `ccsleep --auto` : `at` ISO 8601, `mode`, `pressure`, `candidates` (à endormir), `spared`.
+    /// Same format as `ccsleep --auto`: `at` ISO 8601, `mode`, `pressure`, `candidates` (to put to sleep), `spared`.
     func appendObserve(_ p: Plan) {
         guard let url = observeLog else { return }
         let iso = ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: Double(p.at) / 1000))
@@ -354,7 +354,7 @@ public final class Hibernation: @unchecked Sendable {
         public var flagged_at: Int64
         public var idle_h: Double
         public var mb: Int
-        /// Premier message après le repérage (ms), nil si la session n'a pas repris.
+        /// First message after detection (ms), nil if the session has not resumed.
         public var back_at: Int64?
     }
 
@@ -371,7 +371,7 @@ public final class Hibernation: @unchecked Sendable {
         public var rows: [ReportRow]
     }
 
-    /// Bilan des passes notées (journal de l'ancien `ccsleep --auto`, puis celui du démon).
+    /// Report of the recorded passes (log of the old `ccsleep --auto`, then the daemon's).
     public func report() -> Report {
         let iso = ISO8601DateFormatter()
         var entries: [[String: Any]] = []

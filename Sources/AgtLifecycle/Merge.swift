@@ -2,21 +2,21 @@ import AgtCore
 import Foundation
 import GRDB
 
-/// Fusion de sessions sur un même sujet (feuille Doublons, `agco merge`), portée de `session-dedup/merge.py`.
+/// Merging sessions on the same topic (Duplicates sheet, `agco merge`), ported from `session-dedup/merge.py`.
 ///
-/// Les transcripts sont raccordés bout à bout, de l'activité la plus ancienne à la plus récente, dans une
-/// nouvelle session placée dans le profil et le projet du pivot, puis compactés (`claude -p --safe-mode
-/// --resume <id> /compact …`) pour que la session reprenne petite. Les sources ne sont que lues ; la mise à la
-/// corbeille des sources autres que le pivot est une étape à part, faite seulement si le raccord est complet.
-/// Le format du transcript n'est pas documenté : `run` refuse tant que `selftest` n'a pas réussi sur la
-/// version installée de Claude Code.
+/// Transcripts are chained end to end, from the oldest activity to the most recent, into a
+/// new session placed in the pivot's profile and project, then compacted (`claude -p --safe-mode
+/// --resume <id> /compact …`) so that the session resumes small. Sources are only read; trashing
+/// the sources other than the pivot is a separate step, done only if the chaining is complete.
+/// The transcript format is undocumented: `run` refuses until `selftest` has passed on the
+/// installed version of Claude Code.
 public final class SessionMerge: @unchecked Sendable {
     public typealias Entry = [String: Any]
 
-    /// À incrémenter quand la logique de fusion change : `run` redemande alors un test.
+    /// Bump when the merge logic changes: `run` then asks for a new test.
     public static let selftestRev = 1
-    /// Contexte cumulé au-delà duquel les plus grosses sources sont d'abord compactées en copie : la compaction
-    /// finale doit tenir dans la fenêtre de 1 M du modèle par défaut, avec la place du prompt et du résumé.
+    /// Cumulative context beyond which the largest sources are first compacted as copies: the final
+    /// compaction must fit in the default model's 1 M window, with room for the prompt and the summary.
     public static let limit = 850_000
     static let chainTypes: Set<String> = ["user", "assistant", "system", "attachment"]
     static let instructionsTemplate = "Cette conversation réunit plusieurs sessions Claude Code sur un même sujet%@, mises bout "
@@ -31,16 +31,16 @@ public final class SessionMerge: @unchecked Sendable {
     static let keepCodes = " Conserve tels quels tous les mots de code (format MOT-chiffre)."
 
     public let transfer: Transfer
-    /// Chemin du binaire claude réglé par l'utilisateur (`llm.claude_path`), sinon les emplacements habituels.
+    /// Path of the claude binary set by the user (`llm.claude_path`), otherwise the usual locations.
     public var claudePath: () -> String? = { nil }
-    /// Étapes d'une fusion en cours, pour l'indicateur de la feuille Doublons.
+    /// Steps of a running merge, for the Duplicates sheet indicator.
     public var onProgress: (String) -> Void = { _ in }
     let fm = FileManager.default
 
     public init(transfer: Transfer) { self.transfer = transfer }
     var db: DatabasePool { transfer.lifecycle.db }
 
-    // MARK: lecture des transcripts
+    // MARK: reading transcripts
 
     public static func load(_ path: String) -> (lines: [Entry], bad: Int) {
         guard let data = FileManager.default.contents(atPath: path) else { return ([], 0) }
@@ -55,9 +55,9 @@ public final class SessionMerge: @unchecked Sendable {
     static func uuidOf(_ o: Entry) -> String? { (o["uuid"] as? String).flatMap { $0.isEmpty ? nil : $0 } }
     static func isBoundary(_ o: Entry) -> Bool { (o["subtype"] as? String) == "compact_boundary" }
 
-    /// La conversation telle que `--resume` la charge : de la dernière entrée de la chaîne aux parents, jamais
-    /// au-dessus de la dernière borne de compaction du fichier. Claude Code commence à lire là quels que soient
-    /// les liens de parenté, donc une borne laissée au milieu coupe tout ce qui la précède.
+    /// The conversation as `--resume` loads it: from the last entry of the chain up through the parents, never
+    /// above the file's last compaction boundary. Claude Code starts reading there whatever the
+    /// parent links, so a boundary left in the middle cuts off everything before it.
     public static func activeChain(_ lines: [Entry]) -> [Entry] {
         let start = lines.lastIndex(where: isBoundary) ?? 0
         var byUUID: [String: Entry] = [:]
@@ -73,7 +73,7 @@ public final class SessionMerge: @unchecked Sendable {
         return chain.reversed()
     }
 
-    /// Texte des messages que `--resume` chargerait de ce transcript.
+    /// Text of the messages `--resume` would load from this transcript.
     public static func loadedText(_ path: String) -> String {
         activeChain(load(path).lines).map { o -> String in
             let content = (o["message"] as? Entry)?["content"]
@@ -88,9 +88,9 @@ public final class SessionMerge: @unchecked Sendable {
         public var configDir: String
         public var path: String
         public var sid: String
-        /// Sur une copie compactée : la session copiée.
+        /// On a compacted copy: the session that was copied.
         public var origin: String?
-        /// Résultats d'outils et sous-agents.
+        /// Tool results and subagents.
         public var filesDir: String
         var lines: [Entry]
         public var bad: Int
@@ -99,7 +99,7 @@ public final class SessionMerge: @unchecked Sendable {
         public var last: String?
         public var title: String
         public var prompts: Int
-        /// Tokens envoyés au dernier tour, ou gardés par une compaction postérieure.
+        /// Tokens sent on the last turn, or kept by a later compaction.
         public var context: Int?
 
         init(profile: String, configDir: String, path: String) {
@@ -135,7 +135,7 @@ public final class SessionMerge: @unchecked Sendable {
         }
 
         public var label: String {
-            "\((origin ?? sid).prefix(8)) [\(profile)]" + (origin != nil ? " (copie compactée)" : "")
+            "\((origin ?? sid).prefix(8)) [\(profile)]" + (origin != nil ? L(" (compacted copy)") : "")
         }
     }
 
@@ -168,33 +168,33 @@ public final class SessionMerge: @unchecked Sendable {
         }
     }
 
-    /// Le pivot (une copie : celle du profil demandé, sinon la plus récente), ses autres copies et toutes les
-    /// copies des autres sessions, triés par dernière activité.
+    /// The pivot (one copy: the requested profile's, otherwise the most recent), its other copies and all the
+    /// copies of the other sessions, sorted by last activity.
     func gather(pivot: String, others: [String], pivotProfile: String?) throws -> (Source, [Source], [String]) {
         var notes: [String] = []
         var pivots = try copies(pivot)
-        guard !pivots.isEmpty else { throw AgtError.notFound("aucun transcript de la session \(pivot) sur le disque") }
+        guard !pivots.isEmpty else { throw AgtError.notFound(L(format: "no transcript of session %@ on disk", pivot)) }
         if let ref = pivotProfile {
             let p = try transfer.profile(ref)
             pivots = pivots.filter { $0.configDir == p.configDir }
-            guard !pivots.isEmpty else { throw AgtError.notFound("la session \(pivot.prefix(8)) n'a pas de copie dans \(p.displayLabel)") }
+            guard !pivots.isEmpty else { throw AgtError.notFound(L(format: "session %@ has no copy in %@", String(pivot.prefix(8)), p.displayLabel)) }
         } else if pivots.count > 1 {
             pivots.sort { ($0.last ?? "") < ($1.last ?? "") }
-            notes.append("le pivot existe dans \(pivots.count) profils : copie de \(pivots.last!.profile) retenue (la plus récente)")
+            notes.append(L(format: "the pivot exists in %lld profiles: copy from %@ kept (the most recent)", pivots.count, pivots.last!.profile))
         }
         let chosen = pivots.last!
         var sources = [chosen], paths: Set<String> = [chosen.path]
-        // Les autres copies du pivot entrent aussi : une copie divergée dans l'autre profil est une partie du sujet,
-        // et l'app montre une session, pas une copie.
+        // The pivot's other copies are included too: a copy that diverged in the other profile is part of the topic,
+        // and the app shows a session, not a copy.
         for id in [pivot] + others {
             let cs = try copies(id)
-            guard !cs.isEmpty else { throw AgtError.notFound("aucun transcript de la session \(id) sur le disque") }
+            guard !cs.isEmpty else { throw AgtError.notFound(L(format: "no transcript of session %@ on disk", id)) }
             for c in cs where !paths.contains(c.path) {
                 paths.insert(c.path)
                 sources.append(c)
             }
         }
-        guard sources.count >= 2 else { throw AgtError.invalid("il faut au moins deux sessions à fusionner") }
+        guard sources.count >= 2 else { throw AgtError.invalid(L("at least two sessions are needed to merge")) }
         return (chosen, sources.sorted { ($0.last ?? "") < ($1.last ?? "") }, notes)
     }
 
@@ -202,14 +202,14 @@ public final class SessionMerge: @unchecked Sendable {
         var out: [String] = []
         let live = Set(transfer.lifecycle.live.refreshNow().map(\.entry.sessionId))
         for s in ordered where live.contains(s.origin ?? s.sid) {
-            out.append("\(s.label) est ouverte (process claude vivant) : l'endormir ou la fermer d'abord")
+            out.append(L(format: "%@ is open (live claude process): put it to sleep or close it first", s.label))
         }
         var isDir: ObjCBool = false
         if let cwd = pivot.cwd, fm.fileExists(atPath: cwd, isDirectory: &isDir), isDir.boolValue {
             let project = ((pivot.path as NSString).deletingLastPathComponent as NSString).lastPathComponent
-            if Transfer.slug(cwd) != project { out.append("le dossier du pivot (\(cwd)) ne correspond pas à son projet (\(project))") }
+            if Transfer.slug(cwd) != project { out.append(L(format: "the pivot folder (%@) does not match its project (%@)", cwd, project)) }
         } else {
-            out.append("dossier du pivot introuvable : \(pivot.cwd ?? "inconnu")")
+            out.append(L(format: "pivot folder not found: %@", pivot.cwd ?? L("unknown")))
         }
         return out
     }
@@ -218,10 +218,10 @@ public final class SessionMerge: @unchecked Sendable {
 
     static func newUUID() -> String { UUID().uuidString.lowercased() }
 
-    /// Change une borne de compaction en messages ordinaires accrochés à `prevLeaf`. Sous une vraie borne, le
-    /// chargeur ignore tout ce qui la précède : une borne au milieu de la chaîne fusionnée couperait les
-    /// sessions antérieures. Le résumé devient un message utilisateur ordinaire, suivi de clones (nouveaux uuid)
-    /// des messages que la compaction avait gardés tels quels. Rend (uuid du résumé, clones).
+    /// Turns a compaction boundary into ordinary messages attached to `prevLeaf`. Under a real boundary, the
+    /// loader ignores everything before it: a boundary in the middle of the merged chain would cut off the
+    /// earlier sessions. The summary becomes an ordinary user message, followed by clones (new uuids)
+    /// of the messages the compaction had kept as is. Returns (summary uuid, clones).
     static func unbound(_ lines: inout [Entry], boundary: Entry, prevLeaf: String) throws -> (String, [Entry]) {
         var index: [String: Int] = [:]
         for (i, o) in lines.enumerated() { if let u = uuidOf(o) { index[u] = i } }
@@ -230,15 +230,15 @@ public final class SessionMerge: @unchecked Sendable {
         guard let si = (kept["anchorUuid"] as? String).flatMap({ index[$0] })
             ?? lines.firstIndex(where: { ($0["parentUuid"] as? String) == buuid && ($0["isCompactSummary"] as? Bool) == true }),
             let summaryID = uuidOf(lines[si]) else {
-            throw AgtError.refused("borne de compaction sans résumé : format de transcript inattendu")
+            throw AgtError.refused(L("compaction boundary without a summary: unexpected transcript format"))
         }
         let children = lines.indices.filter { (lines[$0]["parentUuid"] as? String) == summaryID }
         lines[si]["parentUuid"] = prevLeaf
         lines[si].removeValue(forKey: "isCompactSummary")
         lines[si].removeValue(forKey: "isVisibleInTranscriptOnly")
 
-        // Messages gardés : de la queue à la tête par les parents ; si la tête n'est pas un ancêtre de la queue,
-        // on les laisse de côté plutôt que de deviner.
+        // Kept messages: from tail to head through the parents; if the head is not an ancestor of the tail,
+        // leave them out rather than guess.
         var segment: [Entry] = [], u = kept["tailUuid"] as? String, reachedHead = false
         while let cur = u, let i = index[cur], segment.count <= index.count {
             segment.append(lines[i])
@@ -263,9 +263,9 @@ public final class SessionMerge: @unchecked Sendable {
         return (summaryID, clones)
     }
 
-    /// Entrées fusionnées : les messages nouveaux de chaque source accrochés au dernier de la précédente. Un
-    /// message déjà pris d'une source antérieure (même uuid : copie dans l'autre profil, fork) n'est écrit
-    /// qu'une fois. Rend (entrées, notes, [(source, uuid de son dernier message)]).
+    /// Merged entries: the new messages of each source attached to the last one of the previous source. A
+    /// message already taken from an earlier source (same uuid: copy in the other profile, fork) is written
+    /// only once. Returns (entries, notes, [(source, uuid of its last message)]).
     static func splice(_ sources: [Source], newID: String) throws -> ([Entry], [String], [(String, String)]) {
         var out: [Entry] = [], seen = Set<String>(), notes: [String] = [], leaves: [(String, String)] = []
         var prevLeaf: String?
@@ -274,7 +274,7 @@ public final class SessionMerge: @unchecked Sendable {
             let chain = activeChain(lines)
             let fresh = chain.filter { uuidOf($0).map { !seen.contains($0) } ?? false }
             guard let root = fresh.first, let rootID = uuidOf(root), let leaf = chain.last.flatMap(uuidOf) else {
-                notes.append("\(src.label) n'apporte aucun message nouveau : déjà contenue dans les précédentes")
+                notes.append(L(format: "%@ adds no new message: already contained in the previous ones", src.label))
                 continue
             }
             var drop = Set<String>(), after: [String: [Entry]] = [:]
@@ -284,8 +284,8 @@ public final class SessionMerge: @unchecked Sendable {
                     let (summary, clones) = try unbound(&lines, boundary: root, prevLeaf: prevLeaf)
                     drop.insert(rootID)
                     after[summary] = clones
-                    notes.append("\(src.label) : borne de compaction retirée, son résumé devient un message ordinaire "
-                                 + "(\(clones.count) message(s) conservé(s) recopié(s))")
+                    notes.append(L(format: "%@: compaction boundary removed, its summary becomes an ordinary message (%lld kept message(s) copied again)",
+                                   src.label, clones.count))
                 } else if let i = lines.firstIndex(where: { uuidOf($0) == rootID }) {
                     lines[i]["parentUuid"] = prevLeaf
                 }
@@ -293,7 +293,7 @@ public final class SessionMerge: @unchecked Sendable {
             for var o in lines {
                 let u = uuidOf(o)
                 if let u, seen.contains(u) || drop.contains(u) { continue }
-                // Une borne morte d'une source postérieure deviendrait la dernière du fichier.
+                // A dead boundary from a later source would become the last one in the file.
                 if later, isBoundary(o) { continue }
                 if later, (o["isCompactSummary"] as? Bool) == true {
                     o.removeValue(forKey: "isCompactSummary")
@@ -311,8 +311,8 @@ public final class SessionMerge: @unchecked Sendable {
         return (out, notes, leaves)
     }
 
-    /// Recopie le dossier de chaque source (résultats d'outils, sous-agents) dans celui de la nouvelle session ;
-    /// rend les préfixes ancien → nouveau à réécrire dans le transcript, qui cite ces fichiers par leur chemin.
+    /// Copies the folder of each source (tool results, subagents) into the new session's folder;
+    /// returns the old → new prefixes to rewrite in the transcript, which refers to those files by path.
     func carryFiles(_ sources: [Source], to destDir: String) throws -> ([(String, String)], [String]) {
         var rewrite: [(String, String)] = [], notes: [String] = []
         for src in sources {
@@ -326,7 +326,7 @@ public final class SessionMerge: @unchecked Sendable {
                     guard fm.fileExists(atPath: from, isDirectory: &d), !d.boolValue, (rel as NSString).lastPathComponent != "custom-title.json" else { continue }
                     let target = (destDir as NSString).appendingPathComponent(rel)
                     if fm.fileExists(atPath: target) {
-                        notes.append("\(src.label) : \(rel) existe déjà, non recopié")
+                        notes.append(L(format: "%@: %@ already exists, not copied again", src.label, rel))
                         continue
                     }
                     try fm.createDirectory(atPath: (target as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
@@ -344,14 +344,14 @@ public final class SessionMerge: @unchecked Sendable {
 
     static func writeExclusive(_ path: String, _ text: String) throws {
         let fd = open(path, O_WRONLY | O_CREAT | O_EXCL, 0o600)
-        guard fd >= 0 else { throw AgtError.refused("impossible de créer \(path) : \(String(cString: strerror(errno)))") }
+        guard fd >= 0 else { throw AgtError.refused(L(format: "cannot create %@: %@", path, String(cString: strerror(errno)))) }
         let h = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
         try h.write(contentsOf: Data(text.utf8))
         try h.close()
     }
 
-    /// Écrit la session fusionnée. Rend (id, transcript, notes, sources dont le dernier message n'est pas sur la
-    /// chaîne que `--resume` chargera : un raccord cassé).
+    /// Writes the merged session. Returns (id, transcript, notes, sources whose last message is not on the
+    /// chain `--resume` will load: a broken link).
     func write(pivot: Source, ordered: [Source], name: String?) throws -> (String, String, [String], [String]) {
         let newID = Self.newUUID()
         let dest = ((pivot.path as NSString).deletingLastPathComponent as NSString).appendingPathComponent("\(newID).jsonl")
@@ -379,8 +379,8 @@ public final class SessionMerge: @unchecked Sendable {
 
     // MARK: claude headless
 
-    /// `claude -p` hors de cette session, en mode sûr : aucun hook (journal Notion, boîte du bus), aucun serveur
-    /// MCP, aucun CLAUDE.md.
+    /// `claude -p` outside this session, in safe mode: no hooks (Notion log, bus inbox), no MCP
+    /// servers, no CLAUDE.md.
     func claude(_ args: [String], cwd: String, configDir: String, timeout: TimeInterval) throws -> ClaudeCLI.Output {
         try ClaudeCLI.run(["-p", "--safe-mode", "--strict-mcp-config"] + args, cwd: cwd, configDir: configDir,
                           timeout: timeout, binary: claudePath())
@@ -391,7 +391,7 @@ public final class SessionMerge: @unchecked Sendable {
         return t.count > n ? String(t.prefix(n)) + "…" : t
     }
 
-    /// `/compact` en mode headless. Rend (compactée, instantanés de prompt système écrits après, erreur).
+    /// `/compact` in headless mode. Returns (compacted, system prompt snapshots written afterwards, error).
     func compact(id: String, dest: String, cwd: String, configDir: String, instructions: String, model: String? = nil) throws -> (Bool, Int, String) {
         let before = Self.load(dest).lines.filter(Self.isBoundary).count
         let r = try claude(["--resume", id] + (model.map { ["--model", $0] } ?? []) + ["/compact \(instructions)".trimmingCharacters(in: .whitespaces)],
@@ -405,14 +405,14 @@ public final class SessionMerge: @unchecked Sendable {
         return (true, snapshots, "")
     }
 
-    /// Reprend sans rien écrire (`--no-session-persistence`) et pose une question.
+    /// Resumes without writing anything (`--no-session-persistence`) and asks a question.
     func ask(id: String, dest: String, cwd: String, configDir: String, question: String, model: String) throws -> (String, Bool) {
         func stamp() -> [String] {
             let a = (try? fm.attributesOfItem(atPath: dest)) ?? [:]
             return ["\(a[.size] ?? 0)", "\((a[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0)"]
         }
         let before = stamp()
-        // --tools prend plusieurs valeurs : il ne doit pas précéder la question, qu'il avalerait.
+        // --tools takes several values: it must not come before the question, which it would swallow.
         let r = try claude(["--tools", "", "--model", model, "--no-session-persistence", "--resume", id, question],
                            cwd: cwd, configDir: configDir, timeout: 900)
         let out = r.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -427,8 +427,8 @@ public final class SessionMerge: @unchecked Sendable {
         }
     }
 
-    /// Compacte une copie de `src` (nouvel id, même projet) pour que la fusion tienne dans la fenêtre ; `src`
-    /// n'est pas touchée. La copie pointe toujours vers le dossier de `src` pour ses résultats d'outils.
+    /// Compacts a copy of `src` (new id, same project) so that the merge fits in the window; `src`
+    /// is left untouched. The copy still points to `src`'s folder for its tool results.
     func precompact(_ src: Source, model: String? = nil, instructions: String = "") throws -> Source {
         let copyID = Self.newUUID()
         let copyPath = ((src.path as NSString).deletingLastPathComponent as NSString).appendingPathComponent("\(copyID).jsonl")
@@ -438,13 +438,13 @@ public final class SessionMerge: @unchecked Sendable {
             text += try Self.serialize(o) + "\n"
         }
         try Self.writeExclusive(copyPath, text)
-        // La copie tourne sous son propre id, que le résumé citerait sinon comme une session.
+        // The copy runs under its own id, which the summary would otherwise cite as a session.
         let origin = "Cette conversation est la session \(src.sid) : désigne-la toujours par cet identifiant."
         let (done, _, err) = try compact(id: copyID, dest: copyPath, cwd: src.cwd ?? NSHomeDirectory(), configDir: src.configDir,
                                          instructions: "\(instructions) \(origin)".trimmingCharacters(in: .whitespaces), model: model)
         guard done else {
             discard([copyPath])
-            throw AgtError.refused("la compaction d'une copie de \(src.label) a échoué : \(err)")
+            throw AgtError.refused(L(format: "compacting a copy of %@ failed: %@", src.label, err))
         }
         var copy = Source(profile: src.profile, configDir: src.configDir, path: copyPath)
         copy.origin = src.sid
@@ -455,11 +455,11 @@ public final class SessionMerge: @unchecked Sendable {
 
     static func cumulative(_ s: [Source]) -> Int { s.reduce(0) { $0 + ($1.context ?? 0) } }
 
-    /// Remplace les plus grosses sources par des copies compactées jusqu'à ce que le contexte cumulé tienne.
+    /// Replaces the largest sources with compacted copies until the cumulative context fits.
     func shrink(_ ordered: inout [Source], limit: Int, copies: inout [Source], model: String? = nil, instructions: String = "") throws {
         for src in ordered.sorted(by: { ($0.context ?? 0) > ($1.context ?? 0) }) {
             if Self.cumulative(ordered) <= limit { return }
-            onProgress("compaction préalable d'une copie de \(src.label) (\((src.context ?? 0) / 1000) k)")
+            onProgress(L(format: "compacting a copy of %@ beforehand (%lld k)", src.label, (src.context ?? 0) / 1000))
             let copy = try precompact(src, model: model, instructions: instructions)
             copies.append(copy)
             if let i = ordered.firstIndex(where: { $0.path == src.path }) { ordered[i] = copy }
@@ -492,7 +492,7 @@ public final class SessionMerge: @unchecked Sendable {
         public var notes: [String]
         public var claude_version: String
         public var selftest_ok: Bool
-        /// Sessions mises à la corbeille par « Fusionner » (toutes les copies), le pivot n'en fait jamais partie.
+        /// Sessions trashed by "Fusionner" (all copies); the pivot is never one of them.
         public var to_trash: [String]
     }
 
@@ -535,54 +535,54 @@ public final class SessionMerge: @unchecked Sendable {
         public init() {}
     }
 
-    /// Fusionne. Si `trash`, met à la corbeille les sessions autres que le pivot une fois le raccord vérifié (et
-    /// la compaction faite quand elle est demandée). La session fusionnée reste en place si une étape échoue.
+    /// Merges. If `trash`, trashes the sessions other than the pivot once the chaining is verified (and
+    /// the compaction done when requested). The merged session stays in place if a step fails.
     public func run(pivot pivotID: String, others: [String], options o: Options) throws -> Result {
         let version = ClaudeCLI.version(binary: claudePath())
         guard selftestOK(version) else {
-            throw AgtError.refused("le test de format n'a pas été passé sur Claude Code \(version) : lancer `agco merge --selftest`")
+            throw AgtError.refused(L(format: "the format test has not been passed on Claude Code %@: run `agco merge --selftest`", version))
         }
         var (pivot, ordered, notes) = try gather(pivot: pivotID, others: others, pivotProfile: o.pivotProfile)
         let blockers = problems(pivot: pivot, ordered: ordered)
-        guard blockers.isEmpty else { throw AgtError.refused("fusion refusée : " + blockers.joined(separator: " ; ")) }
+        guard blockers.isEmpty else { throw AgtError.refused(L(format: "merge refused: %@", blockers.joined(separator: L("; ")))) }
         var copies: [Source] = []
         defer { discard(copies.map(\.path)) }
         if o.compact, Self.cumulative(ordered) > Self.limit {
             try shrink(&ordered, limit: Self.limit, copies: &copies)
             if Self.cumulative(ordered) > Self.limit {
-                throw AgtError.refused("même compactées, les sources dépassent ~\(Self.limit / 1000) k tokens : fusionner en deux fois")
+                throw AgtError.refused(L(format: "even compacted, the sources exceed ~%lld k tokens: merge in two passes", Self.limit / 1000))
             }
         }
-        onProgress("raccord des transcripts")
+        onProgress(L("joining the transcripts"))
         let (newID, dest, writeNotes, lost) = try write(pivot: pivot, ordered: ordered, name: o.name)
         notes += writeNotes
         transfer.rescan()
         guard lost.isEmpty else {
-            throw AgtError.refused("raccord incomplet : \(lost.joined(separator: ", ")) hors de la chaîne chargée par --resume. "
-                                   + "Session laissée pour inspection, sources intactes : \(dest)")
+            throw AgtError.refused(L(format: "incomplete join: %@ outside the chain loaded by --resume. Session left for inspection, sources untouched: %@",
+                                     lost.joined(separator: ", "), dest))
         }
         let cwd = pivot.cwd ?? NSHomeDirectory()
         var result = Result(session: newID, transcript: dest, notes: notes, compacted: false, snapshots: 0, verification: nil,
                             verification_wrote: false, resume_command: Queries.resumeCommand(sessionID: newID, configDir: pivot.configDir, cwd: cwd),
                             trashed: [])
         if o.compact {
-            onProgress("compaction (tout le contexte fusionné part une fois au modèle)")
+            onProgress(L("compaction (the whole merged context goes to the model once)"))
             let topic = o.name.map { " (\($0))" } ?? ""
             let instructions = o.instructions ?? String(format: Self.instructionsTemplate, topic)
             let (done, snapshots, err) = try compact(id: newID, dest: dest, cwd: cwd, configDir: pivot.configDir, instructions: instructions)
             guard done else {
-                throw AgtError.refused("la compaction a échoué ; la session fusionnée \(newID.prefix(8)) existe mais n'est pas compactée, sources intactes : \(err)")
+                throw AgtError.refused(L(format: "compaction failed; the merged session %@ exists but is not compacted, sources untouched: %@", String(newID.prefix(8)), err))
             }
             result.compacted = true
             result.snapshots = snapshots
-            onProgress("vérification (haiku, reprise sans écriture)")
+            onProgress(L("verification (haiku, resume without writing)"))
             let (answer, unchanged) = try ask(id: newID, dest: dest, cwd: cwd, configDir: pivot.configDir, question: Self.verifyQuestion, model: "haiku")
             result.verification = answer
             result.verification_wrote = !unchanged
         }
         if o.trash {
             for id in Set(ordered.map { $0.origin ?? $0.sid }).subtracting([pivot.sid]).sorted() {
-                onProgress("corbeille : \(id.prefix(8))")
+                onProgress(L(format: "trash: %@", String(id.prefix(8))))
                 _ = try transfer.delete(id)
                 result.trashed.append(id)
             }
@@ -592,7 +592,7 @@ public final class SessionMerge: @unchecked Sendable {
         return result
     }
 
-    // MARK: test de format
+    // MARK: format test
 
     static func selftestKey(_ version: String) -> String { "\(version) (rev \(selftestRev))" }
 
@@ -615,10 +615,10 @@ public final class SessionMerge: @unchecked Sendable {
         public var checks: [Check]
     }
 
-    /// Reconstruit, sur des sessions haiku jetables, chaque cas dont la fusion dépend (bornes de compaction,
-    /// historique partagé entre deux copies, copies compactées au préalable), puis vérifie que la session
-    /// fusionnée connaît les six mots de code avant et après compaction. Les sessions vivent sous `llm-runs/`,
-    /// que l'ingesteur ignore, et partent à la corbeille à la fin.
+    /// Rebuilds, on throwaway haiku sessions, each case the merge depends on (compaction boundaries,
+    /// history shared between two copies, copies compacted beforehand), then checks that the merged
+    /// session knows the six code words before and after compaction. The sessions live under `llm-runs/`,
+    /// which the ingester ignores, and go to the trash at the end.
     public func selftest(profile ref: String, workRoot: URL) throws -> SelftestResult {
         let profile = try transfer.profile(ref)
         let configDir = profile.configDir
@@ -632,7 +632,7 @@ public final class SessionMerge: @unchecked Sendable {
 
         func turn(_ extra: [String], _ prompt: String, model: String = "haiku") throws {
             let r = try claude(["--model", model, "--tools", ""] + extra + [prompt], cwd: workPath, configDir: configDir, timeout: 300)
-            guard r.status == 0 else { throw AgtError.refused("claude a échoué (\(r.status)) : \(Self.clip(r.stderr.isEmpty ? r.stdout : r.stderr, 300))") }
+            guard r.status == 0 else { throw AgtError.refused(L(format: "claude failed (%@): %@", "\(r.status)", Self.clip(r.stderr.isEmpty ? r.stdout : r.stderr, 300))) }
         }
         func start(_ code: String) throws -> String {
             let sid = Self.newUUID()
@@ -640,26 +640,26 @@ public final class SessionMerge: @unchecked Sendable {
             return sid
         }
         func add(_ sid: String, _ code: String) throws { try turn(["--resume", sid], "Autre mot de code : \(code). Réponds seulement : OK.") }
-        // Sonnet et une consigne explicite : un résumé haiku par défaut perd parfois les codes, et le test jugerait
-        // alors la fusion sur des sources qui les ont déjà perdus.
+        // Sonnet and an explicit instruction: a default haiku summary sometimes loses the codes, and the test would
+        // then judge the merge on sources that already lost them.
         func compactSource(_ sid: String) throws { try turn(["--resume", sid], "/compact" + Self.keepCodes, model: "sonnet") }
         func missing(_ text: String, _ list: [String] = codes) -> [String] { list.filter { !text.contains($0) } }
         func detail(_ m: [String], _ answer: String = "") -> String {
-            m.isEmpty ? "" : "manquants : \(m.joined(separator: ", "))" + (answer.isEmpty ? "" : " — réponse : \(Self.clip(answer, 200))")
+            m.isEmpty ? "" : L(format: "missing: %@", m.joined(separator: ", ")) + (answer.isEmpty ? "" : L(format: " — answer: %@", Self.clip(answer, 200)))
         }
         func path(_ sid: String) -> String { (project as NSString).appendingPathComponent("\(sid).jsonl") }
         func source(_ sid: String) -> Source { Source(profile: profile.displayLabel, configDir: configDir, path: path(sid)) }
 
         do {
-            onProgress("sessions jetables (haiku, mode sûr)")
+            onProgress(L("throwaway sessions (haiku, safe mode)"))
             let p1 = try start("ALPHA-7")
             try add(p1, "BRAVO-3")
             try compactSource(p1)
             let p2 = try start("CHARLIE-5")
             try add(p2, "DELTA-9")
             try compactSource(p2)
-            // p3 : p2 copiée sous un autre id puis prolongée, comme une session transférée dans l'autre profil qui
-            // a continué des deux côtés ; elle partage les messages de p2 jusqu'à la copie.
+            // p3: p2 copied under another id then extended, like a session transferred to the other profile that
+            // went on on both sides; it shares p2's messages up to the copy.
             let p3 = Self.newUUID()
             var text = ""
             for var o in Self.load(path(p2)).lines {
@@ -672,13 +672,13 @@ public final class SessionMerge: @unchecked Sendable {
             for (sid, list) in [(p1, Array(codes[0..<2])), (p2, Array(codes[2..<4])), (p3, Array(codes[2..<5]))] {
                 let compacted = Self.load(path(sid)).lines.contains(where: Self.isBoundary)
                 let m = missing(Self.loadedText(path(sid)), list)
-                checks.append(Check(label: "préparation : \(sid.prefix(8)) compactée, chargée avec \(list.joined(separator: ", "))",
+                checks.append(Check(label: L(format: "preparation: %@ compacted, loaded with %@", String(sid.prefix(8)), list.joined(separator: ", ")),
                                     ok: compacted && m.isEmpty, detail: detail(m)))
             }
-            // Le contrôle de la chaîne est le déterministe ; les questions vérifient que Claude Code la charge bien.
-            // Sonnet, pas haiku : haiku oublie les codes qu'il ne trouve que dans des résumés.
+            // The chain check is the deterministic one; the questions verify that Claude Code actually loads it.
+            // Sonnet, not haiku: haiku forgets the codes it only finds in summaries.
             let instructions = String(format: Self.instructionsTemplate, " (test)") + Self.keepCodes
-            for (label, pre) in [("fusion directe", false), ("copies compactées au préalable", true)] {
+            for (label, pre) in [(L("direct merge"), false), (L("copies compacted beforehand"), true)] {
                 onProgress(label)
                 let pivot = source(p2)
                 var ordered = [source(p1), pivot, source(p3)].sorted { ($0.last ?? "") < ($1.last ?? "") }
@@ -687,21 +687,21 @@ public final class SessionMerge: @unchecked Sendable {
                 if pre { try shrink(&ordered, limit: 0, copies: &copies, model: "sonnet", instructions: Self.keepCodes.trimmingCharacters(in: .whitespaces)) }
                 let (newID, dest, _, lost) = try write(pivot: pivot, ordered: ordered, name: "selftest \(label)")
                 var m = missing(Self.loadedText(dest))
-                checks.append(Check(label: "\(label) : chaîne chargée complète", ok: m.isEmpty && lost.isEmpty,
-                                    detail: detail(m).isEmpty ? (lost.isEmpty ? "" : "hors chaîne : \(lost.joined(separator: ", "))") : detail(m)))
+                checks.append(Check(label: L(format: "%@: loaded chain complete", label), ok: m.isEmpty && lost.isEmpty,
+                                    detail: detail(m).isEmpty ? (lost.isEmpty ? "" : L(format: "outside the chain: %@", lost.joined(separator: ", "))) : detail(m)))
                 var (answer, unchanged) = try ask(id: newID, dest: dest, cwd: workPath, configDir: configDir, question: Self.selftestQuestion, model: "sonnet")
                 m = missing(answer)
-                checks.append(Check(label: "\(label) : reprise par Claude Code", ok: m.isEmpty, detail: detail(m, answer)))
-                checks.append(Check(label: "\(label) : reprise sans écriture", ok: unchanged, detail: ""))
+                checks.append(Check(label: L(format: "%@: resumed by Claude Code", label), ok: m.isEmpty, detail: detail(m, answer)))
+                checks.append(Check(label: L(format: "%@: resume without writing", label), ok: unchanged, detail: ""))
                 let (done, snapshots, err) = try compact(id: newID, dest: dest, cwd: workPath, configDir: configDir, instructions: instructions, model: "sonnet")
-                checks.append(Check(label: "\(label) : compaction, sans instantané de prompt système", ok: done && snapshots == 0,
-                                    detail: err.isEmpty ? (snapshots > 0 ? "\(snapshots) instantané(s)" : "") : err))
+                checks.append(Check(label: L(format: "%@: compaction, without system prompt snapshot", label), ok: done && snapshots == 0,
+                                    detail: err.isEmpty ? (snapshots > 0 ? L(format: "%lld snapshot(s)", snapshots) : "") : err))
                 (answer, _) = try ask(id: newID, dest: dest, cwd: workPath, configDir: configDir, question: Self.selftestQuestion, model: "sonnet")
                 m = missing(answer)
-                checks.append(Check(label: "\(label) : après compaction", ok: m.isEmpty, detail: detail(m, answer)))
+                checks.append(Check(label: L(format: "%@: after compaction", label), ok: m.isEmpty, detail: detail(m, answer)))
             }
         } catch {
-            checks.append(Check(label: "exécution", ok: false, detail: "\(error)"))
+            checks.append(Check(label: L("run"), ok: false, detail: "\(error)"))
         }
         for p in [project, work.path] where fm.fileExists(atPath: p) {
             try? fm.trashItem(at: URL(fileURLWithPath: p), resultingItemURL: nil)

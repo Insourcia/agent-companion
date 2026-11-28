@@ -1,9 +1,9 @@
 import AgtCore
 import Foundation
 
-/// Pont des serveurs MCP partagés : une copie de chaque serveur stdio retenu, exposée à toutes les sessions sur
-/// `http://127.0.0.1:<port>/<serveur>/mcp`. Seuls les serveurs passés à `setServers` sont servis (liste
-/// d'autorisation, vide par défaut) ; toute autre adresse répond 404.
+/// Bridge for shared MCP servers: one copy of each selected stdio server, exposed to all sessions at
+/// `http://127.0.0.1:<port>/<server>/mcp`. Only the servers passed to `setServers` are served (allow
+/// list, empty by default); any other address answers 404.
 public final class MCPBridge: @unchecked Sendable {
     public let tuning: MCPTuning
     private let path: String
@@ -12,10 +12,10 @@ public final class MCPBridge: @unchecked Sendable {
     private var http: MCPHTTPServer!
     private var sweepTimer: DispatchSourceTimer?
 
-    /// Nom du fichier de la clé dans le dossier de support : le démon l'écrit, le relais la lit.
+    /// Name of the key file in the support folder: the daemon writes it, the relay reads it.
     public static let keyFileName = "mcp-bridge.key"
 
-    /// `keyFile` : clé qui signe les identifiants de session, gardée d'un lancement du démon à l'autre.
+    /// `keyFile`: key that signs the session ids, kept from one daemon launch to the next.
     public init(port: UInt16, keyFile: URL, path: String = MCPSpecReader.defaultPath(), tuning: MCPTuning = MCPTuning()) throws {
         self.path = path
         self.tuning = tuning
@@ -29,7 +29,7 @@ public final class MCPBridge: @unchecked Sendable {
         "http://127.0.0.1:\(port)/\(name.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? name)/mcp"
     }
 
-    /// Délai des commentaires SSE de maintien (réduit dans les tests).
+    /// Interval of the SSE keep-alive comments (shortened in tests).
     public var keepAlive: Double {
         get { http.keepAlive }
         set { http.keepAlive = newValue }
@@ -55,8 +55,8 @@ public final class MCPBridge: @unchecked Sendable {
         for h in all { h.sweep(now: now) }
     }
 
-    /// Serveurs servis. Un serveur retiré, ou dont la déclaration change, est arrêté avec ses sessions ; celles-ci
-    /// reçoivent ensuite un 404 et Claude Code se réinitialise (sur le nouveau serveur, ou constate sa disparition).
+    /// Served servers. A server that is removed, or whose declaration changes, is stopped along with its sessions;
+    /// those then get a 404 and Claude Code reinitializes (on the new server, or notices it is gone).
     public func setServers(_ specs: [MCPServerSpec]) {
         lock.lock()
         var removed: [MCPHub] = []

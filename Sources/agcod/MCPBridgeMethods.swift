@@ -2,16 +2,16 @@ import AgtCore
 import AgtMCPBridge
 import Foundation
 
-/// Pont des serveurs MCP partagés, sur demande seulement : sans réglage `mcp_bridge`, rien n'écoute.
-/// Réglage : `{"port": 4251, "config_file": "~/.claude/mcp-shared.json", "shared": ["tavily"]}`. `shared` est la
-/// liste des serveurs servis, vide par défaut. Déclarations lues dans `config_file`, sinon dans
-/// `~/.claude/mcp-shared.json` s'il existe, sinon dans la portée utilisateur des profils Claude Code.
+/// Bridge for shared MCP servers, on request only: without the `mcp_bridge` setting, nothing listens.
+/// Setting: `{"port": 4251, "config_file": "~/.claude/mcp-shared.json", "shared": ["tavily"]}`. `shared` is the
+/// list of served servers, empty by default. Declarations read from `config_file`, otherwise from
+/// `~/.claude/mcp-shared.json` if it exists, otherwise from the user scope of the Claude Code profiles.
 extension Services {
     nonisolated(unsafe) static var mcpBridge: MCPBridge?
     nonisolated(unsafe) private static var mcpBridgeState = MCPBridgeState()
-    /// Dernière synchronisation des profils après une bascule (`claude-mcp-sync`).
+    /// Last profile sync after a switch (`claude-mcp-sync`).
     nonisolated(unsafe) private static var mcpSync: JSONValue = .null
-    /// Écritures dans les profils, une à la fois, dans l'ordre des demandes.
+    /// Writes to the profiles, one at a time, in request order.
     private static let mcpSyncQueue = DispatchQueue(label: "agcod.mcp.sync")
     nonisolated(unsafe) private static var mcpSyncPending = 0
     nonisolated(unsafe) private static var mcpScriptQueued = false
@@ -26,7 +26,7 @@ extension Services {
         var port: Int?
         var config_file: String?
         var shared: [String]?
-        /// `false` : pont coupé, la liste des serveurs partagés est gardée pour la prochaine activation.
+        /// `false`: bridge turned off, the list of shared servers is kept for the next activation.
         var enabled: Bool?
 
         var isOn: Bool { enabled ?? true }
@@ -34,11 +34,11 @@ extension Services {
         var resolvedFile: String { ((config_file ?? Services.mcpBridgeDefaultFile) as NSString).expandingTildeInPath }
     }
 
-    /// D'où viennent les déclarations des serveurs.
+    /// Where the server declarations come from.
     enum MCPDeclSource {
-        /// Un fichier `{"mcpServers": …}` modifié en place (puis recopié dans les profils par `claude-mcp-sync`).
+        /// A `{"mcpServers": …}` file edited in place (then copied into the profiles by `claude-mcp-sync`).
         case file(String)
-        /// La portée utilisateur de chaque profil Claude Code (`.claude.json`), modifiée par `claude mcp`.
+        /// The user scope of each Claude Code profile (`.claude.json`), edited by `claude mcp`.
         case profiles([(label: String, configDir: String, file: URL)])
     }
 
@@ -50,8 +50,8 @@ extension Services {
             .filter { FileManager.default.fileExists(atPath: $0.file.path) })
     }
 
-    /// Serveurs stdio déclarés ; d'un profil à l'autre, la première déclaration d'un nom fait foi (une session dont
-    /// la déclaration diffère passe par sa propre copie : l'empreinte ne correspond pas).
+    /// Declared stdio servers; across profiles, the first declaration of a name wins (a session whose declaration
+    /// differs goes through its own copy: the fingerprint does not match).
     static func readSpecs(_ src: MCPDeclSource) throws -> [MCPServerSpec] {
         switch src {
         case .file(let f): return try MCPSpecReader.read(URL(fileURLWithPath: f))
@@ -64,7 +64,7 @@ extension Services {
         }
     }
 
-    /// Serveurs dont la déclaration passe par le relais (dans chaque profil qui le déclare, pour les profils).
+    /// Servers whose declaration goes through the relay (in each profile declaring it, for the profiles).
     static func relayedNames(_ src: MCPDeclSource) -> [String] {
         switch src {
         case .file(let f): return MCPDeclarationFile.relayed(URL(fileURLWithPath: f))
@@ -79,10 +79,10 @@ extension Services {
         }
     }
 
-    /// Dernière application du réglage, rendue par `mcp.bridge.status`.
+    /// Last application of the setting, returned by `mcp.bridge.status`.
     struct MCPBridgeState {
         var setting: MCPBridgeSetting?
-        /// Réglage enregistré, même coupé : sa liste de serveurs reste affichée.
+        /// Saved setting, even when turned off: its list of servers stays displayed.
         var stored: MCPBridgeSetting?
         var available: [String] = []
         var missing: [String] = []
@@ -94,8 +94,8 @@ extension Services {
         registerMCPBridgeMethods(d)
     }
 
-    /// Met le pont en accord avec le réglage : démarré, relancé si le port change, arrêté si le réglage disparaît.
-    /// Le fichier de déclarations est relu à chaque appel ; un serveur dont la déclaration a changé est relancé.
+    /// Brings the bridge in line with the setting: started, restarted if the port changes, stopped if the setting
+    /// goes away. The declarations file is reread on each call; a server whose declaration changed is restarted.
     @discardableResult
     static func applyMCPBridge(_ d: Daemon) -> MCPBridgeState {
         mcpBridgeLock.lock(); defer { mcpBridgeLock.unlock() }
@@ -103,7 +103,7 @@ extension Services {
         var st = MCPBridgeState(setting: stored?.isOn == true ? stored : nil, stored: stored)
         defer { mcpBridgeState = st }
         guard let setting = st.setting else {
-            // Pont coupé : la liste des serveurs déclarés reste lisible pour l'écran Outils.
+            // Bridge turned off: the list of declared servers stays readable for the Tools screen.
             st.available = ((try? readSpecs(mcpSource(d, stored))) ?? []).map(\.name)
             if let b = mcpBridge {
                 b.stop()
@@ -113,7 +113,7 @@ extension Services {
             return st
         }
         guard (1...65535).contains(setting.resolvedPort) else {
-            st.error = "port \(setting.resolvedPort) hors de 1-65535"
+            st.error = L(format: "port %@ outside 1-65535", "\(setting.resolvedPort)")
             return st
         }
         if let b = mcpBridge, Int(b.port) != setting.resolvedPort {
@@ -126,7 +126,7 @@ extension Services {
                 try b.start()
                 mcpBridge = b
             } catch {
-                st.error = "démarrage du pont : \(error)"
+                st.error = L(format: "bridge startup: %@", "\(error)")
                 AgtLog.shared.error("pont MCP : \(error)")
                 return st
             }
@@ -141,7 +141,7 @@ extension Services {
         }
         st.available = specs.map(\.name)
         st.missing = wanted.subtracting(st.available).sorted()
-        // Fichier illisible : on garde les serveurs déjà servis plutôt que de couper les sessions en cours.
+        // Unreadable file: keep the servers already served rather than cut off running sessions.
         if st.error == nil { mcpBridge?.setServers(specs.filter { wanted.contains($0.name) }) }
         return st
     }
@@ -174,8 +174,8 @@ extension Services {
         return .object(o)
     }
 
-    /// Chemin d'`agco` écrit dans les déclarations relayées : le lien `~/.local/bin/agco` posé par l'assistant
-    /// quand il mène à cet `agco`, sinon celui du paquet de l'app.
+    /// `agco` path written into relayed declarations: the `~/.local/bin/agco` link set up by the assistant
+    /// when it points to this `agco`, otherwise the one in the app bundle.
     static func agcoPath() -> String {
         let bundled = (Bundle.main.executableURL?.deletingLastPathComponent().appendingPathComponent("agco").path) ?? "agco"
         let link = NSHomeDirectory() + "/.local/bin/agco"
@@ -184,7 +184,7 @@ extension Services {
         return bundled
     }
 
-    /// Script qui recopie le fichier de déclarations dans les profils (`claude-mcp-sync`), s'il existe à côté.
+    /// Script that copies the declarations file into the profiles (`claude-mcp-sync`), if it exists alongside.
     static func syncScript(for file: String) -> String? {
         let script = NSHomeDirectory() + "/.claude/bin/claude-mcp-sync"
         guard file == (mcpBridgeDefaultFile as NSString).expandingTildeInPath,
@@ -192,15 +192,15 @@ extension Services {
         return script
     }
 
-    /// Écrit dans les profils en arrière-plan, une écriture à la fois ; l'état passe dans `mcp.bridge.status.sync`.
-    /// `coalesce` : une recopie déjà en attente suffit (elle lira le fichier tel qu'il sera à son tour).
+    /// Writes to the profiles in the background, one write at a time; the state goes into `mcp.bridge.status.sync`.
+    /// `coalesce`: one copy already pending is enough (it will read the file as it is when its turn comes).
     static func enqueueSync(_ d: Daemon, coalesce: Bool = false, _ job: @escaping () -> (ok: Bool, output: String)) {
         let skip = mcpBridgeLock.withLock { () -> Bool in
             if coalesce, mcpScriptQueued { return true }
             if coalesce { mcpScriptQueued = true }
             if mcpSyncPending == 0 { mcpSyncFailures = [] }
             mcpSyncPending += 1
-            mcpSync = ["state": "en_cours", "started_at": .int(Int64(Date().timeIntervalSince1970 * 1000))]
+            mcpSync = ["state": "in_progress", "started_at": .int(Int64(Date().timeIntervalSince1970 * 1000))]
             return false
         }
         if skip { return }
@@ -215,7 +215,7 @@ extension Services {
                 if mcpSyncPending > 0 { return }
                 mcpSync = mcpSyncFailures.isEmpty
                     ? ["state": "ok", "output": .string(output), "ended_at": now]
-                    : ["state": "erreur", "output": .string(mcpSyncFailures.joined(separator: "\n")), "ended_at": now]
+                    : ["state": "error", "output": .string(mcpSyncFailures.joined(separator: "\n")), "ended_at": now]
             }
             AgtLog.shared.info("pont MCP : écriture dans les profils \(ok ? "faite" : "en échec")")
             applyMCPBridge(d)
@@ -223,7 +223,7 @@ extension Services {
         }
     }
 
-    /// Recopie du fichier partagé dans les profils par son script (`claude-mcp-sync`).
+    /// Copies the shared file into the profiles through its script (`claude-mcp-sync`).
     static func runScript(_ script: String) -> (ok: Bool, output: String) {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: script)
@@ -250,15 +250,15 @@ extension Services {
     static func registerMCPBridgeMethods(_ d: Daemon) {
         let s = d.server
         s.register("mcp.bridge.status") { _ in mcpBridgeStatus(d) }
-        /// Relit le réglage et le fichier de déclarations (après un `settings.set` ou une édition du fichier).
+        /// Rereads the setting and the declarations file (after a `settings.set` or an edit of the file).
         s.register("mcp.bridge.reload") { _ in
             applyMCPBridge(d)
             d.server.notifyChanged(["mcp_bridge"])
             return mcpBridgeStatus(d)
         }
-        /// `{on}` : active ou coupe le pont ; la liste des serveurs partagés est gardée.
+        /// `{on}`: turns the bridge on or off; the list of shared servers is kept.
         s.register("mcp.bridge.enable") { p in
-            guard let on = p?["on"]?.boolValue else { throw AgtError.invalid("on attendu") }
+            guard let on = p?["on"]?.boolValue else { throw AgtError.invalid(L("on expected")) }
             var setting = d.setting(mcpBridgeKey, as: MCPBridgeSetting.self) ?? MCPBridgeSetting()
             setting.enabled = on ? nil : false
             try setSetting(d, mcpBridgeKey, try JSONValue.from(setting))
@@ -267,18 +267,18 @@ extension Services {
             d.server.notifyChanged(["mcp_bridge"])
             return mcpBridgeStatus(d)
         }
-        /// `{name, relay}` : fait passer la déclaration du serveur par le relais `agco mcp-relais` (et le partage), ou la
-        /// rend à sa commande d'origine. Fichier partagé : seuls `command` et `args` de l'entrée changent, copie
-        /// `.agt-bak` avant la première écriture, puis recopie dans les profils par `claude-mcp-sync` s'il existe.
-        /// Profils Claude Code : `claude mcp remove` puis `add-json` dans chaque profil qui déclare le serveur.
+        /// `{name, relay}`: routes the server's declaration through the `agco mcp-relay` relay (and shares it), or
+        /// gives it back its original command. Shared file: only the entry's `command` and `args` change, a
+        /// `.agt-bak` copy before the first write, then a copy into the profiles by `claude-mcp-sync` if it exists.
+        /// Claude Code profiles: `claude mcp remove` then `add-json` in each profile declaring the server.
         s.register("mcp.bridge.declare") { p in
-            guard let name = p?["name"]?.stringValue, let relay = p?["relay"]?.boolValue else { throw AgtError.invalid("name et relay attendus") }
+            guard let name = p?["name"]?.stringValue, let relay = p?["relay"]?.boolValue else { throw AgtError.invalid(L("name and relay expected")) }
             var setting = d.setting(mcpBridgeKey, as: MCPBridgeSetting.self) ?? MCPBridgeSetting()
             let agco = agcoPath()
             switch mcpSource(d, setting) {
             case .file(let path):
                 let url = URL(fileURLWithPath: path)
-                guard let text = try? String(contentsOf: url, encoding: .utf8) else { throw AgtError.notFound("fichier \(path) illisible") }
+                guard let text = try? String(contentsOf: url, encoding: .utf8) else { throw AgtError.notFound(L(format: "unreadable file %@", path)) }
                 let edited: String?
                 do { edited = try MCPDeclarationFile.setRelay(text, name: name, relay: relay, agco: agco) } catch {
                     throw AgtError.refused("\(error)")
@@ -294,9 +294,9 @@ extension Services {
                           let next = MCPDeclarationFile.relayEntry(entry, name: name, relay: relay, agco: agco) else { return nil }
                     return (prof, next)
                 }
-                // Rien à faire si chaque profil est déjà dans l'état voulu ; erreur si aucun ne déclare ce serveur.
+                // Nothing to do if every profile is already in the wanted state; error if none declares this server.
                 guard list.contains(where: { MCPDeclarationFile.userServers($0.file)[name]?["command"] != nil }) else {
-                    throw AgtError.notFound("serveur stdio \(name) absent des profils Claude Code")
+                    throw AgtError.notFound(L(format: "stdio server %@ missing from the Claude Code profiles", name))
                 }
                 for (prof, entry) in todo {
                     enqueueSync(d) { MCPDeclarationFile.redeclare(name, entry: entry, label: prof.label, configDir: prof.configDir, file: prof.file) }
@@ -312,17 +312,17 @@ extension Services {
             d.server.notifyChanged(["mcp_bridge"])
             return mcpBridgeStatus(d)
         }
-        /// `{name, shared}` : ajoute ou retire un serveur de la liste servie.
+        /// `{name, shared}`: adds or removes a server from the served list.
         s.register("mcp.bridge.share") { p in
-            guard let name = p?["name"]?.stringValue, let on = p?["shared"]?.boolValue else { throw AgtError.invalid("name et shared attendus") }
+            guard let name = p?["name"]?.stringValue, let on = p?["shared"]?.boolValue else { throw AgtError.invalid(L("name and shared expected")) }
             guard var setting = d.setting(mcpBridgeKey, as: MCPBridgeSetting.self), setting.isOn else {
-                throw AgtError.refused("pont MCP désactivé : régler d'abord \(mcpBridgeKey)")
+                throw AgtError.refused(L(format: "MCP bridge off: set %@ first", mcpBridgeKey))
             }
             var list = setting.shared ?? []
             if on {
                 let available = ((try? readSpecs(mcpSource(d, setting))) ?? []).map(\.name)
                 guard available.contains(name) else {
-                    throw AgtError.notFound("serveur stdio \(name) absent des déclarations")
+                    throw AgtError.notFound(L(format: "stdio server %@ missing from the declarations", name))
                 }
                 if !list.contains(name) { list.append(name) }
             } else {

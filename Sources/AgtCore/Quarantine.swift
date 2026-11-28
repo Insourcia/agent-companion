@@ -1,14 +1,14 @@
 import CoreServices
 import Foundation
 
-/// Attribut de quarantaine de macOS (`com.apple.quarantine`), celui qu'un navigateur pose sur un téléchargement : à
-/// l'ouverture, Gatekeeper contrôle une app, une image disque ou un script venus d'ailleurs et demande confirmation.
-/// Le démon n'est pas en bac à sable : rien ne le pose pour lui.
+/// macOS quarantine attribute (`com.apple.quarantine`), the one a browser sets on a download: on
+/// opening, Gatekeeper checks an app, disk image or script that came from elsewhere and asks for confirmation.
+/// The daemon is not sandboxed: nothing sets it on its behalf.
 public enum Quarantine {
     public static let attribute = "com.apple.quarantine"
 
-    /// Marque `url` comme venu d'ailleurs. Rend `false` si l'attribut n'a pas pu être posé (volume sans attributs
-    /// étendus) : le fichier reste, sans la protection.
+    /// Marks `url` as coming from elsewhere. Returns `false` if the attribute could not be set (volume without
+    /// extended attributes): the file stays, without the protection.
     @discardableResult
     public static func mark(_ url: URL, agent: String = "Agent Companion") -> Bool {
         var u = url

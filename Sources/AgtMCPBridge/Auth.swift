@@ -1,14 +1,14 @@
 import CryptoKit
 import Foundation
 
-/// Authentification entre le relais `agco mcp-relais` et le pont, par la clé du pont (fichier 0600 du dossier de
-/// support, lisible du seul utilisateur). Le pont écoute en TCP sur 127.0.0.1 : sans elle, tout processus de la
-/// machine pourrait appeler les serveurs partagés, ou prendre le port et répondre à la place du pont.
+/// Authentication between the `agco mcp-relay` relay and the bridge, using the bridge key (0600 file in the
+/// support folder, readable by the user only). The bridge listens over TCP on 127.0.0.1: without it, any process on
+/// the machine could call the shared servers, or grab the port and answer in place of the bridge.
 ///
-/// - Requête : `Agco-Auth: <secondes>.<aléa>.<HMAC("relais", secondes, aléa)>`. Le pont refuse un en-tête absent,
-///   faux, vieux de plus de `window` secondes ou déjà vu.
-/// - Réponse : `Agco-Proof: <HMAC("pont", secondes, aléa)>`. Le relais n'écrit rien de ce qu'envoie un pont qui ne
-///   sait pas le produire.
+/// - Request: `Agco-Auth: <seconds>.<nonce>.<HMAC("relais", seconds, nonce)>`. The bridge refuses a header that is
+///   missing, wrong, older than `window` seconds or already seen.
+/// - Response: `Agco-Proof: <HMAC("pont", seconds, nonce)>`. The relay writes nothing of what a bridge sends if it
+///   cannot produce it.
 public struct MCPBridgeAuth: Sendable {
     public static let header = "Agco-Auth"
     public static let proofHeader = "Agco-Proof"
@@ -18,7 +18,7 @@ public struct MCPBridgeAuth: Sendable {
 
     init(key: SymmetricKey) { self.key = key }
 
-    /// Clé du pont lue dans son fichier ; nil s'il manque (pont jamais lancé) ou n'a pas la bonne taille.
+    /// Bridge key read from its file; nil if missing (bridge never started) or of the wrong size.
     public init?(keyFile: URL) {
         guard let d = try? Data(contentsOf: keyFile), d.count == 32 else { return nil }
         key = SymmetricKey(data: d)
@@ -34,7 +34,7 @@ public struct MCPBridgeAuth: Sendable {
         return zip(x, y).reduce(UInt8(0)) { $0 | ($1.0 ^ $1.1) } == 0
     }
 
-    /// En-tête d'une requête du relais.
+    /// Header of a relay request.
     public func requestHeader(now: Date = Date()) -> String {
         let ts = "\(Int64(now.timeIntervalSince1970))"
         let nonce = UUID().uuidString.lowercased().replacingOccurrences(of: "-", with: "")
@@ -47,7 +47,7 @@ public struct MCPBridgeAuth: Sendable {
         let proof: String
     }
 
-    /// Vérifie l'en-tête d'une requête ; rend l'aléa (à ne pas accepter deux fois) et la preuve à renvoyer.
+    /// Checks a request header; returns the nonce (not to be accepted twice) and the proof to send back.
     func accept(_ value: String, now: Date = Date()) -> Accepted? {
         let p = value.split(separator: ".", omittingEmptySubsequences: false)
         guard p.count == 3, let ts = Int64(p[0]), p[1].count == 32, abs(Int64(now.timeIntervalSince1970) - ts) <= Self.window,
@@ -55,7 +55,7 @@ public struct MCPBridgeAuth: Sendable {
         return Accepted(nonce: String(p[1]), ts: ts, proof: mac("pont", p[0], p[1]))
     }
 
-    /// La réponse vient-elle du pont ? `sent` est l'en-tête de la requête, `proof` celui de la réponse.
+    /// Does the response come from the bridge? `sent` is the request header, `proof` the response header.
     public func proves(_ proof: String?, for sent: String) -> Bool {
         let p = sent.split(separator: ".", omittingEmptySubsequences: false)
         guard let proof, p.count == 3 else { return false }

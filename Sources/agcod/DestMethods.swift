@@ -4,7 +4,7 @@ import AgtLLM
 import AgtLifecycle
 import Foundation
 
-/// Méthodes `export.*` et `dest.*` du démon (spec §10, jalon 7).
+/// Daemon `export.*` and `dest.*` methods (spec §10, milestone 7).
 extension Services {
     nonisolated(unsafe) static var dest: DestinationService!
 
@@ -12,14 +12,14 @@ extension Services {
         let svc = DestinationService(db: d.db)
         dest = svc
         svc.onChange = { d.server.notifyChanged($0) }
-        // Rédaction par le moteur LLM (type `export`, routage de `journal` par défaut).
+        // Written by the LLM engine (`export` type, `journal` routing by default).
         svc.drafter = { id, destination in
-            guard let engine = llm else { throw DestFailure("moteur LLM indisponible") }
+            guard let engine = llm else { throw DestFailure(L("LLM engine unavailable")) }
             let o = try engine.run(LLMJob(type: .export, sessions: [id], trigger: "export", params: ["destination": .string(destination.rawValue)]))
-            guard o.ok, let out = o.output else { throw DestFailure("rédaction impossible : \(o.failure ?? "échec du moteur")") }
+            guard o.ok, let out = o.output else { throw DestFailure(L(format: "drafting failed: %@", o.failure ?? L("engine failure"))) }
             return Draft(title: out["titre"]?.stringValue ?? "", body: out["corps"]?.stringValue ?? "", tags: out["etiquettes"]?.stringArray ?? [])
         }
-        // Miroir Notion des journaux : après chaque journal réussi, hors de la file du moteur.
+        // Notion mirror of the journals: after each successful journal, outside the engine queue.
         llm?.onSuccess = { job in
             guard job.type == .journal, let id = job.sessions.first else { return }
             DispatchQueue.global(qos: .utility).async {
@@ -29,7 +29,7 @@ extension Services {
                 } catch { AgtLog.shared.info("Notion : journal de \(id.prefix(8)) non recopié : \(error)") }
             }
         }
-        // Miroir Notion de la disposition iTerm, après chaque capture (toutes les 60 s).
+        // Notion mirror of the iTerm layout, after each capture (every 60 s).
         snapshots?.onCaptured = { layout in
             let panes = layout.panes.compactMap { p -> DestinationService.PanePosition? in
                 guard let c = p.claude else { return nil }
@@ -42,7 +42,7 @@ extension Services {
 
     static func destination(_ p: JSONValue?) throws -> Destination {
         guard let s = p?["destination"]?.stringValue, let dd = Destination(rawValue: s) else {
-            throw AgtError.invalid("destination attendue : \(Destination.allCases.map(\.rawValue).joined(separator: ", "))")
+            throw AgtError.invalid(L(format: "destination expected: %@", Destination.allCases.map(\.rawValue).joined(separator: ", ")))
         }
         return dd
     }
@@ -67,7 +67,7 @@ extension Services {
         }
         s.register("dest.key") { p in
             let dd = try destination(p)
-            guard dd.needsToken else { throw AgtError.invalid("\(dd.label) n'a pas de jeton") }
+            guard dd.needsToken else { throw AgtError.invalid(L(format: "%@ has no token", dd.label)) }
             let key = p?["key"]?.stringValue ?? ""
             try destWrap {
                 do { key.isEmpty ? try svc.keys.deleteKey(for: dd.rawValue) : try svc.keys.setKey(key, for: dd.rawValue) }

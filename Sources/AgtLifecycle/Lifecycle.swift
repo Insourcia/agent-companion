@@ -4,23 +4,23 @@ import Darwin
 import Foundation
 import GRDB
 
-/// Actions du cycle de vie (spec §5.2) : open, sleep, wake, keep. Même code pour l'app, le CLI et les skills.
-/// La logique d'arrêt est portée de `ccsleep` ; ses pièges (PID réutilisé, enregistrement écrit avant le
-/// signal, commande en cours, terminal à remettre en état) sont repris tels quels.
+/// Lifecycle actions (spec §5.2): open, sleep, wake, keep. Same code for the app, the CLI and the skills.
+/// The stop logic is ported from `ccsleep`; its pitfalls (reused PID, record written before the
+/// signal, running command, terminal to restore) are carried over as is.
 public final class Lifecycle: @unchecked Sendable {
     public let db: DatabasePool
     public let live: LiveService
     public let iterm: ITerm
-    /// Terminal de macOS, pour qui n'a pas iTerm.
+    /// macOS Terminal, for those without iTerm.
     public let terminal: ITerm
-    /// Terminal des nouveaux onglets (réglage `terminal.app`, iTerm par défaut s'il est installé).
+    /// Terminal for new tabs (`terminal.app` setting, iTerm by default if installed).
     public var preferred: () -> TerminalKind = { TerminalKind.resolve(nil) }
     public let legacy: LegacyState
     public var onChange: ([String]) -> Void = { _ in }
-    /// Notification utilisateur (titre, texte, session) : relayée à l'app, sinon affichée par AppleScript.
+    /// User notification (title, text, session): relayed to the app, otherwise shown through AppleScript.
     public var onNotify: (String, String, String?) -> Void = { _, _, _ in }
 
-    /// Délais de `ccsleep` : SIGTERM, SIGKILL, délai de grâce des enfants.
+    /// `ccsleep` delays: SIGTERM, SIGKILL, grace period for children.
     public var stopTimeout: TimeInterval = 30
     public var killTimeout: TimeInterval = 5
     public var childGrace: TimeInterval = 3
@@ -48,17 +48,17 @@ public final class Lifecycle: @unchecked Sendable {
         public var resumeCommand: String { Queries.resumeCommand(sessionID: id, configDir: configDir, cwd: cwd) }
     }
 
-    /// Session à manipuler : profil du processus vivant s'il y en a un, sinon copie principale la plus longue.
+    /// Session to act on: profile of the live process if there is one, otherwise the longest primary copy.
     public func target(_ id: String) throws -> Target {
         let liveProfile = live.live(sessionID: id)?.profileID
         return try db.read { db in
             guard let s = try Row.fetchOne(db, sql: "SELECT * FROM sessions WHERE id=? AND deleted_at IS NULL", arguments: [id]) else {
-                throw AgtError.notFound("session \(id) inconnue")
+                throw AgtError.notFound(L(format: "unknown session %@", id))
             }
             let copies = try Row.fetchAll(db, sql: """
                 SELECT c.transcript_path, c.size, c.state, p.id AS pid, p.config_dir, p.label FROM session_copies c
                 JOIN profiles p ON p.id=c.profile_id
-                WHERE c.session_id=? AND c.is_subagent=0 ORDER BY (c.state IS 'disparu'), c.size DESC
+                WHERE c.session_id=? AND c.is_subagent=0 ORDER BY (c.state IS 'gone'), c.size DESC
                 """, arguments: [id])
             let chosen = copies.first { liveProfile != nil && ($0["pid"] as Int64) == liveProfile } ?? copies.first
             var profileID: Int64, configDir: String, label: String?
@@ -67,9 +67,9 @@ public final class Lifecycle: @unchecked Sendable {
             } else if let lp = liveProfile, let p = try Row.fetchOne(db, sql: "SELECT * FROM profiles WHERE id=?", arguments: [lp]) {
                 profileID = lp; configDir = p["config_dir"]; label = p["label"]
             } else {
-                throw AgtError.refused("session \(id) sans transcript connu")
+                throw AgtError.refused(L(format: "session %@ has no known transcript", id))
             }
-            let path: String? = chosen.flatMap { ($0["state"] as String?) == "disparu" ? nil : $0["transcript_path"] }
+            let path: String? = chosen.flatMap { ($0["state"] as String?) == "gone" ? nil : $0["transcript_path"] }
             let summary = try Queries.summary(db, id: id)
             let cwd: String? = s["cwd"] ?? summary?.project
             return Target(id: id, cwd: cwd, profileID: profileID, configDir: configDir,
@@ -79,24 +79,24 @@ public final class Lifecycle: @unchecked Sendable {
         }
     }
 
-    // MARK: AppleScript, ou passage au client
+    // MARK: AppleScript, or handing off to the client
 
-    /// Résultat d'une action iTerm : faite par le démon, ou script rendu au client (CLI) qui l'exécute
-    /// lui-même quand le démon n'a pas l'autorisation « Automatisation ».
+    /// Result of an iTerm action: done by the daemon, or script returned to the client (CLI), which runs it
+    /// itself when the daemon lacks the "Automation" permission.
     public struct ScriptOutcome: Sendable {
         public var ran: Bool
         public var output: String?
         public var handoff: String?
-        /// Terminal visé (identifiant d'app), pour que l'app le passe au premier plan.
+        /// Target terminal (app identifier), so that the app can bring it to the front.
         public var bundleID: String?
     }
 
-    /// Script pour le terminal `on` (iTerm par défaut).
+    /// Script for terminal `on` (iTerm by default).
     ///
-    /// Un script coupé faute de réponse dans le délai n'est jamais rendu au client : il a pu faire une partie de
-    /// son travail, et le rejouer ailleurs le referait en double
-    /// (23/11 : une restauration de 9 onglets coupée à 15 s après 5 onglets, puis rejouée en entier par l'app,
-    /// a ouvert les mêmes sessions dans deux fenêtres).
+    /// A script cut off for lack of a reply within the timeout is never returned to the client: it may have done part
+    /// of its work, and replaying it elsewhere would do it twice
+    /// (23/11: a restore of 9 tabs cut off at 15 s after 5 tabs, then replayed in full by the app,
+    /// opened the same sessions in two windows).
     public func perform(_ script: String, on kind: TerminalKind = .iterm, ask: Bool, localOK: Bool,
                         timeout: TimeInterval = 15) throws -> ScriptOutcome {
         let drv = driver(kind)
@@ -112,21 +112,21 @@ public final class Lifecycle: @unchecked Sendable {
         throw AgtError.refused(ITerm.Failure.notAllowed(p, app: kind.name).description)
     }
 
-    /// Longueur maximale d'une commande tapée dans un onglet : sous la limite de ligne du terminal (1024 octets).
+    /// Maximum length of a command typed in a tab: under the terminal's line limit (1024 bytes).
     public static let typedCommandLimit = 1000
 
-    /// Nouvel onglet (ou nouvelle fenêtre pour Terminal) dans le terminal préféré, qui exécute `command`.
+    /// New tab (or new window for Terminal) in the preferred terminal, running `command`.
     public func newTab(command: String, ask: Bool, localOK: Bool) throws -> ScriptOutcome {
-        // Tapée avant que le shell ne lise son entrée, une ligne de plus de 1024 octets est coupée par le terminal
-        // et ne part jamais : mieux vaut refuser que laisser un onglet coincé.
+        // Typed before the shell reads its input, a line longer than 1024 bytes is cut off by the terminal
+        // and never goes through: better to refuse than to leave a stuck tab.
         guard command.utf8.count <= Self.typedCommandLimit else {
-            throw AgtError.refused("commande trop longue pour être tapée dans un terminal (\(command.utf8.count) octets, \(Self.typedCommandLimit) au plus)")
+            throw AgtError.refused(L(format: "command too long to be typed into a terminal (%@ bytes, %@ at most)", "\(command.utf8.count)", "\(Self.typedCommandLimit)"))
         }
         let k = preferred()
         return try perform(k.newTab(command: command), on: k, ask: ask, localOK: localOK)
     }
 
-    /// Terminal qui porte ce tty : celui où l'onglet a été vu, sinon le préféré puis l'autre, s'il est lancé.
+    /// Terminal holding this tty: the one where the tab was seen, otherwise the preferred one then the other, if running.
     func kindHosting(tty: String) -> [TerminalKind] {
         if let k = live.tabs().first(where: { $0.tty == tty })?.kind { return [k] }
         let order = [preferred()] + TerminalKind.allCases.filter { $0 != preferred() }
@@ -137,7 +137,7 @@ public final class Lifecycle: @unchecked Sendable {
     // MARK: open / wake
 
     public struct OpenResult: Sendable {
-        public var action: String         // "focus" ou "nouvel_onglet"
+        public var action: String         // "focus" or "nouvel_onglet"
         public var command: String?
         public var outcome: ScriptOutcome
     }
@@ -145,13 +145,13 @@ public final class Lifecycle: @unchecked Sendable {
     public func open(_ id: String, ask: Bool = false, localOK: Bool = false) throws -> OpenResult {
         _ = live.refreshNow()
         if let l = live.live(sessionID: id) {
-            guard let tty = l.tty else { throw AgtError.refused("session vivante (pid \(l.entry.pid)) sans terminal") }
+            guard let tty = l.tty else { throw AgtError.refused(L(format: "live session (pid %@) without a terminal", "\(l.entry.pid)")) }
             let kinds = kindHosting(tty: tty)
             for k in kinds {
                 let o = try perform(k.focus(tty: tty), on: k, ask: ask, localOK: localOK)
                 if !o.ran || o.output != "absent" { return OpenResult(action: "focus", command: nil, outcome: o) }
             }
-            throw AgtError.refused("session vivante (pid \(l.entry.pid), \(tty)) hors de \(kinds.map(\.name).joined(separator: " et "))")
+            throw AgtError.refused(L(format: "live session (pid %@, %@) outside %@", "\(l.entry.pid)", tty, kinds.map(\.name).joined(separator: L(" and "))))
         }
         let t = try target(id)
         let cmd = try db.read { db in
@@ -159,17 +159,17 @@ public final class Lifecycle: @unchecked Sendable {
         } ?? t.resumeCommand
         try checkResumable(t)
         guard opening.begin(id) else {
-            throw AgtError.refused(L("ouverture de cette session déjà en cours : elle arrive dans un onglet"))
+            throw AgtError.refused(L("this session is already being opened: it is on its way to a tab"))
         }
         defer { opening.end(id) }
         do {
             let o = try newTab(command: cmd, ask: ask, localOK: localOK)
             return OpenResult(action: "nouvel_onglet", command: cmd, outcome: o)
         } catch let e as AgtError where e.isTimeout {
-            // Le terminal a répondu trop tard, mais l'onglet s'ouvre souvent quand même (24/11 : réveil annoncé
-            // impossible, session lancée une minute après). On attend qu'elle tourne avant de conclure.
+            // The terminal replied too late, but the tab often opens anyway (24/11: wake reported as
+            // impossible, session started a minute later). Wait for it to run before concluding.
             guard waitUntilLive(id, timeout: Self.lateOpenWait) else {
-                throw AgtError.refused(L(format: "%@ ; la session n'a pas démarré depuis. Si un onglet s'ouvre plus tard, elle y reprendra.", e.message))
+                throw AgtError.refused(L(format: "%@; the session has not started since. If a tab opens later, it will resume there.", e.message))
             }
             AgtLog.shared.info("ouverture de \(id) : onglet ouvert après le délai du terminal")
             return OpenResult(action: "nouvel_onglet", command: cmd,
@@ -177,10 +177,10 @@ public final class Lifecycle: @unchecked Sendable {
         }
     }
 
-    /// Attente de la session après un terminal trop lent.
+    /// Wait for the session after a terminal that was too slow.
     static let lateOpenWait: TimeInterval = 60
 
-    /// Vrai dès que la session tourne (registre des processus, sans Apple Events), au plus `timeout` secondes.
+    /// True as soon as the session is running (process registry, no Apple Events), within `timeout` seconds.
     func waitUntilLive(_ id: String, timeout: TimeInterval) -> Bool {
         let end = Date().addingTimeInterval(timeout)
         repeat {
@@ -190,7 +190,7 @@ public final class Lifecycle: @unchecked Sendable {
         return false
     }
 
-    /// Sessions dont l'ouverture est en cours : un second clic ne lance pas une seconde reprise.
+    /// Sessions being opened: a second click does not start a second resume.
     final class Opening: @unchecked Sendable {
         private let lock = NSLock()
         private var ids: Set<String> = []
@@ -202,14 +202,14 @@ public final class Lifecycle: @unchecked Sendable {
     func checkResumable(_ t: Target) throws {
         var isDir: ObjCBool = false
         if let cwd = t.cwd, !(FileManager.default.fileExists(atPath: cwd, isDirectory: &isDir) && isDir.boolValue) {
-            throw AgtError.refused("le dossier \(cwd) n'existe plus (move-project ?)")
+            throw AgtError.refused(L(format: "the folder %@ no longer exists (move-project?)", cwd))
         }
         guard let tr = t.transcript, FileManager.default.fileExists(atPath: tr) else {
-            throw AgtError.refused("transcript introuvable : la reprise ouvrirait une session vide")
+            throw AgtError.refused(L("transcript not found: resuming would open an empty session"))
         }
     }
 
-    /// `wake` : `open` sur la commande mémorisée, puis suppression de l'état endormi.
+    /// `wake`: `open` on the stored command, then removal of the sleeping state.
     public func wake(_ id: String, ask: Bool = false, localOK: Bool = false) throws -> OpenResult {
         let asleep = try db.read { db in try Bool.fetchOne(db, sql: "SELECT 1 FROM sleep_states WHERE session_id=?", arguments: [id]) } ?? false
         let r = try open(id, ask: ask, localOK: localOK)
@@ -217,11 +217,11 @@ public final class Lifecycle: @unchecked Sendable {
         return r
     }
 
-    /// Reprise sur place : l'appelant (`agco wake --here`, tapé dans l'onglet de la session endormie) lance
-    /// lui-même `claude --resume` dans son terminal. Le démon vérifie et oublie l'état endormi.
+    /// In-place resume: the caller (`agco wake --here`, typed in the sleeping session's tab) runs
+    /// `claude --resume` in its own terminal. The daemon checks and forgets the sleeping state.
     public func wakeHere(_ id: String) throws -> Target {
         _ = live.refreshNow()
-        if let l = live.live(sessionID: id) { throw AgtError.refused("session déjà active (pid \(l.entry.pid)) : agco open pour y aller") }
+        if let l = live.live(sessionID: id) { throw AgtError.refused(L(format: "session already live (pid %@): agco open to go to it", "\(l.entry.pid)")) }
         let t = try target(id)
         try checkResumable(t)
         clearSleep([id])
@@ -242,7 +242,7 @@ public final class Lifecycle: @unchecked Sendable {
         try db.write { db in
             for id in ids {
                 try db.execute(sql: "UPDATE sessions SET pinned=? WHERE id=?", arguments: [on ? 1 : 0, id])
-                guard db.changesCount > 0 else { throw AgtError.notFound("session \(id) inconnue") }
+                guard db.changesCount > 0 else { throw AgtError.notFound(L(format: "unknown session %@", id)) }
             }
         }
         for id in ids { legacy.setKeep(id, title: (try? target(id))?.title, on: on) }
@@ -259,18 +259,18 @@ public final class Lifecycle: @unchecked Sendable {
         public var handoffs: [String] = []
     }
 
-    public enum SleepReason: String, Sendable { case manuel, auto }
+    public enum SleepReason: String, Sendable { case manual, auto }
 
-    /// Endort des sessions. `waitIdle` : attend la fin du tour en cours (cas `--self`), dans le démon,
-    /// qui survit naturellement au processus qu'il arrête.
-    public func sleep(_ ids: [String], note: String?, reason: SleepReason = .manuel, force: Bool = false,
+    /// Puts sessions to sleep. `waitIdle`: waits for the current turn to end (`--self` case), in the daemon,
+    /// which naturally outlives the process it stops.
+    public func sleep(_ ids: [String], note: String?, reason: SleepReason = .manual, force: Bool = false,
                       waitIdle: Bool = false, localOK: Bool = false) -> SleepResult {
         _ = live.refreshNow()
         var r = SleepResult()
         for id in ids {
             guard let l = live.live(sessionID: id) else {
                 let asleep = (try? db.read { db in try Bool.fetchOne(db, sql: "SELECT 1 FROM sleep_states WHERE session_id=?", arguments: [id]) }) ?? nil
-                r.skipped.append((id, asleep == true ? L("déjà endormie") : L("pas vivante")))
+                r.skipped.append((id, asleep == true ? L("already asleep") : L("not live")))
                 continue
             }
             if waitIdle {
@@ -284,7 +284,7 @@ public final class Lifecycle: @unchecked Sendable {
                 continue
             }
             if !force && l.entry.status != "idle" {
-                r.skipped.append((id, L(format: "occupée (status %@) : --force pour forcer", l.entry.status ?? "?")))
+                r.skipped.append((id, L(format: "busy (status %@): --force to force", l.entry.status ?? "?")))
                 continue
             }
             do {
@@ -301,8 +301,8 @@ public final class Lifecycle: @unchecked Sendable {
         return r
     }
 
-    /// Attend que la session soit au repos après la demande, stable 2 s ; abandonne après 15 min,
-    /// si le registre disparaît, si le PID est réutilisé ou si un nouveau tour démarre (port de `ccsleep --watch`).
+    /// Waits for the session to be idle after the request, stable for 2 s; gives up after 15 min,
+    /// if the registry disappears, if the PID is reused or if a new turn starts (port of `ccsleep --watch`).
     func waitForIdle(_ l: LiveSession, requestedAt: Int64) -> Bool {
         let deadline = Date().addingTimeInterval(900)
         var idleSince: Date?
@@ -331,14 +331,14 @@ public final class Lifecycle: @unchecked Sendable {
         return false
     }
 
-    /// Arrête une session vivante. Renvoie la mémoire libérée et, le cas échéant, le script iTerm que le
-    /// client doit exécuter (frappe de la commande de reprise).
+    /// Stops a live session. Returns the memory freed and, if needed, the iTerm script the
+    /// client must run (typing the resume command).
     func stop(_ l: LiveSession, note: String?, reason: SleepReason, requireIdle: Bool, localOK: Bool) throws -> (Int64, String?) {
         let pid = l.entry.pid
-        guard Processes.info(pid: pid)?.startSec == l.startSec else { throw AgtError.refused("processus déjà terminé") }
+        guard Processes.info(pid: pid)?.startSec == l.startSec else { throw AgtError.refused(L("process already ended")) }
         if requireIdle {
             guard let e = RegistryEntry.reload(configDir: l.configDir, pid: pid), e.status == "idle" else {
-                throw AgtError.refused("redevenue occupée")
+                throw AgtError.refused(L("busy again"))
             }
         }
         let t = try target(l.entry.sessionId)
@@ -348,7 +348,7 @@ public final class Lifecycle: @unchecked Sendable {
         let freed = ([pid] + tree.map(\.pid)).reduce(Int64(0)) { $0 + (Processes.usage($1)?.footprint ?? 0) }
         let tab = l.tty.flatMap { tty in live.tabs().first { $0.tty == tty } }
         let now = nowMs()
-        // Enregistrement AVANT le signal : le hook SessionEnd du logger le lit pour poser « sleeping ».
+        // Record BEFORE the signal: the logger's SessionEnd hook reads it to set "sleeping".
         let resume = Queries.resumeCommand(sessionID: t.id, configDir: l.configDir, cwd: l.entry.cwd ?? t.cwd)
         try db.write { db in
             try db.execute(sql: """
@@ -369,7 +369,7 @@ public final class Lifecycle: @unchecked Sendable {
             AgtLog.shared.info("sleep \(t.id.prefix(8)) : SIGKILL après \(Int(stopTimeout)) s")
         }
         Thread.sleep(forTimeInterval: childGrace)
-        // Enfants restants (serveurs MCP, LSP, shells) : seulement ceux qui ont toujours la même heure de démarrage.
+        // Remaining children (MCP servers, LSP, shells): only those that still have the same start time.
         let left = tree.filter { Processes.info(pid: $0.pid)?.startSec == $0.startSec }
         for c in left { kill(c.pid, SIGTERM) }
         if !left.isEmpty {
@@ -378,25 +378,25 @@ public final class Lifecycle: @unchecked Sendable {
         }
         AgtLog.shared.info("sleep \(t.id.prefix(8)) : endormie (\(reason.rawValue)), \(freed / 1_048_576) Mo, \(tree.count) enfants (\(left.count) arrêtés par le démon)")
 
-        // Onglet : titre et message, puis la commande de reprise tapée sans Entrée si l'onglet est à l'invite.
+        // Tab: title and message, then the resume command typed without Enter if the tab is at the prompt.
         var handoff: String?
         if let tty = l.tty {
-            // Commande courte : `agco wake <id> --here` reprend dans cet onglet ; `resume` reste en base (sleep_states).
+            // Short command: `agco wake <id> --here` resumes in this tab; `resume` stays in the database (sleep_states).
             let here = Self.wakeHereCommand(t.id, fallback: resume)
             if (tab?.kind ?? .iterm) == .iterm && iterm.isRunning {
                 Self.announce(tty: tty, title: t.title)
                 let script = Scripts.typeAtPrompt(tty: tty, text: here)
                 if let o = try? perform(script, ask: false, localOK: localOK), !o.ran { handoff = o.handoff }
             } else {
-                // Terminal ne sait pas taper à l'invite sans l'accessibilité : la commande est affichée.
+                // Terminal cannot type at the prompt without accessibility: the command is displayed.
                 Self.announce(tty: tty, title: t.title, command: here)
             }
         }
         return (freed, handoff)
     }
 
-    /// `agco wake <8 premiers caractères> --here` quand `agco` est dans un dossier usuel du PATH de l'utilisateur
-    /// (le PATH du démon n'est pas celui du shell), sinon le chemin du binaire de l'app, sinon la commande complète.
+    /// `agco wake <first 8 characters> --here` when `agco` is in a usual folder of the user's PATH
+    /// (the daemon's PATH is not the shell's), otherwise the path of the app's binary, otherwise the full command.
     static func wakeHereCommand(_ id: String, fallback: String) -> String {
         let home = FileManager.default.homeDirectoryForCurrentUser.path
         if ["\(home)/.local/bin", "/opt/homebrew/bin", "/usr/local/bin"].contains(where: { FileManager.default.isExecutableFile(atPath: "\($0)/agco") }) {
@@ -415,20 +415,20 @@ public final class Lifecycle: @unchecked Sendable {
         try? p.run(); p.waitUntilExit()
     }
 
-    /// Écrit directement dans le terminal : titre d'onglet (OSC 1) et une ligne d'explication.
+    /// Writes directly to the terminal: tab title (OSC 1) and an explanation line.
     static func announce(tty: String, title: String, command: String? = nil) {
         let fd = Darwin.open(tty, O_WRONLY | O_NOCTTY | O_NONBLOCK)
         guard fd >= 0 else { return }
         defer { close(fd) }
         let clean = title.replacingOccurrences(of: "\u{7}", with: "").replacingOccurrences(of: "\u{1b}", with: "")
-        let hint = command.map { "Pour la reprendre ici : \($0)" } ?? "Entrée pour la reprendre ici."
-        let s = "\u{1b}]1;💤 \(clean)\u{7}\r\n💤 Session endormie : \(clean)\r\n   \(hint)\r\n"
+        let hint = command.map { L(format: "To resume it here: %@", $0) } ?? L("Press Enter to resume it here.")
+        let s = "\u{1b}]1;💤 \(clean)\u{7}\r\n💤 \(L(format: "Session asleep: %@", clean))\r\n   \(hint)\r\n"
         _ = s.withCString { write(fd, $0, strlen($0)) }
     }
 
-    // MARK: import des états de l'ancien ccsleep
+    // MARK: import of the old ccsleep states
 
-    /// Les sessions endormies par l'ancien `ccsleep` apparaissent comme endormies (tant qu'il reste propriétaire).
+    /// Sessions put to sleep by the old `ccsleep` show up as sleeping (as long as it remains the owner).
     public func importLegacySleeping() {
         guard let names = try? FileManager.default.contentsOfDirectory(atPath: legacy.sleepingDir.path) else { return }
         let liveIDs = Set(live.snapshot().map(\.entry.sessionId))
@@ -442,13 +442,13 @@ public final class Lifecycle: @unchecked Sendable {
                 let at = ISO8601DateFormatter().date(from: r.slept_at.replacingOccurrences(of: "+00:00", with: "Z"))
                 let configDir = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("." + r.profile).path
                 let pid = try Int64.fetchOne(db, sql: "SELECT id FROM profiles WHERE config_dir=?", arguments: [configDir])
-                // La commande du fichier n'est pas reprise : elle serait tapée telle quelle dans un onglet au réveil.
+                // The command from the file is not carried over: it would be typed as is into a tab on wake.
                 let resume = Queries.resumeCommand(sessionID: r.session_id, configDir: configDir, cwd: r.cwd)
                 try db.execute(sql: """
                     INSERT INTO sleep_states(session_id, slept_at, resume_command, cwd, profile_id, note, reason, freed_bytes, tty, name)
                     VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(session_id) DO NOTHING
                     """, arguments: [r.session_id, at.map { Int64($0.timeIntervalSince1970 * 1000) } ?? nowMs(), resume, r.cwd, pid,
-                                     r.note, "manuel", r.freed_mb.map { Int64($0) * 1_048_576 }, r.tty, r.name])
+                                     r.note, "manual", r.freed_mb.map { Int64($0) * 1_048_576 }, r.tty, r.name])
                 n += db.changesCount
             }
         }

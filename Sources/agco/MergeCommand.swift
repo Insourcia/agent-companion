@@ -4,22 +4,22 @@ import Foundation
 
 struct MergeCommand: ParsableCommand {
     static let configuration = CommandConfiguration(commandName: "merge",
-        abstract: "Fusionne des sessions sur un même sujet en une nouvelle session, dans le profil et le projet du pivot.",
-        discussion: """
-        Sans --run, affiche le plan (ordre, contexte cumulé, obstacles). --run écrit la session fusionnée puis la compacte.
-        --trash --yes met ensuite à la corbeille les sessions autres que le pivot. Le test de format (--selftest) doit
-        avoir réussi sur la version installée de Claude Code ; il lance des sessions haiku et sonnet jetables.
-        """)
-    @Argument(help: "Pivot, puis les autres sessions.") var sessions: [String] = []
-    @Option(name: .long, help: "Nom de la session fusionnée.") var name: String?
-    @Option(name: .long, help: "Profil de la copie du pivot, si elle existe dans plusieurs profils.") var pivotProfile: String?
-    @Flag(name: [.customLong("run")], help: "Fusionner (sinon : plan seulement).") var doRun = false
-    @Flag(name: .long, help: "Ne pas compacter la session fusionnée.") var noCompact = false
-    @Option(name: .long, help: "Consignes de compaction à la place des consignes par défaut.") var instructions: String?
-    @Flag(name: .long, help: "Mettre à la corbeille les sessions autres que le pivot après la fusion.") var trash = false
-    @Flag(name: .long, help: "Confirme la mise à la corbeille.") var yes = false
-    @Flag(name: .long, help: "Lance le test de format sur des sessions jetables.") var selftest = false
-    @Option(name: .long, help: "Profil du test de format.") var profile = "claude-2"
+        abstract: L("Merges sessions on the same topic into a new session, in the pivot's profile and project."),
+        discussion: L("""
+        Without --run, shows the plan (order, cumulative context, obstacles). --run writes the merged session then compacts it.
+        --trash --yes then moves the sessions other than the pivot to the Trash. The format test (--selftest) must
+        have passed on the installed version of Claude Code; it starts throwaway haiku and sonnet sessions.
+        """))
+    @Argument(help: ArgumentHelp(L("Pivot, then the other sessions."))) var sessions: [String] = []
+    @Option(name: .long, help: ArgumentHelp(L("Name of the merged session."))) var name: String?
+    @Option(name: .long, help: ArgumentHelp(L("Profile of the pivot's copy, if it exists in several profiles."))) var pivotProfile: String?
+    @Flag(name: [.customLong("run")], help: ArgumentHelp(L("Merge (otherwise: plan only)."))) var doRun = false
+    @Flag(name: .long, help: ArgumentHelp(L("Do not compact the merged session."))) var noCompact = false
+    @Option(name: .long, help: ArgumentHelp(L("Compaction instructions instead of the default ones."))) var instructions: String?
+    @Flag(name: .long, help: ArgumentHelp(L("Move the sessions other than the pivot to the Trash after the merge."))) var trash = false
+    @Flag(name: .long, help: ArgumentHelp(L("Confirms moving to the Trash."))) var yes = false
+    @Flag(name: .long, help: ArgumentHelp(L("Runs the format test on throwaway sessions."))) var selftest = false
+    @Option(name: .long, help: ArgumentHelp(L("Profile for the format test."))) var profile = "claude-2"
     @OptionGroup var opts: JSONOption
 
     func run() throws {
@@ -31,12 +31,12 @@ struct MergeCommand: ParsableCommand {
                 print("  \(c["ok"]?.boolValue == true ? "✓" : "✗") \(c["label"]?.stringValue ?? "")" + (d.isEmpty ? "" : " — \(d)"))
             }
             let ok = r["ok"]?.boolValue == true
-            print("Claude Code \(r["version"]?.stringValue ?? "?") : \(ok ? "fusion utilisable" : "ÉCHEC, ne pas fusionner")")
-            if !ok { fail("test de format en échec", code: Exit.error) }
+            print(L(format: "Claude Code %@: %@", r["version"]?.stringValue ?? "?", ok ? L("merge usable") : L("FAILED, do not merge")))
+            if !ok { fail(L("format test failed"), code: Exit.error) }
             return
         }
-        guard sessions.count >= 2 else { fail("indiquer le pivot puis au moins une autre session", code: ExitCode.validationFailure.rawValue) }
-        if trash && !yes { fail("--trash met des sessions à la corbeille : ajouter --yes", code: ExitCode.validationFailure.rawValue) }
+        guard sessions.count >= 2 else { fail(L("give the pivot then at least one other session"), code: ExitCode.validationFailure.rawValue) }
+        if trash && !yes { fail(L("--trash moves sessions to the Trash: add --yes"), code: ExitCode.validationFailure.rawValue) }
         let db = openReadOnly()
         let ids = sessions.map { resolveArg(db, $0) }
         var params: [String: JSONValue] = ["pivot": .string(ids[0]), "others": .array(ids.dropFirst().map { .string($0) })]
@@ -54,35 +54,35 @@ struct MergeCommand: ParsableCommand {
         if trash { params["trash"] = true; params["confirm"] = true }
         let r = daemonCallLong("sessions.merge", .object(params))
         if opts.json { printJSON(r); return }
-        print("\nSession fusionnée : \(r["session"]?.stringValue ?? "?")\n  \(r["transcript"]?.stringValue ?? "")")
+        print("\n" + L(format: "Merged session: %@\n  %@", r["session"]?.stringValue ?? "?", r["transcript"]?.stringValue ?? ""))
         for n in r["notes"]?.stringArray ?? [] { print("  · \(n)") }
-        if let v = r["verification"]?.stringValue { print("\nVérification (haiku, reprise sans écriture) :\n\(v)") }
-        if r["verification_wrote"]?.boolValue == true { print("  ! la vérification a modifié le transcript") }
-        if let n = r["snapshots"]?.intValue, n > 0 { print("  ! \(n) instantané(s) de prompt système écrit(s) après la compaction") }
+        if let v = r["verification"]?.stringValue { print("\n" + L(format: "Verification (haiku, resumed without writing):\n%@", v)) }
+        if r["verification_wrote"]?.boolValue == true { print("  ! " + L("the verification changed the transcript")) }
+        if let n = r["snapshots"]?.intValue, n > 0 { print("  ! " + L(format: "%lld system prompt snapshot(s) written after the compaction", n)) }
         let trashed = r["trashed"]?.stringArray ?? []
-        if !trashed.isEmpty { print("À la corbeille : \(trashed.map { String($0.prefix(8)) }.joined(separator: " "))") }
-        print("\nReprendre : \(r["resume_command"]?.stringValue ?? "")")
+        if !trashed.isEmpty { print(L(format: "Moved to the Trash: %@", trashed.map { String($0.prefix(8)) }.joined(separator: " "))) }
+        print("\n" + L(format: "Resume: %@", r["resume_command"]?.stringValue ?? ""))
     }
 
     func printPlan(_ p: JSONValue) {
-        print("Nouvelle session : profil \(p["profile"]?.stringValue ?? "?"), projet \(p["project"]?.stringValue ?? "?")"
-              + (p["name"]?.stringValue.map { ", nommée « \($0) »" } ?? ""))
-        print("Ordre (activité la plus ancienne d'abord) :")
+        print(L(format: "New session: profile %@, project %@", p["profile"]?.stringValue ?? "?", p["project"]?.stringValue ?? "?")
+              + (p["name"]?.stringValue.map { L(format: ", named “%@”", $0) } ?? ""))
+        print(L("Order (oldest activity first):"))
         for (i, s) in (p["sources"]?.arrayValue ?? []).enumerated() {
-            let ctx = s["context"]?.intValue.map { "contexte \($0 / 1000) k" } ?? "contexte inconnu"
+            let ctx = s["context"]?.intValue.map { L(format: "context %lld k", $0 / 1000) } ?? L("unknown context")
             let title = s["title"]?.stringValue ?? ""
             print("  \(i + 1). \(s["session"]?.stringValue?.prefix(8) ?? "?") [\(s["profile"]?.stringValue ?? "")]"
                   + (s["pivot"]?.boolValue == true ? " (pivot)" : "")
-                  + " · \(s["prompts"]?.intValue ?? 0) prompts · \(ctx)" + (title.isEmpty ? "" : " · « \(title.prefix(70)) »"))
+                  + " · \(s["prompts"]?.intValue ?? 0) prompts · \(ctx)" + (title.isEmpty ? "" : " · " + L(format: "“%@”", String(title.prefix(70)))))
         }
-        print("Contexte cumulé, au plus : ~\((p["cumulative_tokens"]?.intValue ?? 0) / 1000) k tokens")
-        if p["precompact_needed"]?.boolValue == true { print("  au-delà de ~850 k : les plus grosses sources seront d'abord compactées en copie") }
+        print(L(format: "Cumulative context, at most: ~%lld k tokens", (p["cumulative_tokens"]?.intValue ?? 0) / 1000))
+        if p["precompact_needed"]?.boolValue == true { print("  " + L("beyond ~850 k: the largest sources will first be compacted in a copy")) }
         for n in p["notes"]?.stringArray ?? [] { print("  · \(n)") }
         for x in p["problems"]?.stringArray ?? [] { print("  ✗ \(x)") }
         if p["selftest_ok"]?.boolValue != true {
-            print("  ✗ test de format pas encore passé sur Claude Code \(p["claude_version"]?.stringValue ?? "?") : `agco merge --selftest`")
+            print("  ✗ " + L(format: "format test not yet passed on Claude Code %@: `agco merge --selftest`", p["claude_version"]?.stringValue ?? "?"))
         }
         let trash = p["to_trash"]?.stringArray ?? []
-        if !trash.isEmpty { print("Avec --trash : à la corbeille après la fusion : \(trash.map { String($0.prefix(8)) }.joined(separator: " "))") }
+        if !trash.isEmpty { print(L(format: "With --trash: moved to the Trash after the merge: %@", trash.map { String($0.prefix(8)) }.joined(separator: " "))) }
     }
 }

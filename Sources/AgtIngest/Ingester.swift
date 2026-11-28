@@ -2,7 +2,7 @@ import AgtCore
 import Foundation
 import GRDB
 
-/// Un message prêt à écrire.
+/// A message ready to be written.
 struct ParsedMessage {
     var uuid: String
     var parentUuid: String?
@@ -15,7 +15,7 @@ struct ParsedMessage {
     var cacheWrite: Int64? = nil
     var cacheWrite1h: Int64? = nil
     var cacheRead: Int64? = nil
-    /// Effort du tour et part de réflexion de la sortie (schéma v21), sur la ligne qui porte l'usage.
+    /// Turn effort and thinking share of the output (schema v21), on the line that carries the usage.
     var effort: String? = nil
     var thinkingTokens: Int64? = nil
     var text: String?
@@ -26,17 +26,17 @@ struct ParsedMessage {
     var files: [(path: String, op: String)]
     var byteOffset: Int64
     var version: String?
-    /// Sous-agent d'une ligne `isSidechain` du transcript principal (sinon celui du fichier).
+    /// Subagent of an `isSidechain` line of the main transcript (otherwise the file's).
     var subagentID: String? = nil
     var subagentType: String? = nil
-    /// Appels `Task` / `Agent` de ce message, et les sous-agents annoncés dans ses résultats d'outils.
+    /// `Task` / `Agent` calls of this message, and the subagents announced in its tool results.
     var agentCalls: [AgentCall] = []
     var launched: [(agentID: String, toolUseID: String)] = []
-    /// Mutations de la liste de tâches portées par ce message.
+    /// Task list mutations carried by this message.
     var taskOps: [TaskOp] = []
 }
 
-/// Informations de session relevées au fil des lignes.
+/// Session information collected along the lines.
 struct SessionFacts {
     var cwd: String?
     var gitBranch: String?
@@ -54,13 +54,13 @@ public struct IngestCounters: Sendable {
     public init() {}
 }
 
-/// Ingestion des transcripts (spec §4) : un seul écrivain, lots de ~2 000 lignes, reprise au curseur.
+/// Transcript ingestion (spec §4): a single writer, batches of ~2,000 lines, resume from the cursor.
 public final class Ingester: @unchecked Sendable {
     public let db: DatabasePool
     public let source: AgentSource
     public let paths: AgtPaths
-    /// Lignes par transaction : ~2 000 en régime courant (§4.2) ; 25 000 pour la première ingestion
-    /// d'une copie, sinon les checkpoints du WAL dominent (mesuré : 170 s au lieu de < 30 s).
+    /// Lines per transaction: ~2,000 in steady state (§4.2); 25,000 for the first ingestion
+    /// of a copy, otherwise WAL checkpoints dominate (measured: 170 s instead of < 30 s).
     let batchLines = 2000
     let bulkBatchLines = Int(ProcessInfo.processInfo.environment["AGT_BULK_LINES"] ?? "") ?? 25000
     let maxTextBytes = 100_000
@@ -69,7 +69,7 @@ public final class Ingester: @unchecked Sendable {
     var ignoredTypes: [String: Int] = [:]
     var excludedPaths = Set<String>()
     let excludedCwd: String
-    /// Appelé après chaque lot écrit (tables touchées), pour les événements `db.changed`.
+    /// Called after each batch written (tables touched), for `db.changed` events.
     public var onChange: (([String]) -> Void)?
 
     public init(db: DatabasePool, source: AgentSource, paths: AgtPaths) {
@@ -86,15 +86,15 @@ public final class Ingester: @unchecked Sendable {
 
     // MARK: Profils
 
-    /// Inscrit les profils découverts. Au premier lancement (aucun profil connu), ceux qui ont un
-    /// transcript de moins de 90 jours sont activés ; ensuite un nouveau profil arrive désactivé (§4.1).
-    /// Lecture du compte d'un dossier ; remplaçable en test.
+    /// Registers the discovered profiles. On first launch (no known profile), those with a
+    /// transcript less than 90 days old are enabled; after that a new profile arrives disabled (§4.1).
+    /// Reads a folder's account; replaceable in tests.
     public var accountReader: (String) -> ClaudeAccount? = { ClaudeAccount.read(configDir: $0) }
 
-    /// Note le compte Claude de chaque profil. À la première lecture, les relevés de quota sans compte lui sont
-    /// rattachés ; un changement de compte (un `/login` sur un autre compte) est journalisé, et les relevés
-    /// suivants portent le nouveau compte. Un fichier de compte illisible ne change rien.
-    /// Chaque compte vu est aussi noté dans `profile_accounts` (`AccountSwitch.record`).
+    /// Records the Claude account of each profile. On the first read, quota samples without an account are
+    /// attached to it; an account change (a `/login` to another account) is logged, and subsequent samples
+    /// carry the new account. An unreadable account file changes nothing.
+    /// Each account seen is also recorded in `profile_accounts` (`AccountSwitch.record`).
     static func syncAccounts(_ db: Database, read: (String) -> ClaudeAccount?, at: Int64 = nowMs()) throws {
         for p in try ProfileRow.fetchAll(db) where p.agent == "claude-code" {
             guard let a = read(p.configDir) else { continue }
@@ -129,22 +129,22 @@ public final class Ingester: @unchecked Sendable {
 
     // MARK: Balayage
 
-    /// Balayage complet des profils actifs. Rend les compteurs.
+    /// Full scan of the active profiles. Returns the counters.
     public func fullScan(progress: ((Int, Int) -> Void)? = nil) throws -> IngestCounters {
         let profiles = try db.read { try ProfileRow.fetchAll($0).filter(\.enabled) }
         var files: [(TranscriptFile, ProfileRow)] = []
         for p in profiles {
             for t in source.transcripts(configDir: p.configDir) { files.append((t, p)) }
         }
-        // La copie la plus longue d'une session passe d'abord : les autres ne font que retrouver ses uuid.
+        // The longest copy of a session goes first: the others only find its uuids again.
         files.sort { $0.0.size != $1.0.size ? $0.0.size > $1.0.size : $0.0.path < $1.0.path }
         var c = IngestCounters()
         var plans: [FilePlan] = []
         for (t, p) in files {
             if let plan = try plan(file: t, profile: p, counters: &c) { plans.append(plan) }
         }
-        // Pas de checkpoint automatique pendant le balayage : un seul en fin de passage (mesuré : 86 s → 33 s
-        // sur 3,6 Go, les checkpoints réécrivaient sans cesse les mêmes pages).
+        // No automatic checkpoint during the scan: a single one at the end of the pass (measured: 86 s → 33 s
+        // on 3.6 GB, the checkpoints kept rewriting the same pages).
         if !plans.isEmpty {
             try db.writeWithoutTransaction { try $0.execute(sql: "PRAGMA wal_autocheckpoint=0") }
             do {
@@ -161,7 +161,7 @@ public final class Ingester: @unchecked Sendable {
         let enabledIDs = profiles.map(\.id)
         let gone: [(Int64, String)] = try db.read { db in
             let rows = try Row.fetchAll(db, sql: """
-                SELECT id, transcript_path, profile_id FROM session_copies WHERE state IS NOT 'disparu'
+                SELECT id, transcript_path, profile_id FROM session_copies WHERE state IS NOT 'gone'
                 """)
             return rows.compactMap { r in
                 let pid: Int64 = r["profile_id"]
@@ -183,7 +183,7 @@ public final class Ingester: @unchecked Sendable {
         }
     }
 
-    /// Traite un seul chemin signalé par FSEvents.
+    /// Handles a single path reported by FSEvents.
     public func ingest(path: String) throws -> IngestCounters {
         var c = IngestCounters()
         let profiles = try db.read { try ProfileRow.fetchAll($0).filter(\.enabled) }
@@ -201,7 +201,7 @@ public final class Ingester: @unchecked Sendable {
 
     func markDisappeared(copyID: Int64) throws {
         try db.write { db in
-            try db.execute(sql: "UPDATE session_copies SET state='disparu' WHERE id=?", arguments: [copyID])
+            try db.execute(sql: "UPDATE session_copies SET state='gone' WHERE id=?", arguments: [copyID])
             if let sid = try String.fetchOne(db, sql: "SELECT session_id FROM session_copies WHERE id=?", arguments: [copyID]) {
                 try Self.updateCopyStates(db, sessionID: sid)
             }
@@ -209,7 +209,7 @@ public final class Ingester: @unchecked Sendable {
         onChange?(["session_copies"])
     }
 
-    // MARK: Un fichier
+    // MARK: One file
 
     struct FilePlan {
         var file: TranscriptFile
@@ -233,19 +233,19 @@ public final class Ingester: @unchecked Sendable {
         var bytes: Int64 = 0
         var final = false
         var excluded = false
-        /// Liens de sous-agents relevés dans ce lot.
+        /// Subagent links collected in this batch.
         var links: [SubagentLink] = []
-        /// Sessions où celle-ci a été reprise (`continued-in`) : elles recopient son historique.
+        /// Sessions in which this one was resumed (`continued-in`): they copy its history.
         var continuedIn: [String] = []
-        /// Titres `summary` (anciens formats), un seul par `leafUuid` : le dernier lu.
+        /// `summary` titles (old formats), only one per `leafUuid`: the last one read.
         var summaries: [String: String] = [:]
     }
 
-    /// Décide du traitement d'une copie (§4.2) ; nil si elle n'a pas changé.
+    /// Decides how to handle a copy (§4.2); nil if it has not changed.
     func plan(file t: TranscriptFile, profile: ProfileRow, counters c: inout IngestCounters) throws -> FilePlan? {
         c.files += 1
         if excludedPaths.contains(t.path) { c.unchanged += 1; return nil }
-        // Copies de « Demander à cette session… » : enregistrées avant leur création, jamais ingérées.
+        // Copies from "Demander à cette session…": recorded before they are created, never ingested.
         if try db.read({ try Bool.fetchOne($0, sql: "SELECT EXISTS(SELECT 1 FROM ask_forks WHERE fork_id=?)", arguments: [t.sessionID]) }) == true {
             c.unchanged += 1; return nil
         }
@@ -255,8 +255,8 @@ public final class Ingester: @unchecked Sendable {
         var st = stat()
         guard fstat(fd, &st) == 0 else { return nil }
         let size = Int64(st.st_size)
-        // Hash des 64 premiers Ko, noté « longueur:hash » : un fichier plus court que 64 Ko qui grandit
-        // garde le même préfixe, donc le même hash sur la longueur mémorisée.
+        // Hash of the first 64 KB, stored as "length:hash": a file shorter than 64 KB that grows
+        // keeps the same prefix, hence the same hash over the stored length.
         let headHash = Self.headHash(fd: fd, length: 65536)
         let existing = try db.read { db in
             try Row.fetchOne(db, sql: "SELECT id, byte_cursor, head_hash, state FROM session_copies WHERE transcript_path=?",
@@ -270,9 +270,9 @@ public final class Ingester: @unchecked Sendable {
             let sameHead = Self.sameHead(stored: hh, fd: fd, size: size)
             if sameHead && size == cursor && hh == headHash {
                 c.unchanged += 1
-                if state == "disparu" {   // fichier revenu
+                if state == "gone" {   // fichier revenu
                     try db.write { db in
-                        try db.execute(sql: "UPDATE session_copies SET state='identique' WHERE id=?", arguments: [id])
+                        try db.execute(sql: "UPDATE session_copies SET state='identical' WHERE id=?", arguments: [id])
                         try Self.updateCopyStates(db, sessionID: t.sessionID)
                     }
                 }
@@ -289,7 +289,7 @@ public final class Ingester: @unchecked Sendable {
         return p
     }
 
-    /// Lit et décode une copie à partir de son curseur, sans toucher à la base. `emit` reçoit les lots dans l'ordre.
+    /// Reads and decodes a copy from its cursor, without touching the database. `emit` receives the batches in order.
     func parse(_ plan: FilePlan, decoder: JSONDecoder, emit: (ParsedBatch) -> Void) {
         let fd = open(plan.file.path, O_RDONLY)
         guard fd >= 0 else { return }
@@ -321,8 +321,8 @@ public final class Ingester: @unchecked Sendable {
             }
             let hadCwd = facts.cwd != nil
             self.absorb(ev, into: &facts)
-            // Sessions `claude -p` du moteur LLM et sessions jetables du test de fusion (sous-dossiers) :
-            // jamais ingérées (§7.4).
+            // `claude -p` sessions of the LLM engine and throwaway sessions of the merge test (subfolders):
+            // never ingested (§7.4).
             if !hadCwd, let cwd = facts.cwd.map(normalizeCwd), cwd == self.excludedCwd || cwd.hasPrefix(self.excludedCwd + "/") {
                 excluded = true
                 return false
@@ -337,7 +337,7 @@ public final class Ingester: @unchecked Sendable {
             }
             if var m = self.extract(ev, offset: lineOffset, seenRequestIDs: &seenRequestIDs, agentCallIDs: agentCallIDs) {
                 if isSubagentFile {
-                    // Lien porté par la ligne (formats du SDK), à défaut du `.meta.json`.
+                    // Link carried by the line (SDK formats), when there is no `.meta.json`.
                     if !lineLinked, let p = ev.parentToolUseId, !p.isEmpty, let aid = plan.file.subagentID {
                         batch.links.append(SubagentLink(subagentID: aid, toolUseID: p, description: nil, explicit: true))
                         lineLinked = true
@@ -372,8 +372,8 @@ public final class Ingester: @unchecked Sendable {
         emit(batch)
     }
 
-    /// Exécute des plans : plusieurs fichiers décodés en parallèle, un seul écrivain qui regroupe les lots
-    /// disponibles dans une même transaction.
+    /// Runs plans: several files decoded in parallel, a single writer that groups the available batches
+    /// into one transaction.
     func run(plans: [FilePlan], counters c: inout IngestCounters, progress: ((Int) -> Void)? = nil) throws {
         let buffer = BatchBuffer(capacity: 8)
         let workers = min(plans.count, max(1, min(4, ProcessInfo.processInfo.activeProcessorCount / 2)))
@@ -381,9 +381,9 @@ public final class Ingester: @unchecked Sendable {
         let finished = Counter()
         let stopped = DispatchSemaphore(value: 0)
         if workers == 0 { buffer.close() }
-        // Des threads à soi, pas une file GCD : l'appelant attend ici de façon bloquante, et des appelants bloqués
-        // en nombre (pool coopératif de Swift, requêtes du démon) épuiseraient les threads de GCD avant que les
-        // lecteurs ne démarrent. Le dernier lecteur qui finit ferme le tampon.
+        // Our own threads, not a GCD queue: the caller blocks here, and many blocked callers
+        // (Swift's cooperative pool, daemon requests) would exhaust GCD's threads before the
+        // readers start. The last reader to finish closes the buffer.
         for w in 0..<workers {
             let t = Thread {
                 let decoder = JSONDecoder()
@@ -425,7 +425,7 @@ public final class Ingester: @unchecked Sendable {
     }
 
 
-    /// Écrit un lot (sur la connexion de l'écrivain). Rend l'identifiant de la copie.
+    /// Writes a batch (on the writer's connection). Returns the copy's identifier.
     func apply(_ db: Database, batch b: ParsedBatch, copyID: Int64?, firstBatch: Bool, counters c: inout IngestCounters) throws -> Int64 {
         let t = b.plan.file
         let cid = try ensureCopy(db, file: t, profile: b.plan.profile, copyID: copyID, facts: b.facts)
@@ -446,7 +446,7 @@ public final class Ingester: @unchecked Sendable {
         }
         for l in b.links { try Self.writeLink(db, sessionID: t.sessionID, l) }
         for (leaf, text) in b.summaries {
-            // Le titre va à la session qui porte la feuille, pas forcément celle du fichier (reprise).
+            // The title goes to the session that carries the leaf, not necessarily the file's (resume).
             try db.execute(sql: """
                 UPDATE sessions SET cc_ai_title=COALESCE(cc_ai_title, ?) WHERE id=(SELECT session_id FROM messages WHERE uuid=?)
                 """, arguments: [text, leaf])
@@ -465,7 +465,7 @@ public final class Ingester: @unchecked Sendable {
         return cid
     }
 
-    /// Ingestion séquentielle d'un seul fichier (FSEvents, réindexation d'une session).
+    /// Sequential ingestion of a single file (FSEvents, reindexing of a session).
     func ingest(file t: TranscriptFile, profile: ProfileRow, counters c: inout IngestCounters) throws {
         guard let p = try plan(file: t, profile: profile, counters: &c) else { return }
         try run(plans: [p], counters: &c)
@@ -489,7 +489,7 @@ public final class Ingester: @unchecked Sendable {
         }
     }
 
-    /// Note un lien de sous-agent. Un lien explicite remplace un lien déduit ; un lien déduit ne fait que combler.
+    /// Records a subagent link. An explicit link replaces an inferred one; an inferred link only fills gaps.
     static func writeLink(_ db: Database, sessionID: String, _ l: SubagentLink) throws {
         try db.execute(sql: """
             INSERT INTO subagent_links(session_id, subagent_id, tool_use_id, description, explicit) VALUES(?, ?, ?, ?, ?)
@@ -502,11 +502,11 @@ public final class Ingester: @unchecked Sendable {
             """, arguments: [sessionID, l.subagentID, l.toolUseID, l.description, l.explicit ? 1 : 0])
     }
 
-    /// Reprise d'une session (`claude --resume`, ligne `continued-in`) : la nouvelle session recopie l'historique
-    /// avec les mêmes uuid. Chaque message n'est écrit qu'une fois (clé `uuid`) ; il appartient à la session qui
-    /// l'a écrit la première. Si la copie a été lue avant l'originale (le balayage passe le plus gros fichier
-    /// d'abord), l'originale reprend ici les messages de son propre transcript que la copie avait pris.
-    /// L'ancien fichier continue d'être suivi comme les autres : ce qu'il reçoit après la reprise lui revient.
+    /// Resume of a session (`claude --resume`, `continued-in` line): the new session copies the history
+    /// with the same uuids. Each message is written only once (`uuid` key); it belongs to the session that
+    /// wrote it first. If the copy was read before the original (the scan handles the largest file
+    /// first), the original takes back here the messages of its own transcript that the copy had taken.
+    /// The old file keeps being tracked like the others: what it receives after the resume belongs to it.
     static func reclaimContinued(_ db: Database, sessionID: String, copyID: Int64, continuations: [String]) throws {
         for next in continuations where next != sessionID {
             try db.execute(sql: """
@@ -524,13 +524,13 @@ public final class Ingester: @unchecked Sendable {
         }
     }
 
-    /// Fichiers touchés d'une session, recalculés depuis ses appels d'outils (même règle que `fileTouched`).
+    /// Files touched by a session, recomputed from its tool calls (same rule as `fileTouched`).
     static func rebuildFilesTouched(_ db: Database, sessionID: String) throws {
         try db.execute(sql: "DELETE FROM files_touched WHERE session_id=?", arguments: [sessionID])
         try db.execute(sql: """
             INSERT INTO files_touched(session_id, path, op, first_at, last_at, count)
             SELECT ?1, t.summary,
-              CASE t.tool WHEN 'Read' THEN 'lecture' WHEN 'Write' THEN 'ecriture' ELSE 'modification' END AS op,
+              CASE t.tool WHEN 'Read' THEN 'read' WHEN 'Write' THEN 'write' ELSE 'edit' END AS op,
               min(m.ts), max(m.ts), count(*)
             FROM tool_calls t JOIN messages m ON m.uuid=t.message_uuid
             WHERE m.session_id=?1 AND t.tool IN ('Read','Edit','MultiEdit','Write','NotebookEdit') AND t.summary != ''
@@ -538,7 +538,7 @@ public final class Ingester: @unchecked Sendable {
             """, arguments: [sessionID])
     }
 
-    /// Le préfixe mémorisé (« longueur:hash ») est-il toujours le début du fichier ?
+    /// Is the stored prefix ("length:hash") still the beginning of the file?
     static func sameHead(stored: String?, fd: Int32, size: Int64) -> Bool {
         guard let stored, let colon = stored.firstIndex(of: ":"), let len = Int(stored[..<colon]) else { return false }
         guard size >= Int64(len) else { return false }
@@ -583,7 +583,7 @@ public final class Ingester: @unchecked Sendable {
         }
     }
 
-    /// `agentCallIDs` : appels `Task` / `Agent` déjà vus dans ce passage, dont le résultat peut annoncer un sous-agent.
+    /// `agentCallIDs`: `Task` / `Agent` calls already seen in this pass, whose result may announce a subagent.
     func extract(_ ev: Event, offset: Int64, seenRequestIDs: inout Set<String>, agentCallIDs: Set<String> = []) -> ParsedMessage? {
         guard let type = ev.type, type == "user" || type == "assistant" || type == "system", let uuid = ev.uuid else { return nil }
         var m = ParsedMessage(uuid: uuid, parentUuid: ev.parentUuid, type: type, role: nil, ts: parseTimestamp(ev.timestamp),
@@ -600,7 +600,7 @@ public final class Ingester: @unchecked Sendable {
         m.role = msg?.role ?? type
         if type == "assistant" {
             m.model = msg?.model
-            // Une réponse est découpée en plusieurs lignes (une par bloc) qui portent le même usage.
+            // A response is split into several lines (one per block) that carry the same usage.
             if let u = msg?.usage {
                 let key = msg?.id ?? uuid
                 if !seenRequestIDs.contains(key) {
@@ -668,7 +668,7 @@ public final class Ingester: @unchecked Sendable {
         }
     }
 
-    /// Mutation de la liste de tâches d'un appel `TaskUpdate` ou `TodoWrite` (`TaskCreate` se lit dans son résultat).
+    /// Task list mutation from a `TaskUpdate` or `TodoWrite` call (`TaskCreate` is read from its result).
     static func taskOp(name: String, input i: ToolInput?) -> TaskOp? {
         switch name {
         case "TaskUpdate":
@@ -686,7 +686,7 @@ public final class Ingester: @unchecked Sendable {
         }
     }
 
-    /// Résultat d'un `TaskCreate` : « Task #3 created successfully: <sujet> ».
+    /// Result of a `TaskCreate`: "Task #3 created successfully: <subject>".
     static func createdTask(_ out: String) -> (id: String, subject: String)? {
         guard out.hasPrefix("Task #"), let r = out.range(of: " created successfully") else { return nil }
         let id = out[out.index(out.startIndex, offsetBy: 6)..<r.lowerBound]
@@ -699,15 +699,15 @@ public final class Ingester: @unchecked Sendable {
 
     static func fileTouched(name: String, input: ToolInput?) -> (path: String, op: String)? {
         switch name {
-        case "Read": return input?.file_path.map { ($0, "lecture") }
-        case "Edit", "MultiEdit": return input?.file_path.map { ($0, "modification") }
-        case "Write": return input?.file_path.map { ($0, "ecriture") }
-        case "NotebookEdit": return input?.notebook_path.map { ($0, "modification") }
+        case "Read": return input?.file_path.map { ($0, "read") }
+        case "Edit", "MultiEdit": return input?.file_path.map { ($0, "edit") }
+        case "Write": return input?.file_path.map { ($0, "write") }
+        case "NotebookEdit": return input?.notebook_path.map { ($0, "edit") }
         default: return nil
         }
     }
 
-    // MARK: Écriture
+    // MARK: Writing
 
     func ensureCopy(_ db: Database, file t: TranscriptFile, profile: ProfileRow, copyID: Int64?, facts: SessionFacts) throws -> Int64 {
         var projectID: Int64?
@@ -724,7 +724,7 @@ public final class Ingester: @unchecked Sendable {
         if let copyID { return copyID }
         try db.execute(sql: """
             INSERT INTO session_copies(session_id, profile_id, transcript_path, is_subagent, subagent_id, state)
-            VALUES(?, ?, ?, ?, ?, 'identique')
+            VALUES(?, ?, ?, ?, ?, 'identical')
             ON CONFLICT(transcript_path) DO NOTHING
             """, arguments: [t.sessionID, profile.id, t.path, t.isSubagent ? 1 : 0, t.subagentID])
         return try Int64.fetchOne(db, sql: "SELECT id FROM session_copies WHERE transcript_path=?", arguments: [t.path])!
@@ -771,14 +771,14 @@ public final class Ingester: @unchecked Sendable {
                 try upFile.execute(arguments: [sessionID, f.path, f.op, m.ts, m.ts])
             }
             try Self.writeTaskOps(insTask, uuid: m.uuid, m.taskOps)
-            // Index : prompts, réponses, appels d'outils ; pas les sous-agents ni le contexte injecté (§3.1).
+            // Index: prompts, responses, tool calls; not subagents nor injected context (§3.1).
             guard indexed, !m.isMeta else { continue }
             var docs: [(String, String)] = []
             if let t = m.text {
                 if m.type == "user" { docs.append(("prompt", t)) }
-                if m.type == "assistant" { docs.append(("reponse", t)) }
+                if m.type == "assistant" { docs.append(("response", t)) }
             }
-            for tc in m.toolCalls where !tc.summary.isEmpty { docs.append(("outil", "\(tc.name) \(tc.summary)")) }
+            for tc in m.toolCalls where !tc.summary.isEmpty { docs.append(("tool", "\(tc.name) \(tc.summary)")) }
             for (kind, raw) in docs {
                 let body = Self.withPathComponents(raw)
                 try insDoc.execute(arguments: [sessionID, m.uuid, kind, m.ts, body])
@@ -788,8 +788,8 @@ public final class Ingester: @unchecked Sendable {
         return (inserted, dup, newUuids)
     }
 
-    /// Ajoute au texte indexé les composants des chemins qu'il contient : `/a/b/notion-summarizer.py` reste
-    /// cherchable d'un bloc (tokenizer « _-./ »), et `notion-summarizer.py` le retrouve aussi.
+    /// Adds the components of the paths it contains to the indexed text: `/a/b/notion-summarizer.py` stays
+    /// searchable as a whole (tokenizer "_-./"), and `notion-summarizer.py` finds it too.
     static func withPathComponents(_ s: String) -> String {
         guard s.contains("/") else { return s }
         var extra: [Substring] = []
@@ -815,9 +815,9 @@ public final class Ingester: @unchecked Sendable {
                              f.costTokensIn, f.costTokensOut, sessionID])
     }
 
-    /// Recalcule les agrégats d'une session depuis ses messages (tirés des messages, pas des mtime). Le modèle est
-    /// celui de la dernière réponse : une session passée de Fable à Opus en cours de route montrait Fable, le plus
-    /// fréquent, alors qu'elle tournait sur Opus depuis un jour.
+    /// Recomputes a session's aggregates from its messages (derived from the messages, not from mtimes). The model is
+    /// that of the last response: a session that switched from Fable to Opus midway showed Fable, the most
+    /// frequent, even though it had been running on Opus for a day.
     public static func updateAggregates(_ db: Database, sessionID: String) throws {
         try db.execute(sql: """
             UPDATE sessions SET
@@ -832,7 +832,7 @@ public final class Ingester: @unchecked Sendable {
                           AND type='user' AND is_meta=0 AND text IS NOT NULL ORDER BY ts LIMIT 1))
             WHERE id=?1
             """, arguments: [sessionID])
-        // Sans cost-state : somme des usages par réponse.
+        // Without cost-state: sum of usages per response.
         try db.execute(sql: """
             UPDATE sessions SET
               tokens_in=(SELECT COALESCE(sum(tokens_in),0) FROM messages WHERE session_id=?1),
@@ -841,16 +841,16 @@ public final class Ingester: @unchecked Sendable {
             """, arguments: [sessionID])
     }
 
-    /// États des copies principales d'une session (§4.3), par comparaison des ensembles d'uuid.
+    /// States of a session's main copies (§4.3), by comparing their sets of uuids.
     public static func updateCopyStates(_ db: Database, sessionID: String) throws {
         let copies = try Row.fetchAll(db, sql: """
-            SELECT id, uuid_count FROM session_copies WHERE session_id=? AND is_subagent=0 AND state IS NOT 'disparu'
+            SELECT id, uuid_count FROM session_copies WHERE session_id=? AND is_subagent=0 AND state IS NOT 'gone'
             ORDER BY uuid_count DESC, id
             """, arguments: [sessionID])
         guard let lead = copies.first else { return }
         let leadID: Int64 = lead["id"]
         let leadCount: Int = lead["uuid_count"]
-        try db.execute(sql: "UPDATE session_copies SET state='identique' WHERE id=?", arguments: [leadID])
+        try db.execute(sql: "UPDATE session_copies SET state='identical' WHERE id=?", arguments: [leadID])
         for c in copies.dropFirst() {
             let id: Int64 = c["id"]
             let count: Int = c["uuid_count"]
@@ -858,18 +858,18 @@ public final class Ingester: @unchecked Sendable {
                 SELECT count(*) FROM copy_uuids b WHERE b.copy_id=?1
                 AND NOT EXISTS (SELECT 1 FROM copy_uuids a WHERE a.copy_id=?2 AND a.uuid=b.uuid)
                 """, arguments: [id, leadID]) ?? 0
-            let state = extra > 0 ? "divergente" : (count == leadCount ? "identique" : "en_retard")
+            let state = extra > 0 ? "diverged" : (count == leadCount ? "identical" : "behind")
             try db.execute(sql: "UPDATE session_copies SET state=? WHERE id=?", arguments: [state, id])
         }
     }
 
-    // MARK: Réindexation
+    // MARK: Reindexing
 
-    /// Vide puis reconstruit une session (ou toutes celles dont un transcript existe) et l'index FTS.
-    /// Les sessions dont tous les transcripts ont disparu sont gardées telles quelles : la base est l'archive.
-    /// Ventilation du cache (schéma v7) des réponses indexées avant elle : relit les transcripts encore présents
-    /// et ne remplit que `cache_write`, `cache_write_1h` et `cache_read`. Rien n'est effacé, la recherche reste servie.
-    /// Rend le nombre de réponses complétées.
+    /// Empties then rebuilds a session (or all those for which a transcript exists) and the FTS index.
+    /// Sessions whose transcripts have all disappeared are kept as they are: the database is the archive.
+    /// Cache breakdown (schema v7) of the responses indexed before it: rereads the transcripts still present
+    /// and fills only `cache_write`, `cache_write_1h` and `cache_read`. Nothing is erased, search keeps being served.
+    /// Returns the number of responses completed.
     @discardableResult
     public func backfillCacheSplit() throws -> Int {
         struct UsageLine: Decodable {
@@ -880,7 +880,7 @@ public final class Ingester: @unchecked Sendable {
         let copies = try db.read { db in
             try Row.fetchAll(db, sql: """
                 SELECT c.id, c.transcript_path FROM session_copies c
-                WHERE c.state IS NOT 'disparu'
+                WHERE c.state IS NOT 'gone'
                   AND EXISTS (SELECT 1 FROM messages m WHERE m.copy_id=c.id AND m.tokens_in IS NOT NULL AND m.cache_read IS NULL)
                 """)
         }
@@ -917,9 +917,9 @@ public final class Ingester: @unchecked Sendable {
         return filled
     }
 
-    /// Effort et réflexion (schéma v21) des réponses indexées avant elle, sur les `days` derniers jours, la fenêtre
-    /// que lisent la consommation et les conseils : relit les transcripts encore présents et ne remplit que `effort`
-    /// et `thinking_tokens`. Rend le nombre de réponses complétées.
+    /// Effort and thinking (schema v21) of the responses indexed before it, over the last `days` days, the window
+    /// read by usage and advice: rereads the transcripts still present and fills only `effort`
+    /// and `thinking_tokens`. Returns the number of responses completed.
     @discardableResult
     public func backfillEffort(days: Int = 30, now: Date = Date()) throws -> Int {
         struct EffortLine: Decodable {
@@ -933,13 +933,13 @@ public final class Ingester: @unchecked Sendable {
         let copies = try db.read { db in
             try Row.fetchAll(db, sql: """
                 SELECT c.id, c.transcript_path FROM session_copies c
-                WHERE c.state IS NOT 'disparu'
+                WHERE c.state IS NOT 'gone'
                   AND EXISTS (SELECT 1 FROM messages m WHERE m.copy_id=c.id AND m.ts >= ? AND m.tokens_in IS NOT NULL
                               AND m.effort IS NULL AND m.thinking_tokens IS NULL)
                 """, arguments: [since])
         }
         let decoder = JSONDecoder()
-        // `"perTurnEffort":"` et `"effort":"` finissent tous deux ainsi ; la réflexion peut venir sans effort.
+        // `"perTurnEffort":"` and `"effort":"` both end this way; thinking can come without effort.
         let needles = [Array(#"ffort":""#.utf8), Array(#""thinking_tokens""#.utf8)]
         var filled = 0
         for r in copies {
@@ -974,13 +974,13 @@ public final class Ingester: @unchecked Sendable {
         return filled
     }
 
-    /// Une fois après la montée au schéma v22 : liens des sous-agents déjà indexés (lus dans leurs `.meta.json`) et
-    /// reprises (`continued-in`) déjà vues, dont l'historique a pu être pris par la copie. Rend le nombre de liens et
-    /// de reprises traités. Rien n'est effacé.
+    /// Once after the upgrade to schema v22: links of already indexed subagents (read from their `.meta.json`) and
+    /// resumes (`continued-in`) already seen, whose history may have been taken by the copy. Returns the number of links and
+    /// resumes handled. Nothing is erased.
     @discardableResult
     public func backfillLinks() throws -> (links: Int, continuations: Int) {
         let copies = try db.read { db in
-            try Row.fetchAll(db, sql: "SELECT id, session_id, transcript_path, subagent_id FROM session_copies WHERE state IS NOT 'disparu'")
+            try Row.fetchAll(db, sql: "SELECT id, session_id, transcript_path, subagent_id FROM session_copies WHERE state IS NOT 'gone'")
         }
         let decoder = JSONDecoder()
         let needle = Array(#""continued-in""#.utf8)
@@ -1014,12 +1014,12 @@ public final class Ingester: @unchecked Sendable {
         return (links, continuations)
     }
 
-    /// Une fois après la montée au schéma v23 : mutations de la liste de tâches des messages déjà indexés, relues
-    /// dans les transcripts encore présents (seules les lignes qui nomment un outil de tâches sont décodées).
-    /// Rend le nombre de mutations ajoutées.
+    /// Once after the upgrade to schema v23: task list mutations of already indexed messages, read back
+    /// from the transcripts still present (only lines that name a task tool are decoded).
+    /// Returns the number of mutations added.
     @discardableResult
     public func backfillTaskOps() throws -> Int {
-        let paths = try db.read { try String.fetchAll($0, sql: "SELECT transcript_path FROM session_copies WHERE state IS NOT 'disparu'") }
+        let paths = try db.read { try String.fetchAll($0, sql: "SELECT transcript_path FROM session_copies WHERE state IS NOT 'gone'") }
         let decoder = JSONDecoder()
         let needles = [#""TaskUpdate""#, #""TodoWrite""#, "Task #"].map { Array($0.utf8) }
         var added = 0
@@ -1063,12 +1063,12 @@ public final class Ingester: @unchecked Sendable {
         try db.write { db in
             let ids: [String]
             if let sessionID {
-                let alive = try Int.fetchOne(db, sql: "SELECT count(*) FROM session_copies WHERE session_id=? AND state IS NOT 'disparu'",
+                let alive = try Int.fetchOne(db, sql: "SELECT count(*) FROM session_copies WHERE session_id=? AND state IS NOT 'gone'",
                                              arguments: [sessionID]) ?? 0
-                guard alive > 0 else { throw AgtError.refused("aucun transcript de cette session n'existe plus : réindexer effacerait l'archive") }
+                guard alive > 0 else { throw AgtError.refused(L("no transcript of this session exists any more: reindexing would erase the archive")) }
                 ids = [sessionID]
             } else {
-                ids = try String.fetchAll(db, sql: "SELECT DISTINCT session_id FROM session_copies WHERE state IS NOT 'disparu'")
+                ids = try String.fetchAll(db, sql: "SELECT DISTINCT session_id FROM session_copies WHERE state IS NOT 'gone'")
             }
             for id in ids {
                 try db.execute(sql: "INSERT INTO search_fts(search_fts, rowid, body) SELECT 'delete', rowid, body FROM search_docs WHERE session_id=?", arguments: [id])
@@ -1092,7 +1092,7 @@ public final class Ingester: @unchecked Sendable {
             let copies = try db.read { db in
                 try Row.fetchAll(db, sql: """
                     SELECT c.transcript_path, p.* FROM session_copies c JOIN profiles p ON p.id=c.profile_id
-                    WHERE c.session_id=? AND c.state IS NOT 'disparu'
+                    WHERE c.session_id=? AND c.state IS NOT 'gone'
                     """, arguments: [sessionID])
             }
             for r in copies {
@@ -1114,7 +1114,7 @@ extension AgentSource {
     }
 }
 
-/// File bornée de lots entre les décodeurs et l'écrivain.
+/// Bounded queue of batches between the decoders and the writer.
 final class BatchBuffer: @unchecked Sendable {
     let cond = NSCondition()
     var items: [Ingester.ParsedBatch] = []
@@ -1130,7 +1130,7 @@ final class BatchBuffer: @unchecked Sendable {
         cond.broadcast()
         cond.unlock()
     }
-    /// Rend tous les lots disponibles (au moins un), dans la limite de `maxMessages` ; nil quand tout est fini.
+    /// Returns all available batches (at least one), up to `maxMessages`; nil when everything is done.
     func takeAll(maxMessages: Int) -> [Ingester.ParsedBatch]? {
         cond.lock(); defer { cond.unlock() }
         while items.isEmpty && !closed { cond.wait() }
@@ -1158,7 +1158,7 @@ final class Counter: @unchecked Sendable {
     }
 }
 
-/// Lecture en flux par tampon (reprise du benchmark) : une dernière ligne sans « \n » n'est pas consommée.
+/// Buffered streaming read (taken from the benchmark): a last line without "\n" is not consumed.
 final class LineReader {
     let fd: Int32
     var buf: UnsafeMutablePointer<UInt8>
@@ -1172,8 +1172,8 @@ final class LineReader {
     }
     deinit { buf.deallocate() }
 
-    /// Appelle `body` pour chaque ligne complète (sans « \n ») ; `body` rend false pour arrêter.
-    /// Rend false si une ligne partielle reste en fin de fichier.
+    /// Calls `body` for each complete line (without "\n"); `body` returns false to stop.
+    /// Returns false if a partial line remains at the end of the file.
     @discardableResult
     func forEachLine(_ body: (UnsafeRawBufferPointer, Int) -> Bool) -> Bool {
         while true {

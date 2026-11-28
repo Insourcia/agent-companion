@@ -3,22 +3,22 @@ import AgtTools
 import ArgumentParser
 import Foundation
 
-/// `agco hook <événement>` : appelé par Claude Code (bloc `hooks` posé par `agco hook install`). Lit l'entrée
-/// du hook sur stdin, en transmet au démon les champs utiles (jamais le prompt ni les arguments des outils) et
-/// sort toujours avec 0, sans rien écrire : un démon arrêté ou lent ne gêne jamais la session. Exceptions :
-/// UserPromptSubmit, qui écrit sur stdout les messages de salle en attente (`additionalContext`), et la veille
-/// (`agco hook rewake`, `HookRewake`), qui réveille une session inactive.
+/// `agco hook <event>`: called by Claude Code (`hooks` block installed by `agco hook install`). Reads the hook
+/// input on stdin, forwards the useful fields to the daemon (never the prompt nor the tool arguments) and
+/// always exits with 0, writing nothing: a stopped or slow daemon never gets in the session's way. Exceptions:
+/// UserPromptSubmit, which writes pending room messages to stdout (`additionalContext`), and the watch
+/// (`agco hook rewake`, `HookRewake`), which wakes up an idle session.
 struct HookCommand: ParsableCommand {
     static let configuration = CommandConfiguration(commandName: "hook",
-        abstract: "Hooks de Claude Code vers le démon (attente, fin de tour, messages de salle, veille) ; installation dans un profil.",
+        abstract: L("Claude Code hooks to the daemon (waiting, end of turn, room messages, watch); install in a profile."),
         subcommands: [HookInstallCommand.self, HookRewakeCommand.self, HookEventCommand.self], defaultSubcommand: HookEventCommand.self)
 }
 
 struct HookEventCommand: ParsableCommand {
     static let configuration = CommandConfiguration(commandName: "event",
-        abstract: "Transmet un événement de hook au démon (Notification, Stop, StopFailure, UserPromptSubmit, PostToolUse, SessionStart, PreToolUse).",
+        abstract: L("Forwards a hook event to the daemon (Notification, Stop, StopFailure, UserPromptSubmit, PostToolUse, SessionStart, PreToolUse)."),
         shouldDisplay: false)
-    @Argument(help: "Événement.") var event: String = ""
+    @Argument(help: ArgumentHelp(L("Event."))) var event: String = ""
 
     func run() throws {
         HookForwarder.forward(event: event)
@@ -27,7 +27,7 @@ struct HookEventCommand: ParsableCommand {
 }
 
 enum HookForwarder {
-    /// Entrée lue au plus : un PostToolUse porte la sortie de l'outil, parfois de plusieurs Mo, dont rien ne sert.
+    /// Maximum input read: a PostToolUse carries the tool's output, sometimes several MB, none of which is used.
     static let maxInput = 4 << 20
 
     static func forward(event: String) {
@@ -50,21 +50,21 @@ enum HookForwarder {
 }
 
 extension FileHandle {
-    /// Lit jusqu'à `n` octets ou la fin du flux.
+    /// Reads up to `n` bytes or until the end of the stream.
     func readData(upToCount n: Int) -> Data {
         (try? read(upToCount: n)) ?? Data()
     }
 }
 
-/// `agco hook install --profile <dossier> [--write]` : montre le bloc `hooks` d'Agent Companion à fusionner
-/// dans le `settings.json` du profil ; l'écrit seulement avec `--write`, sans toucher aux hooks existants.
+/// `agco hook install --profile <directory> [--write]`: shows the Agent Companion `hooks` block to merge
+/// into the profile's `settings.json`; only writes it with `--write`, without touching existing hooks.
 struct HookInstallCommand: ParsableCommand {
     static let configuration = CommandConfiguration(commandName: "install",
-        abstract: "Montre les hooks d'Agent Companion à ajouter au settings.json d'un profil ; les écrit avec --write.")
-    @Option(name: .long, help: "Profil : dossier (~/.claude-2) ou nom suivi par l'app.") var profile: String
-    @Flag(name: .customLong("dry-run"), help: "Aperçu seulement (le défaut).") var dryRun = false
-    @Flag(name: .long, help: "Écrire dans settings.json (après confirmation, sauf --yes).") var write = false
-    @Flag(name: .long, help: "Sans confirmation (avec --write).") var yes = false
+        abstract: L("Shows the Agent Companion hooks to add to a profile's settings.json; writes them with --write."))
+    @Option(name: .long, help: ArgumentHelp(L("Profile: folder (~/.claude-2) or the name of a profile tracked by the app."))) var profile: String
+    @Flag(name: .customLong("dry-run"), help: ArgumentHelp(L("Preview only (the default)."))) var dryRun = false
+    @Flag(name: .long, help: ArgumentHelp(L("Write to settings.json (after confirmation, unless --yes)."))) var write = false
+    @Flag(name: .long, help: ArgumentHelp(L("No confirmation (with --write)."))) var yes = false
     @OptionGroup var opts: JSONOption
 
     func run() throws {
@@ -76,46 +76,46 @@ struct HookInstallCommand: ParsableCommand {
         do { preview = try HookInstaller.preview(configDir: dir, agco: agco) } catch { fail("\(error)", code: Exit.error) }
         let previewOnly = dryRun || !write
         if opts.json, previewOnly { printJSON(try JSONValue.from(preview)); return }
-        print("Profil : \(dir)/settings.json")
+        print(L(format: "Profile: %@/settings.json", dir))
         for c in preview.changes {
             let what: String
             switch c.status {
-            case .added: what = "ajouté"
-            case .updated: what = "mis à jour"
-            case .present: what = "déjà là"
+            case .added: what = L("added")
+            case .updated: what = L("updated")
+            case .present: what = L("already there")
             }
-            print("  \(c.event)\(c.matcher.map { " [\($0)]" } ?? "") : \(what)")
+            print("  " + L(format: "%@: %@", "\(c.event)\(c.matcher.map { " [\($0)]" } ?? "")", what))
         }
         if previewOnly {
-            print("\nBloc à fusionner (les hooks existants ne changent pas) :\n\(preview.block)")
-            if !preview.upToDate { print("\nRien n'a été écrit. Pour l'écrire : agco hook install --profile \(shellQuoted(profile)) --write") }
+            print("\n" + L(format: "Block to merge (existing hooks do not change):\n%@", preview.block))
+            if !preview.upToDate { print("\n" + L(format: "Nothing was written. To write it: agco hook install --profile %@ --write", shellQuoted(profile))) }
             return
         }
-        if preview.upToDate { print("rien à faire : les hooks sont déjà installés"); return }
+        if preview.upToDate { print(L("nothing to do: the hooks are already installed")); return }
         if !yes {
-            guard isatty(0) != 0 else { fail("confirmation requise : --yes hors d'un terminal", code: ExitCode.validationFailure.rawValue) }
-            FileHandle.standardError.write("Écrire dans \(dir)/settings.json (copie settings.json.agt-bak avant la première écriture) ? (o/N) ".data(using: .utf8)!)
-            guard let a = readLine()?.lowercased(), a == "o" || a == "oui" else { print("rien n'a été modifié"); return }
+            guard isatty(0) != 0 else { fail(L("confirmation required: --yes outside a terminal"), code: ExitCode.validationFailure.rawValue) }
+            FileHandle.standardError.write(L(format: "Write to %@/settings.json (copy settings.json.agt-bak before the first write)? (y/N) ", dir).data(using: .utf8)!)
+            guard let a = readLine()?.lowercased(), ["o", "oui", "y", "yes"].contains(a) else { print(L("nothing was changed")); return }
         }
         do { try HookInstaller.install(configDir: dir, agco: agco, expected: preview.fingerprint) } catch { fail("\(error)", code: Exit.error) }
-        print("hooks installés : ils servent aux sessions ouvertes à partir de maintenant")
+        print(L("hooks installed: they apply to sessions opened from now on"))
     }
 }
 
-/// `agco salle poster <salle> <session> <message>` : message de salle remis à la session comme une information (pas
-/// une instruction), tout de suite si elle attend (veille, `agco hook rewake`), sinon au début de son prochain tour
-/// (hook UserPromptSubmit).
+/// `agco room post <room> <session> <message>`: room message delivered to the session as information (not
+/// an instruction), right away if it is waiting (watch, `agco hook rewake`), otherwise at the start of its next turn
+/// (UserPromptSubmit hook).
 struct RoomPostCommand: ParsableCommand {
-    static let configuration = CommandConfiguration(commandName: "poster",
-        abstract: "Laisse un message à une participante : remis tout de suite si elle attend (veille), sinon au début de son prochain tour.")
-    @Argument(help: "Salle (identifiant).") var salle: String
-    @Argument(help: "Session participante (identifiant ou préfixe).") var session: String
+    static let configuration = CommandConfiguration(commandName: "post",
+        abstract: L("Leaves a message for a participant: delivered right away if it is waiting (watch), otherwise at the start of its next turn."), aliases: ["poster"])
+    @Argument(help: ArgumentHelp(L("Room (ID)."), valueName: "room")) var room: String
+    @Argument(help: ArgumentHelp(L("Participant session (ID or prefix)."))) var session: String
     @Argument(help: "Message.") var message: String
-    @Option(name: .long, help: "Auteur affiché (par défaut : l'animatrice).") var auteur: String?
+    @Option(name: [.customLong("author"), .customLong("auteur")], help: ArgumentHelp(L("Author shown (default: the facilitator)."), valueName: "author")) var author: String?
     func run() throws {
-        var p: [String: JSONValue] = ["room": .string(salle), "session": .string(session), "text": .string(message)]
-        if let auteur { p["author"] = .string(auteur) }
+        var p: [String: JSONValue] = ["room": .string(room), "session": .string(session), "text": .string(message)]
+        if let author { p["author"] = .string(author) }
         let r = daemonCall("rooms.inbox.post", .object(p))
-        print("message laissé à \(r["session"]?.stringValue?.prefix(8) ?? "?") : remis dès qu'elle attend, ou à son prochain tour")
+        print(L(format: "message left for %@: delivered as soon as it is waiting, or on its next turn", r["session"]?.stringValue.map { String($0.prefix(8)) } ?? "?"))
     }
 }

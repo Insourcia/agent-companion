@@ -1,47 +1,47 @@
 import AgtCore
 import Foundation
 
-/// Un bus lu par le démon (spec §8) : un `config` de `~/.agent-bus/buses/<nom>/`, ou le bus local de l'app.
+/// A bus read by the daemon (spec §8): a `config` from `~/.agent-bus/buses/<nom>/`, or the app's local bus.
 public struct BusConfig: Sendable, Equatable {
-    /// Nom du dossier (`equipe`, `local`) : c'est la clé `bus_id` des tables.
+    /// Folder name (`equipe`, `local`): it is the `bus_id` key of the tables.
     public var name: String
-    /// Identité de ce poste sur le bus (`BUS_ID`).
+    /// Identity of this machine on the bus (`BUS_ID`).
     public var identity: String
     public var url: String
     public var stream: String
     public var marker: String
-    /// Dossier du bus (`inbox.log`, `sent.log`, `threads/`).
+    /// Bus folder (`inbox.log`, `sent.log`, `threads/`).
     public var dir: URL
-    /// Racine passée aux scripts d'équipe par `AGENT_BUS_HOME`.
+    /// Root passed to the team scripts through `AGENT_BUS_HOME`.
     public var home: URL
     public var local: Bool
-    /// Équipe de l'espace portée par ce bus : messages chiffrés sur le flux `MESSAGES`, cartes chiffrées dans le
-    /// seau `cartes`, sans les scripts de `~/.agent-bus`.
-    public var espace: EspaceLink?
+    /// Space team carried by this bus: encrypted messages on the `MESSAGES` stream, encrypted cards in the
+    /// `cartes` bucket, without the `~/.agent-bus` scripts.
+    public var space: SpaceLink?
 
     public init(name: String, identity: String, url: String, stream: String, marker: String, dir: URL, home: URL, local: Bool,
-                espace: EspaceLink? = nil) {
+                space: SpaceLink? = nil) {
         self.name = name; self.identity = identity; self.url = url; self.stream = stream
-        self.marker = marker; self.dir = dir; self.home = home; self.local = local; self.espace = espace
+        self.marker = marker; self.dir = dir; self.home = home; self.local = local; self.space = space
     }
 
-    /// Connexion du client `nats` : le serveur, plus l'identité du compte de l'équipe pour l'espace.
-    public var conn: NatsConn { espace?.conn ?? .server(url) }
-    /// Sujets lus sur le flux.
-    public var subjects: String { espace == nil ? "agents.>" : "msg.>" }
-    /// Nom montré : celui de l'équipe pour l'espace, celui du dossier sinon.
-    public var label: String { espace.map { "\($0.teamName) (espace)" } ?? name }
+    /// `nats` client connection: the server, plus the identity of the team account for the space.
+    public var conn: NatsConn { space?.conn ?? .server(url) }
+    /// Subjects read from the stream.
+    public var subjects: String { space == nil ? "agents.>" : "msg.>" }
+    /// Displayed name: the team's for the space, the folder's otherwise.
+    public var label: String { space.map { L(format: "%@ (space)", $0.teamName) } ?? name }
 
-    /// Nom de bus d'une équipe de l'espace : clé `bus_id` des tables, stable tant que l'équipe existe.
-    public static func espaceName(team: String) -> String { "espace-\(team)" }
+    /// Bus name of a space team: `bus_id` key of the tables, stable as long as the team exists.
+    public static func spaceName(team: String) -> String { "espace-\(team)" }
 }
 
-/// Équipe de l'espace derrière un bus.
-public struct EspaceLink: Sendable, Equatable {
+/// Space team behind a bus.
+public struct SpaceLink: Sendable, Equatable {
     public var server: String
     public var team: String
     public var teamName: String
-    /// `Espace.natsConn` : serveur, sentinelle et jeton de l'appareil pour le compte NATS de l'équipe.
+    /// `Space.natsConn`: server, sentinel and device token for the team's NATS account.
     public var conn: NatsConn
 
     public init(server: String, team: String, teamName: String, conn: NatsConn) {
@@ -51,7 +51,7 @@ public struct EspaceLink: Sendable, Equatable {
 
 extension BusConfig {
 
-    /// Lit `KEY="valeur"` ligne à ligne, sans exécuter le fichier (il est fait pour être sourcé par bash).
+    /// Reads `KEY="valeur"` line by line, without executing the file (it is meant to be sourced by bash).
     public static func parseAssignments(_ text: String) -> [String: String] {
         var out: [String: String] = [:]
         for raw in text.split(whereSeparator: \.isNewline) {
@@ -68,7 +68,7 @@ extension BusConfig {
         return out
     }
 
-    /// Bus déclarés sous `home/buses/*/config`. Valeurs par défaut identiques à `agent-bus-common.sh`.
+    /// Buses declared under `home/buses/*/config`. Defaults identical to `agent-bus-common.sh`.
     public static func discover(home: URL, fallbackIdentity: String) -> [BusConfig] {
         let buses = home.appendingPathComponent("buses", isDirectory: true)
         let names = (try? FileManager.default.contentsOfDirectory(atPath: buses.path))?.sorted() ?? []
@@ -84,7 +84,7 @@ extension BusConfig {
     }
 }
 
-/// Corps d'un message tel que l'écrit `agent-bus-say.sh` :
+/// Message body as written by `agent-bus-say.sh`:
 /// `AAAA-MM-JJ[ HH:MM] nom@dépôt#session>destinataire[ [portée]]: texte`.
 public struct BusEnvelope: Sendable, Equatable {
     public var date: String
@@ -94,16 +94,16 @@ public struct BusEnvelope: Sendable, Equatable {
     public var scope: String?
     public var text: String
 
-    /// Nom seul de l'expéditeur (`victor` dans `victor@data#300852b3`).
+    /// Sender's bare name (`victor` in `victor@data#300852b3`).
     public var senderName: String { String(sender.prefix { $0 != "@" && $0 != "#" }) }
-    /// Dépôt d'où le message est parti.
+    /// Repo the message was sent from.
     public var senderRepo: String? {
         guard let at = sender.firstIndex(of: "@") else { return nil }
         let rest = sender[sender.index(after: at)...]
         let repo = String(rest.prefix { $0 != "#" })
         return repo.isEmpty ? nil : repo
     }
-    /// Huit premiers caractères de la session émettrice : c'est l'identifiant du fil côté scripts.
+    /// First eight characters of the sending session: it is the thread identifier on the scripts' side.
     public var senderTag: String? {
         guard let h = sender.lastIndex(of: "#") else { return nil }
         let t = String(sender[sender.index(after: h)...])
@@ -121,19 +121,19 @@ public struct BusEnvelope: Sendable, Equatable {
         return BusEnvelope(date: g(1)!, time: g(2), sender: g(3)!, recipient: g(4)!, scope: g(5), text: g(6) ?? "")
     }
 
-    /// Une ligne d'`inbox.log` ou de `sent.log` commence-t-elle un message ?
+    /// Does a line of `inbox.log` or `sent.log` start a message?
     public static func startsMessage(_ line: Substring) -> Bool {
         line.range(of: #"^\d{4}-\d{2}-\d{2}( \d{2}:\d{2})? [^>\s-][^>\s]*>[^\s:\[]+( \[[A-Za-z0-9_.-]+\])?: "#, options: .regularExpression) != nil
     }
 
-    /// Nature d'un message pour la vue Fils : fichier déposé, information diffusée, ou demande adressée.
+    /// Kind of a message for the Threads view: dropped file, broadcast information, or addressed request.
     public var kind: String {
         if text.hasPrefix("fichier déposé") { return "fichier" }
         return recipient == "all" ? "info" : "demande"
     }
 }
 
-/// Message reçu du flux : en-tête de `nats sub --stream` puis données (une ligne en base64 grâce à `--translate`).
+/// Message received from the stream: `nats sub --stream` header then data (one base64 line thanks to `--translate`).
 public struct StreamMessage: Sendable, Equatable {
     public var stream: String
     public var seq: Int64
@@ -142,8 +142,8 @@ public struct StreamMessage: Sendable, Equatable {
     public var data: String
 }
 
-/// Lit la sortie de `nats sub --stream S --translate base64` ligne par ligne.
-/// À partir de 1000, `nats` écrit les séquences avec un séparateur de milliers (`seq: 1,000`).
+/// Reads the output of `nats sub --stream S --translate base64` line by line.
+/// From 1000 on, `nats` writes sequences with a thousands separator (`seq: 1,000`).
 public struct SubOutputParser {
     nonisolated(unsafe) private static let header = try! NSRegularExpression(
         pattern: #"^\[#\d+\] Received JetStream message: stream: (\S+) seq: ([\d,]+) / pending: [\d,]+ / subject: (\S+) / time: (\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})"#)
@@ -176,8 +176,8 @@ public struct SubOutputParser {
     }
 }
 
-/// Messages d'`inbox.log` / `sent.log`, pour le démarrage à froid quand NATS est injoignable.
-/// Une ligne qui ne commence pas un message prolonge le précédent (message sur plusieurs lignes).
+/// Messages from `inbox.log` / `sent.log`, for cold start when NATS is unreachable.
+/// A line that does not start a message continues the previous one (multi-line message).
 public enum BusLogReader {
     public static func read(_ url: URL) -> [(line: Int, env: BusEnvelope)] {
         guard let text = try? String(contentsOf: url, encoding: .utf8) else { return [] }
@@ -204,7 +204,7 @@ public enum BusLogReader {
         return e
     }
 
-    /// Horodatage d'une ligne de journal : date et heure si présentes, sinon minuit (heure locale).
+    /// Timestamp of a log line: date and time if present, otherwise midnight (local time).
     public static func timestamp(_ e: BusEnvelope) -> Int64 {
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX")

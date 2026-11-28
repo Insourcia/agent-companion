@@ -2,7 +2,7 @@ import AgtCore
 import AgtInterop
 import Foundation
 
-/// Serveur de la socket Unix (spec §6). Une connexion peut envoyer des requêtes et s'abonner aux événements.
+/// Unix socket server (spec §6). A connection can send requests and subscribe to events.
 final class SocketServer: @unchecked Sendable {
     typealias Handler = (JSONValue?) throws -> JSONValue
 
@@ -15,11 +15,11 @@ final class SocketServer: @unchecked Sendable {
     private let lock = NSLock()
     private var connections: [ObjectIdentifier: Connection] = [:]
 
-    // Regroupement des événements db.changed sur 250 ms.
+    // Coalesces db.changed events over 250 ms.
     private var pendingTables = Set<String>()
     private var flushScheduled = false
     private let eventQueue = DispatchQueue(label: "agcod.events")
-    /// Débit et files d'écriture, lus par `daemon.metrics` et le diagnostic.
+    /// Throughput and write queues, read by `daemon.metrics` and the diagnostic.
     let metrics = StreamMetrics()
 
     init(path: String) { self.path = path }
@@ -66,11 +66,11 @@ final class SocketServer: @unchecked Sendable {
 
     fileprivate func handle(_ line: Data, from conn: Connection) {
         guard let req = try? JSONDecoder().decode(AgtRequest.self, from: line) else {
-            conn.send(AgtResponse(id: 0, error: AgtError("requete", "JSON illisible")))
+            conn.send(AgtResponse(id: 0, error: AgtError("bad_request", L("unreadable JSON"))))
             return
         }
         guard req.v == AgtProtocol.version else {
-            conn.send(AgtResponse(id: req.id, error: AgtError("version", "version de protocole \(req.v) inconnue, attendu \(AgtProtocol.version)")))
+            conn.send(AgtResponse(id: req.id, error: AgtError("version", L(format: "unknown protocol version %lld, expected %lld", req.v, AgtProtocol.version))))
             return
         }
         if req.method == "events.subscribe" {
@@ -93,7 +93,7 @@ final class SocketServer: @unchecked Sendable {
             return
         }
         guard let h = handlers[req.method] else {
-            conn.send(AgtResponse(id: req.id, error: AgtError("methode", "méthode inconnue : \(req.method)")))
+            conn.send(AgtResponse(id: req.id, error: AgtError("unknown_method", L(format: "unknown method: %@", req.method))))
             return
         }
         workQueue.async {
@@ -109,7 +109,7 @@ final class SocketServer: @unchecked Sendable {
         }
     }
 
-    /// Signale que des tables ont changé ; les abonnés reçoivent un événement regroupé sur 250 ms.
+    /// Signals that tables changed; subscribers receive an event coalesced over 250 ms.
     func notifyChanged(_ tables: [String]) {
         metrics.notified(tables: tables.count)
         eventQueue.async {
@@ -155,7 +155,7 @@ private final class Connection: @unchecked Sendable {
     weak var server: SocketServer?
     private let queue = DispatchQueue(label: "agcod.conn")
     private var source: DispatchSourceRead?
-    /// 32 Mo par requête, comme le corps d'une requête du pont MCP.
+    /// 32 MB per request, like the body of an MCP bridge request.
     private var lb = LineBuffer(limit: 32 << 20)
     var subscribed = false
     /// Patterns and privacy level of a public event subscription (`events.subscribe` with `types`).
@@ -194,7 +194,7 @@ private final class Connection: @unchecked Sendable {
         sendRaw(data)
     }
 
-    /// L'écriture est bloquante : un abonné qui ne lit plus retient ici les envois suivants, comptés en attente.
+    /// The write is blocking: a subscriber that stops reading holds back the following sends here, counted as pending.
     func sendRaw(_ data: Data) {
         let id = ObjectIdentifier(self)
         server?.metrics.enqueued(id, size: data.count)

@@ -1,7 +1,7 @@
 import Foundation
 
-/// Prompts des tâches (§7.2) : `Resources/prompts/<type>.md`, embarqués dans le binaire.
-/// La première ligne porte la version (`<!-- version: journal-1 -->`), enregistrée avec chaque exécution.
+/// Task prompts (§7.2): `Resources/prompts/<type>.md`, embedded in the binary.
+/// The first line carries the version (`<!-- version: journal-1 -->`), recorded with each run.
 public enum Prompts {
     public struct Prompt: Sendable {
         public let version: String
@@ -21,17 +21,17 @@ public enum Prompts {
 
     public static func prompt(_ t: TaskType) -> Prompt {
         switch t {
-        case .titre: return load(PackageResources.titre_md)
+        case .title: return load(PackageResources.title_md)
         case .journal: return load(PackageResources.journal_md)
         case .retrospective: return load(PackageResources.retrospective_md)
-        case .rapport: return load(PackageResources.rapport_md)
-        case .nettoyage: return load(PackageResources.nettoyage_md)
-        case .doublons: return load(PackageResources.doublons_md)
+        case .report: return load(PackageResources.report_md)
+        case .cleanup: return load(PackageResources.cleanup_md)
+        case .duplicates: return load(PackageResources.duplicates_md)
         case .export: return load(PackageResources.export_md)
-        case .recherche: return load(PackageResources.recherche_md)
+        case .search: return load(PackageResources.search_md)
         }
     }
 
-    /// Seconde phase de la recherche par le modèle : le tri des sessions candidates.
-    public static var rechercheTri: Prompt { load(PackageResources.recherche_tri_md) }
+    /// Second phase of the model-assisted search: sorting the candidate sessions.
+    public static var searchRanking: Prompt { load(PackageResources.search_ranking_md) }
 }

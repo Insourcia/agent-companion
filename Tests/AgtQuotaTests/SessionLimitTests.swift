@@ -3,7 +3,7 @@ import AgtCore
 import Foundation
 import Testing
 
-/// Session bloquée par une limite. Lignes de transcript réduites à ce qui sert, valeurs inventées.
+/// Session blocked by a limit. Transcript lines trimmed to what matters, made-up values.
 @Suite struct SessionLimitTests {
     let now: Int64 = 1_795_800_000_000
 
@@ -13,7 +13,7 @@ import Testing
         #expect(h.resetsAt == 1_790_862_600_000 && h.window == "five_hour" && h.at == 1_790_859_056_694)
         let new = #"{"type":"assistant","timestamp":"2026-11-24T16:24:20.372Z","apiError":"usage_limit_reached","apiErrorParams":{"rate_limit_info":{"status":"rejected","resetsAt":1795809600,"rateLimitType":"seven_day"}},"quotaLimits":{"status":"rejected","resetsAt":1795809600}}"#
         #expect(SessionLimit.parse(new)?.window == "seven_day")
-        // Un relevé accepté (allowed) n'est pas un blocage.
+        // An accepted reading (allowed) is not a block.
         #expect(SessionLimit.parse(#"{"quotaLimits":{"status":"allowed","resetsAt":1795809600}}"#) == nil)
         #expect(SessionLimit.parse(#"{"type":"assistant","message":{}}"#) == nil)
     }
@@ -24,7 +24,7 @@ import Testing
         #expect(b == SessionLimit.Block(window: "five_hour", resetsAt: now + 3_600_000, source: .event))
         #expect(SessionLimit.block(hit: hit, lastPromptAt: now - 1_000, windows: [], readAt: nil, now: now) == nil, "nouveau tour")
         #expect(SessionLimit.block(hit: hit, lastPromptAt: nil, windows: [], readAt: nil, now: now + 3_700_000) == nil, "réinitialisée")
-        // Un relevé postérieur montre la fenêtre revenue (réinitialisation anticipée).
+        // A later reading shows the window is back (early reset).
         let back = [QuotaWindow(window: "five_hour", utilization: 3, resetsAt: now + 5 * 3_600_000)]
         #expect(SessionLimit.block(hit: hit, lastPromptAt: nil, windows: back, readAt: now - 10_000, now: now) == nil)
     }

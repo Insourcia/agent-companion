@@ -3,25 +3,25 @@ import CryptoKit
 import Foundation
 import GRDB
 
-/// Vue des MCP et éditeur de hooks (après la v1). Lecture de `<profil>/.claude.json`, `<profil>/settings.json`
-/// et des `.mcp.json` des projets connus. Les valeurs d'`env` et de `headers` ne sont jamais lues dans la sortie :
-/// seuls leurs noms le sont (elles portent des secrets).
+/// MCP view and hook editor (post-v1). Reads `<profile>/.claude.json`, `<profile>/settings.json`
+/// and the `.mcp.json` of known projects. `env` and `headers` values are never read into the output:
+/// only their names are (they carry secrets).
 public struct MCPServer: Codable, Sendable, Hashable {
     public var name: String
     public var profile: String
-    /// `utilisateur`, `projet` (entrée de `.claude.json` pour un dossier) ou `fichier` (`.mcp.json` d'un dépôt).
+    /// `utilisateur` (user), `projet` (a `.claude.json` entry for a directory) or `fichier` (a repository's `.mcp.json`).
     public var scope: String
     public var project: String?
     public var transport: String
-    /// Commande et arguments, ou URL sans sa requête.
+    /// Command and arguments, or URL without its query.
     public var target: String
     public var envKeys: [String]
     public var headerKeys: [String]
     public var headersHelper: Bool
     public var calls30d: Int
     public var lastUsedAt: Int64?
-    /// Copies lancées par les sessions ouvertes (une par session pour un serveur stdio) et leur mémoire
-    /// (empreinte, enfants compris), relevées par le démon au moment de la demande.
+    /// Copies launched by open sessions (one per session for a stdio server) and their memory
+    /// (footprint, children included), collected by the daemon at request time.
     public var copies: Int = 0
     public var memoryBytes: Int64 = 0
 }
@@ -52,7 +52,7 @@ public enum ToolsReader {
         return (try? JSONSerialization.jsonObject(with: d)) as? [String: Any]
     }
 
-    /// Cible lisible : commande et arguments, ou URL sans requête ni identifiants (`user:pass@`).
+    /// Readable target: command and arguments, or URL without query or credentials (`user:pass@`).
     static func target(_ v: [String: Any]) -> (String, String) {
         if let url = v["url"] as? String {
             var c = URLComponents(string: url)
@@ -61,8 +61,8 @@ public enum ToolsReader {
         }
         var cmd = (v["command"] as? String) ?? "?"
         var args = (v["args"] as? [String]) ?? []
-        // Déclaration relayée (`agco mcp-relais <nom> -- …`) : le serveur est la commande d'origine. Les copies
-        // lancées avant la bascule et les relais (dont les arguments la contiennent) se rangent ainsi sous lui.
+        // Relayed declaration (`agco mcp-relay <name> -- …`): the server is the original command. Copies
+        // launched before the switch and the relays (whose arguments contain it) are thus filed under it.
         if let u = MCPRelayDecl.unwrap(command: cmd, args: args) { (cmd, args) = u }
         return ((v["type"] as? String) ?? "stdio", ([cmd] + args).joined(separator: " "))
     }
@@ -75,12 +75,12 @@ public enum ToolsReader {
                          headersHelper: v["headersHelper"] != nil, calls30d: 0, lastUsedAt: nil)
     }
 
-    /// Serveurs déclarés dans les profils et dans les `.mcp.json` des projets donnés.
+    /// Servers declared in the profiles and in the `.mcp.json` of the given projects.
     public static func mcpServers(profiles: [Profile], projects: [String]) -> [MCPServer] {
         var out: [MCPServer] = []
         for p in profiles {
             let base = URL(fileURLWithPath: p.configDir)
-            // `.claude.json` vit dans le dossier du profil quand CLAUDE_CONFIG_DIR est réglé, à côté de `~/.claude` sinon.
+            // `.claude.json` lives in the profile directory when CLAUDE_CONFIG_DIR is set, next to `~/.claude` otherwise.
             let file = FileManager.default.fileExists(atPath: base.appendingPathComponent(".claude.json").path)
                 ? base.appendingPathComponent(".claude.json")
                 : base.deletingLastPathComponent().appendingPathComponent(".claude.json")
@@ -103,7 +103,7 @@ public enum ToolsReader {
         return out.sorted { ($0.name.lowercased(), $0.profile, $0.project ?? "") < ($1.name.lowercased(), $1.profile, $1.project ?? "") }
     }
 
-    /// Usage sur 30 jours, tiré des appels d'outils `mcp__<serveur>__<outil>` des transcripts.
+    /// Usage over 30 days, taken from `mcp__<server>__<tool>` tool calls in transcripts.
     public static func usage(_ db: Database, since: Int64) throws -> [String: (Int, Int64)] {
         var out: [String: (Int, Int64)] = [:]
         for r in try Row.fetchAll(db, sql: """
@@ -117,20 +117,20 @@ public enum ToolsReader {
         return out
     }
 
-    /// Les noms d'outils de Claude Code remplacent les caractères hors `[A-Za-z0-9_-]` par `_`.
-    /// Lanceurs et mots génériques d'une commande de serveur : ils ne disent pas de quel serveur il s'agit.
+    /// Claude Code tool names replace characters outside `[A-Za-z0-9_-]` with `_`.
+    /// Launchers and generic words in a server command: they do not say which server it is.
     static let launchers: Set<String> = ["npx", "npm", "exec", "uvx", "uv", "tool", "run", "node", "python", "python3", "bunx", "bun",
                                          "deno", "pnpm", "dlx", "yarn", "pipx", "env", "sh", "bash", "zsh", "-c", "--"]
 
-    /// Mot sans sa version : `@playwright/mcp@latest` → `@playwright/mcp`, `tavily-mcp@0.2.1` → `tavily-mcp`.
+    /// Word without its version: `@playwright/mcp@latest` → `@playwright/mcp`, `tavily-mcp@0.2.1` → `tavily-mcp`.
     static func unversioned(_ t: String) -> String {
         let from = t.hasPrefix("@") ? t.index(after: t.startIndex) : t.startIndex
         guard let at = t[from...].firstIndex(of: "@") else { return t }
         return String(t[..<at])
     }
 
-    /// Ce qui désigne un serveur stdio dans sa commande : le premier mot qui n'est ni un lanceur ni une option,
-    /// sans sa version (le paquet, ou le chemin du script). Nil pour une commande faite uniquement de lanceurs.
+    /// What identifies a stdio server in its command: the first word that is neither a launcher nor an option,
+    /// without its version (the package, or the script path). Nil for a command made only of launchers.
     public static func signature(_ target: String) -> String? {
         for raw in target.split(whereSeparator: \.isWhitespace).map(String.init) {
             let t = unversioned(raw)
@@ -141,9 +141,9 @@ public enum ToolsReader {
         return nil
     }
 
-    /// Un processus (ses arguments) est-il une copie du serveur de cette signature ?
-    /// npm réécrit le titre de son processus (`npm exec @x/y@1.0`) : ses arguments arrivent en une seule chaîne,
-    /// d'où le découpage sur les espaces.
+    /// Is a process (its arguments) a copy of the server with this signature?
+    /// npm rewrites its process title (`npm exec @x/y@1.0`): its arguments arrive as a single string,
+    /// hence the split on spaces.
     public static func matches(signature: String, argv: [String]) -> Bool {
         argv.flatMap { $0.split(whereSeparator: \.isWhitespace).map(String.init) }.contains { a in
             let t = unversioned(a)
@@ -151,16 +151,16 @@ public enum ToolsReader {
         }
     }
 
-    /// Nom court d'un processus sans serveur reconnu (serveur de langage, shell…) : son premier mot significatif.
+    /// Short name of a process with no recognized server (language server, shell…): its first meaningful word.
     public static func processLabel(_ argv: [String]) -> String {
         let joined = argv.joined(separator: " ")
         let sig = signature(joined) ?? argv.first ?? "?"
         return (sig as NSString).lastPathComponent
     }
 
-    /// Un sous-processus qui n'est sous aucun serveur déclaré, mais dont la commande dit MCP (`…-mcp-server`,
-    /// `@modelcontextprotocol/server-memory`) : un serveur retiré de la configuration, que font encore tourner
-    /// des sessions ouvertes avant son retrait.
+    /// A subprocess that is under no declared server, but whose command says MCP (`…-mcp-server`,
+    /// `@modelcontextprotocol/server-memory`): a server removed from the configuration, still kept running
+    /// by sessions opened before its removal.
     public static func looksLikeMCP(_ argv: [String]) -> Bool {
         let s = argv.joined(separator: " ").lowercased()
         return s.contains("modelcontextprotocol") || s.range(of: #"(^|[^a-z])mcp([^a-z]|$)"#, options: .regularExpression) != nil
@@ -190,9 +190,9 @@ public enum ToolsReader {
     }
 }
 
-/// Éditeur de hooks : ajoute ou retire une commande dans `settings.json` d'un profil.
-/// Garde-fous : empreinte du fichier exigée (pas d'écriture sur un fichier modifié entre-temps),
-/// copie `settings.json.agt-bak` avant la première écriture, JSON relu après écriture.
+/// Hook editor: adds or removes a command in a profile's `settings.json`.
+/// Safeguards: file fingerprint required (no write to a file modified in the meantime),
+/// `settings.json.agt-bak` backup before the first write, JSON read back after writing.
 public enum HookEditor {
     public static let events = ["SessionStart", "UserPromptSubmit", "PreToolUse", "PermissionRequest", "PostToolUse", "Notification",
                                 "Stop", "StopFailure", "SubagentStop", "PreCompact", "SessionEnd"]
@@ -207,10 +207,10 @@ public enum HookEditor {
     static func load(_ configDir: String, expected: String?) throws -> (URL, [String: Any]) {
         let url = URL(fileURLWithPath: configDir).appendingPathComponent("settings.json")
         let fp = fingerprint(configDir: configDir)
-        if let expected, fp != expected { throw ToolsFailure("settings.json a changé depuis la lecture : recharge avant de modifier") }
+        if let expected, fp != expected { throw ToolsFailure(L("settings.json changed since it was read: reload before editing")) }
         guard fp != nil else { return (url, [:]) }
         guard let d = try? Data(contentsOf: url), let o = (try? JSONSerialization.jsonObject(with: d)) as? [String: Any] else {
-            throw ToolsFailure("settings.json illisible : rien n'a été modifié")
+            throw ToolsFailure(L("settings.json unreadable: nothing was changed"))
         }
         return (url, o)
     }
@@ -222,14 +222,14 @@ public enum HookEditor {
         let data = try JSONSerialization.data(withJSONObject: o, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
         try (data + Data("\n".utf8)).write(to: url, options: .atomic)
         guard let back = try? Data(contentsOf: url), (try? JSONSerialization.jsonObject(with: back)) != nil else {
-            throw ToolsFailure("relecture de settings.json impossible après écriture (copie : \(bak.lastPathComponent))")
+            throw ToolsFailure(L(format: "settings.json could not be read back after writing (copy: %@)", bak.lastPathComponent))
         }
     }
 
     public static func add(configDir: String, event: String, matcher: String?, command: String, timeout: Int? = nil, expected: String?) throws {
-        guard events.contains(event) else { throw ToolsFailure("événement inconnu : \(event)") }
+        guard events.contains(event) else { throw ToolsFailure(L(format: "unknown event: %@", event)) }
         let cmd = command.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !cmd.isEmpty else { throw ToolsFailure("commande vide") }
+        guard !cmd.isEmpty else { throw ToolsFailure(L("empty command")) }
         var (url, o) = try load(configDir, expected: expected)
         var hooks = (o["hooks"] as? [String: Any]) ?? [:]
         var groups = (hooks[event] as? [[String: Any]]) ?? []
@@ -238,7 +238,7 @@ public enum HookEditor {
         if let timeout { entry["timeout"] = timeout }
         if let gi = groups.firstIndex(where: { ($0["matcher"] as? String)?.nilIfEmpty == m }) {
             var list = (groups[gi]["hooks"] as? [[String: Any]]) ?? []
-            if list.contains(where: { $0["command"] as? String == cmd }) { throw ToolsFailure("ce hook existe déjà") }
+            if list.contains(where: { $0["command"] as? String == cmd }) { throw ToolsFailure(L("this hook already exists")) }
             list.append(entry)
             groups[gi]["hooks"] = list
         } else {
@@ -251,15 +251,15 @@ public enum HookEditor {
         try save(url, o)
     }
 
-    /// Retire le hook désigné ; la commande attendue protège d'un décalage d'indices.
+    /// Removes the designated hook; the expected command guards against an index shift.
     public static func remove(configDir: String, event: String, group: Int, index: Int, command: String?, expected: String?) throws {
         var (url, o) = try load(configDir, expected: expected)
         var hooks = (o["hooks"] as? [String: Any]) ?? [:]
         var groups = (hooks[event] as? [[String: Any]]) ?? []
-        guard groups.indices.contains(group) else { throw ToolsFailure("groupe \(group) introuvable pour \(event)") }
+        guard groups.indices.contains(group) else { throw ToolsFailure(L(format: "group %lld not found for %@", group, event)) }
         var list = (groups[group]["hooks"] as? [[String: Any]]) ?? []
-        guard list.indices.contains(index) else { throw ToolsFailure("hook \(index) introuvable") }
-        if let command, list[index]["command"] as? String != command { throw ToolsFailure("le hook à cette place a changé : recharge") }
+        guard list.indices.contains(index) else { throw ToolsFailure(L(format: "hook %lld not found", index)) }
+        if let command, list[index]["command"] as? String != command { throw ToolsFailure(L("the hook at this position changed: reload")) }
         list.remove(at: index)
         if list.isEmpty { groups.remove(at: group) } else { groups[group]["hooks"] = list }
         if groups.isEmpty { hooks.removeValue(forKey: event) } else { hooks[event] = groups }

@@ -4,9 +4,9 @@ import CryptoKit
 import Foundation
 import GRDB
 
-/// Destinations optionnelles (spec §10, ticket 10) : note Obsidian, rétrospective Notion.
-/// ClickUp a été retiré le 2026-11-22 : `clickup-session-task` le fait par le MCP ClickUp (écart 70).
-/// Toutes désactivées par défaut ; leurs jetons vivent dans le trousseau, leurs réglages dans `settings`.
+/// Optional destinations (spec §10, ticket 10): Obsidian note, Notion retrospective.
+/// ClickUp was removed on 2026-11-22: `clickup-session-task` does it through the ClickUp MCP (gap 70).
+/// All disabled by default; their tokens live in the keychain, their settings in `settings`.
 public enum Destination: String, CaseIterable, Codable, Sendable {
     case obsidian, notion
 
@@ -17,15 +17,15 @@ public enum Destination: String, CaseIterable, Codable, Sendable {
         }
     }
 
-    /// Ce que la destination reçoit, pour l'interface.
+    /// What the destination receives, for the UI.
     public var content: String {
         switch self {
-        case .obsidian: return "note d'apprentissage"
-        case .notion: return "rétrospective"
+        case .obsidian: return "learning note"
+        case .notion: return "retrospective"
         }
     }
 
-    /// Jeton rangé dans le trousseau (Obsidian n'en a pas : c'est un dossier local).
+    /// Token stored in the keychain (Obsidian has none: it is a local folder).
     public var needsToken: Bool { self != .obsidian }
 }
 
@@ -35,7 +35,7 @@ public struct DestFailure: Error, CustomStringConvertible, Sendable {
     public var description: String { message }
 }
 
-/// Contenu prêt à partir : l'utilisateur peut le modifier avant l'envoi.
+/// Content ready to send: the user can edit it before sending.
 public struct Draft: Codable, Sendable, Equatable {
     public var title: String
     public var body: String
@@ -43,7 +43,7 @@ public struct Draft: Codable, Sendable, Equatable {
     public init(title: String, body: String, tags: [String] = []) { self.title = title; self.body = body; self.tags = tags }
 }
 
-/// Envoi déjà fait (ligne de `exports`).
+/// A send already made (a row of `exports`).
 public struct ExportRecord: Sendable, Equatable {
     public var externalID: String?
     public var url: String?
@@ -52,7 +52,7 @@ public struct ExportRecord: Sendable, Equatable {
     public var title: String?
 }
 
-/// Matière source d'un envoi : son empreinte décide si « Renvoyer » est proposé.
+/// Source material of a send: its fingerprint decides whether "Renvoyer" (resend) is offered.
 public struct SourceState: Sendable {
     public var hash: String
     public var ready: Bool
@@ -67,12 +67,12 @@ public final class DestinationService: @unchecked Sendable {
 
     let db: DatabasePool
     public let keys: KeyStore
-    /// HTTP réel par curl ; remplacé dans les tests.
+    /// Real HTTP through curl; replaced in tests.
     public var transport: Transport = { m, u, h, b in try Curl.request(m, u, headers: h, body: b, timeout: 30) }
-    /// Rédaction par le moteur LLM (type `export`) ; branchée par le démon.
+    /// Drafting by the LLM engine (`export` kind); wired up by the daemon.
     public var drafter: ((String, Destination) throws -> Draft)?
     public var onChange: (([String]) -> Void)?
-    /// Lecture du jeton (trousseau) ; remplacée dans les tests.
+    /// Token lookup (keychain); replaced in tests.
     public lazy var token: (Destination) -> String? = { [keys] d in keys.key(for: d.rawValue) }
     public var notionBase: URL
 
@@ -83,7 +83,7 @@ public final class DestinationService: @unchecked Sendable {
         notionBase = URL(string: env["AGT_NOTION_URL"] ?? "https://api.notion.com/v1")!
     }
 
-    // MARK: Réglages
+    // MARK: Settings
 
     public func setting(_ key: String) -> JSONValue? {
         guard let s = try? db.read({ try String.fetchOne($0, sql: "SELECT value FROM settings WHERE key=?", arguments: [key]) }),
@@ -108,25 +108,25 @@ public final class DestinationService: @unchecked Sendable {
         onChange?(["settings"])
     }
 
-    /// Champs réglables par destination (clé de réglage, libellé, valeur par défaut).
+    /// Settable fields per destination (setting key, label, default value).
     public static func fields(_ d: Destination) -> [(key: String, label: String, placeholder: String)] {
         switch d {
-        case .obsidian: return [("vault", "Coffre (dossier)", "~/Obsidian"), ("folder", "Sous-dossier des notes", "Claude Code")]
-        case .notion: return [("database_id", "Identifiant de la base", "32 caractères hexadécimaux"),
-                              ("title_property", "Colonne de l'identifiant de session", "Session ID"),
-                              ("property", "Colonne de la rétrospective", "Retrospective")]
+        case .obsidian: return [("vault", L("Vault (folder)"), "~/Obsidian"), ("folder", L("Notes subfolder"), "Claude Code")]
+        case .notion: return [("database_id", L("Database ID"), L("32 hexadecimal characters")),
+                              ("title_property", L("Session ID column"), "Session ID"),
+                              ("property", L("Retrospective column"), "Retrospective")]
         }
     }
 
     public func enabled(_ d: Destination) -> Bool { setting("dest.\(d.rawValue).enabled")?.boolValue ?? false }
 
-    /// Ce qui manque pour envoyer (vide = prêt).
+    /// What is missing before sending (empty = ready).
     public func missing(_ d: Destination) -> [String] {
         var m: [String] = []
-        if d.needsToken, token(d) == nil { m.append("jeton") }
+        if d.needsToken, token(d) == nil { m.append(L("token")) }
         switch d {
-        case .obsidian: if string("dest.obsidian.vault") == nil { m.append("coffre") }
-        case .notion: if string("dest.notion.database_id") == nil { m.append("base") }
+        case .obsidian: if string("dest.obsidian.vault") == nil { m.append(L("vault")) }
+        case .notion: if string("dest.notion.database_id") == nil { m.append(L("database")) }
         }
         return m
     }
@@ -147,14 +147,14 @@ public final class DestinationService: @unchecked Sendable {
         })
     }
 
-    // MARK: Matière source et empreinte
+    // MARK: Source material and fingerprint
 
     static func sha(_ parts: [String]) -> String {
         let d = SHA256.hash(data: Data(parts.joined(separator: "\u{1F}").utf8))
         return d.map { String(format: "%02x", $0) }.joined()
     }
 
-    /// Dernière rétrospective de la session (corps Markdown).
+    /// Latest retrospective of the session (Markdown body).
     public static func retrospective(_ db: Database, session id: String) throws -> String? {
         try String.fetchOne(db, sql: """
             SELECT body_markdown FROM analysis_results WHERE kind='retrospective' AND scope=? ORDER BY id DESC LIMIT 1
@@ -162,15 +162,15 @@ public final class DestinationService: @unchecked Sendable {
     }
 
     public func source(_ db: Database, session id: String, _ d: Destination) throws -> SourceState {
-        guard let detail = try Queries.detail(db, id: id) else { throw DestFailure("session \(id) inconnue") }
+        guard let detail = try Queries.detail(db, id: id) else { throw DestFailure(L(format: "unknown session %@", id)) }
         func text(_ f: String) throws -> String { try TaskContext.textValue(db, session: id, field: f) ?? "" }
         switch d {
         case .obsidian:
-            let h = Self.sha(["obsidian", try text("titre"), try text("resume"), try text("journal"), try text("notes")])
-            return SourceState(hash: h, ready: detail.summary.messageCount > 0, reason: detail.summary.messageCount > 0 ? nil : "session vide")
+            let h = Self.sha(["obsidian", try text("title"), try text("summary"), try text("journal"), try text("notes")])
+            return SourceState(hash: h, ready: detail.summary.messageCount > 0, reason: detail.summary.messageCount > 0 ? nil : L("empty session"))
         case .notion:
             guard let r = try Self.retrospective(db, session: id) else {
-                return SourceState(hash: "", ready: false, reason: "pas encore de rétrospective : lance-la d'abord")
+                return SourceState(hash: "", ready: false, reason: L("no retrospective yet: run it first"))
             }
             return SourceState(hash: Self.sha(["notion", r]), ready: true, reason: nil)
         }
@@ -183,9 +183,9 @@ public final class DestinationService: @unchecked Sendable {
         }
     }
 
-    /// État des destinations pour une session : déjà envoyé (lien), contenu modifié depuis (« Renvoyer »).
+    /// Destination state for a session: already sent (link), content changed since ("Renvoyer").
     public func status(session id: String) throws -> JSONValue {
-        // Réglages lus avant : GRDB refuse une lecture imbriquée dans une autre.
+        // Settings read first: GRDB refuses a read nested inside another one.
         let conf = Dictionary(uniqueKeysWithValues: Destination.allCases.map { ($0, (enabled($0), missing($0))) })
         return try db.read { db in
             .array(try Destination.allCases.map { d in
@@ -205,20 +205,20 @@ public final class DestinationService: @unchecked Sendable {
         }
     }
 
-    // MARK: Rédaction
+    // MARK: Drafting
 
     public func draft(session id: String, _ d: Destination) throws -> Draft {
         let (detail, src) = try db.read { db -> (SessionDetail, SourceState) in
-            guard let det = try Queries.detail(db, id: id) else { throw DestFailure("session \(id) inconnue") }
+            guard let det = try Queries.detail(db, id: id) else { throw DestFailure(L(format: "unknown session %@", id)) }
             return (det, try self.source(db, session: id, d))
         }
-        guard src.ready else { throw DestFailure(src.reason ?? "rien à envoyer") }
+        guard src.ready else { throw DestFailure(src.reason ?? L("nothing to send")) }
         switch d {
         case .notion:
             let body = try db.read { try Self.retrospective($0, session: id) } ?? ""
             return Draft(title: detail.summary.title, body: body)
         case .obsidian:
-            guard let drafter else { throw DestFailure("moteur LLM indisponible") }
+            guard let drafter else { throw DestFailure(L("LLM engine unavailable")) }
             var llm = try drafter(id, d)
             llm.tags = llm.tags.map { $0.lowercased().replacingOccurrences(of: "#", with: "").replacingOccurrences(of: " ", with: "-") }.filter { !$0.isEmpty }
             return llm
@@ -227,17 +227,17 @@ public final class DestinationService: @unchecked Sendable {
 
     // MARK: Envoi
 
-    /// Envoie (ou renvoie) le brouillon donné, ou un brouillon rédigé sur le moment.
+    /// Sends (or resends) the given draft, or a draft written on the spot.
     @discardableResult
-    /// `folder` : sous-dossier du coffre pour cette note (Obsidian), à la place du réglage ; ignoré quand la session a déjà sa note.
-    /// `fresh` (Obsidian) : nouvelle note même si la session en a déjà une ; l'envoi suivant réécrira la nouvelle.
+    /// `folder`: vault subfolder for this note (Obsidian), instead of the setting; ignored when the session already has its note.
+    /// `fresh` (Obsidian): new note even if the session already has one; the next send will rewrite the new one.
     public func send(session id: String, _ d: Destination, draft given: Draft? = nil, folder: String? = nil, fresh: Bool = false) throws -> JSONValue {
-        guard enabled(d) else { throw DestFailure("\(d.label) est désactivé (Réglages › Intégrations)") }
+        guard enabled(d) else { throw DestFailure(L(format: "%@ is disabled (Settings › Integrations)", d.label)) }
         let miss = missing(d)
-        guard miss.isEmpty else { throw DestFailure("\(d.label) n'est pas réglé : \(miss.joined(separator: ", ")) manquant") }
+        guard miss.isEmpty else { throw DestFailure(L(format: "%@ is not set up: %@ missing", d.label, miss.joined(separator: ", "))) }
         let draft = try given ?? self.draft(session: id, d)
         let title = draft.title.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !title.isEmpty, !draft.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw DestFailure("titre ou contenu vide") }
+        guard !title.isEmpty, !draft.body.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw DestFailure(L("empty title or content")) }
         let (src, prev) = try db.read { db in (try self.source(db, session: id, d), try self.record(db, session: id, d)) }
         let result: (externalID: String, url: String?)
         switch d {
@@ -267,10 +267,10 @@ public final class DestinationService: @unchecked Sendable {
         let o = json(r)
         let detail = (o["err"] as? String) ?? (o["message"] as? String) ?? String(decoding: r.data.prefix(160), as: UTF8.self)
         switch r.status {
-        case 401, 403: return DestFailure("\(service) refuse le jeton (HTTP \(r.status)) : \(detail)")
-        case 404: return DestFailure("\(service) : introuvable (HTTP 404) : \(detail)")
-        case 429: return DestFailure("\(service) : trop de requêtes (HTTP 429), réessaie dans une minute")
-        default: return DestFailure("\(service) : HTTP \(r.status) : \(detail)")
+        case 401, 403: return DestFailure(L(format: "%@ refuses the token (HTTP %@): %@", service, "\(r.status)", detail))
+        case 404: return DestFailure(L(format: "%@: not found (HTTP 404): %@", service, detail))
+        case 429: return DestFailure(L(format: "%@: too many requests (HTTP 429), try again in a minute", service))
+        default: return DestFailure(L(format: "%@: HTTP %@: %@", service, "\(r.status)", detail))
         }
     }
 
@@ -303,21 +303,21 @@ public final class DestinationService: @unchecked Sendable {
     }
 
     public func vaultURL() throws -> URL {
-        guard let v = string("dest.obsidian.vault") else { throw DestFailure("coffre Obsidian non réglé") }
+        guard let v = string("dest.obsidian.vault") else { throw DestFailure(L("Obsidian vault not set")) }
         return URL(fileURLWithPath: (v as NSString).expandingTildeInPath, isDirectory: true)
     }
 
-    /// Le renvoi réécrit le même fichier, même si le titre a changé ; un fichier qui n'est pas de l'app n'est jamais écrasé.
+    /// A resend rewrites the same file, even if the title changed; a file not created by the app is never overwritten.
     func sendObsidian(session: String, draft: Draft, previous: String?, folder chosen: String? = nil) throws -> (String, String?) {
         let fm = FileManager.default
         let vault = try vaultURL()
         var isDir: ObjCBool = false
-        guard fm.fileExists(atPath: vault.path, isDirectory: &isDir), isDir.boolValue else { throw DestFailure("coffre introuvable : \(vault.path)") }
+        guard fm.fileExists(atPath: vault.path, isDirectory: &isDir), isDir.boolValue else { throw DestFailure(L(format: "vault not found: %@", vault.path)) }
         var rel: String
         if let previous, fm.fileExists(atPath: vault.appendingPathComponent(previous).path) {
             rel = previous
         } else {
-            if let chosen, chosen.split(separator: "/").contains("..") || chosen.hasPrefix("~") { throw DestFailure("sous-dossier invalide : \(chosen)") }
+            if let chosen, chosen.split(separator: "/").contains("..") || chosen.hasPrefix("~") { throw DestFailure(L(format: "invalid subfolder: %@", chosen)) }
             let folder = (chosen ?? string("dest.obsidian.folder")).map { $0.trimmingCharacters(in: CharacterSet(charactersIn: "/")) } ?? ""
             let base = Self.sanitizeFilename(draft.title)
             rel = (folder.isEmpty ? "" : folder + "/") + base + ".md"
@@ -330,7 +330,7 @@ public final class DestinationService: @unchecked Sendable {
         let file = vault.appendingPathComponent(rel)
         try fm.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
         do { try Self.noteText(draft, session: session).write(to: file, atomically: true, encoding: .utf8) }
-        catch { throw DestFailure("écriture refusée : \(file.path) (\(error.localizedDescription))") }
+        catch { throw DestFailure(L(format: "write refused: %@ (%@)", file.path, error.localizedDescription)) }
         var c = URLComponents()
         c.scheme = "obsidian"
         c.host = "open"
@@ -342,27 +342,27 @@ public final class DestinationService: @unchecked Sendable {
     // MARK: Notion
 
     func notionHeaders() throws -> [String: String] {
-        guard let t = token(.notion) else { throw DestFailure("jeton Notion absent du trousseau") }
+        guard let t = token(.notion) else { throw DestFailure(L("Notion token missing from the keychain")) }
         return ["Authorization": "Bearer \(t)", "Notion-Version": Self.notionVersion, "Content-Type": "application/json"]
     }
 
-    /// Même chemin que `set_retrospective.py` : ligne trouvée par sa colonne titre (identifiant de session),
-    /// Markdown brut dans la colonne `Retrospective` (morceaux de 1 900 caractères), corps de page remplacé par des blocs.
+    /// Same path as `set_retrospective.py`: row found by its title column (session identifier),
+    /// raw Markdown in the `Retrospective` column (1,900-character chunks), page body replaced with blocks.
     func sendNotion(session: String, body: String) throws -> (String, String?) {
         let h = try notionHeaders()
-        guard let dbid = string("dest.notion.database_id") else { throw DestFailure("base Notion non réglée") }
+        guard let dbid = string("dest.notion.database_id") else { throw DestFailure(L("Notion database not set")) }
         let titleProp = string("dest.notion.title_property") ?? "Session ID"
         let prop = string("dest.notion.property") ?? "Retrospective"
         let q = try call("POST", notionBase.appendingPathComponent("databases/\(dbid)/query"), h,
                          ["filter": ["property": titleProp, "title": ["equals": session]], "page_size": 1])
         guard (200..<300).contains(q.status) else { throw httpFailure("Notion", q) }
         guard let page = (json(q)["results"] as? [[String: Any]])?.first, let pid = page["id"] as? String else {
-            throw DestFailure("aucune ligne Notion pour la session \(session.prefix(8)) (colonne « \(titleProp) »)")
+            throw DestFailure(L(format: "no Notion row for session %@ (column “%@”)", String(session.prefix(8)), titleProp))
         }
         let p = try call("PATCH", notionBase.appendingPathComponent("pages/\(pid)"), h,
                          ["properties": [prop: ["rich_text": NotionMarkdown.richTextChunks(body)]]])
         guard (200..<300).contains(p.status) else { throw httpFailure("Notion", p) }
-        // Corps de page : les anciens blocs sont retirés avant l'ajout, un renvoi remplace au lieu d'accumuler.
+        // Page body: old blocks are removed before adding, so a resend replaces instead of piling up.
         var cursor: String?
         var old: [String] = []
         repeat {
@@ -387,21 +387,21 @@ public final class DestinationService: @unchecked Sendable {
         return (pid, page["url"] as? String)
     }
 
-    // MARK: Miroir Notion des journaux (bascule de claude-notion-summarizer)
+    // MARK: Notion mirror of the logs (takeover from claude-notion-summarizer)
 
     nonisolated(unsafe) var journalHashes: [String: String] = [:]
     let journalLock = NSLock()
 
-    /// Colonnes que tenait `summarizer.py`, sur la ligne de la session.
-    public static let journalColumns = ["titre": "Title", "resume": "Summary", "journal": "Journal"]
+    /// Columns that `summarizer.py` maintained, on the session's row.
+    public static let journalColumns = ["title": "Title", "summary": "Summary", "journal": "Journal"]
 
-    /// Après un journal : réécrit Title, Summary, Journal et Open items de la ligne Notion de la session.
-    /// Rien si le réglage `dest.notion.journal_sync` est coupé, si rien n'a changé depuis le dernier envoi,
-    /// ou si la ligne n'existe pas (le hook `logger.py` la crée au démarrage de la session).
+    /// After a log: rewrites Title, Summary, Journal and Open items on the session's Notion row.
+    /// Nothing if the `dest.notion.journal_sync` setting is off, if nothing changed since the last send,
+    /// or if the row does not exist (the `logger.py` hook creates it when the session starts).
     @discardableResult
     public func syncJournal(session id: String) throws -> String {
         guard setting("dest.notion.journal_sync")?.boolValue == true else { return "désactivé" }
-        guard let dbid = string("dest.notion.database_id") else { throw DestFailure("base Notion non réglée") }
+        guard let dbid = string("dest.notion.database_id") else { throw DestFailure(L("Notion database not set")) }
         let (fields, points) = try db.read { db -> ([String: String], [String]) in
             var f: [String: String] = [:]
             for r in try Row.fetchAll(db, sql: "SELECT field, COALESCE(user_value, generated_value) AS v FROM text_fields WHERE session_id=?", arguments: [id]) {
@@ -431,7 +431,7 @@ public final class DestinationService: @unchecked Sendable {
         return "mis à jour"
     }
 
-    // MARK: Miroir Notion de la disposition iTerm (bascule de cc-tabs-snapshot)
+    // MARK: Notion mirror of the iTerm layout (takeover from cc-tabs-snapshot)
 
     public struct PanePosition: Sendable {
         public var session: String, window: Int, tab: Int, pane: Int, status: String?
@@ -442,7 +442,7 @@ public final class DestinationService: @unchecked Sendable {
 
     nonisolated(unsafe) var layoutSynced: [String: (pos: [Int], status: String, at: Date)] = [:]
     nonisolated(unsafe) var pageIDs: [String: String] = [:]
-    /// Dossier d'état du logger Notion : il donne la page de chaque session sans requête.
+    /// State folder of the Notion logger: it gives each session's page without a query.
     public var loggerStateDir = URL(fileURLWithPath: NSHomeDirectory() + "/.claude/hooks/notion-session-logger/state")
 
     func notionPage(_ session: String, _ h: [String: String]) throws -> String? {
@@ -460,9 +460,9 @@ public final class DestinationService: @unchecked Sendable {
         return pid
     }
 
-    /// Colonnes Window, Tab #, Pane, Claude status et Layout seen, comme `cc-tabs-snapshot` : rien si la position
-    /// n'a pas bougé (le statut seul est rafraîchi au plus toutes les 5 min), 15 lignes au plus par passe,
-    /// arrêt sur un 429. Les sessions disparues gardent leur dernière position.
+    /// Window, Tab #, Pane, Claude status and Layout seen columns, like `cc-tabs-snapshot`: nothing if the position
+    /// has not moved (the status alone is refreshed at most every 5 min), at most 15 rows per pass,
+    /// stop on a 429. Sessions that are gone keep their last position.
     @discardableResult
     public func syncLayout(_ panes: [PanePosition], now: Date = Date()) -> Int {
         guard setting("dest.notion.layout_sync")?.boolValue == true, let h = try? notionHeaders() else { return 0 }
@@ -487,10 +487,10 @@ public final class DestinationService: @unchecked Sendable {
 
     // MARK: Essai de connexion et import
 
-    /// Vérifie les réglages sans rien écrire chez le service.
+    /// Checks the settings without writing anything to the service.
     public func test(_ d: Destination) throws -> String {
         let miss = missing(d)
-        guard miss.isEmpty else { throw DestFailure("\(miss.joined(separator: ", ")) manquant") }
+        guard miss.isEmpty else { throw DestFailure(L(format: "%@ missing", miss.joined(separator: ", "))) }
         switch d {
         case .notion:
             let dbid = string("dest.notion.database_id")!
@@ -501,23 +501,23 @@ public final class DestinationService: @unchecked Sendable {
             let props = o["properties"] as? [String: [String: Any]] ?? [:]
             let titleProp = string("dest.notion.title_property") ?? "Session ID"
             let prop = string("dest.notion.property") ?? "Retrospective"
-            guard props[titleProp]?["type"] as? String == "title" else { throw DestFailure("base « \(name) » : pas de colonne titre « \(titleProp) »") }
-            guard props[prop]?["type"] as? String == "rich_text" else { throw DestFailure("base « \(name) » : pas de colonne texte « \(prop) »") }
-            return "base « \(name) », colonnes « \(titleProp) » et « \(prop) » présentes"
+            guard props[titleProp]?["type"] as? String == "title" else { throw DestFailure(L(format: "database “%@”: no title column “%@”", name, titleProp)) }
+            guard props[prop]?["type"] as? String == "rich_text" else { throw DestFailure(L(format: "database “%@”: no text column “%@”", name, prop)) }
+            return L(format: "database “%@”, columns “%@” and “%@” present", name, titleProp, prop)
         case .obsidian:
             let v = try vaultURL()
             var isDir: ObjCBool = false
-            guard FileManager.default.fileExists(atPath: v.path, isDirectory: &isDir), isDir.boolValue else { throw DestFailure("dossier introuvable : \(v.path)") }
-            guard FileManager.default.isWritableFile(atPath: v.path) else { throw DestFailure("dossier non inscriptible : \(v.path)") }
+            guard FileManager.default.fileExists(atPath: v.path, isDirectory: &isDir), isDir.boolValue else { throw DestFailure(L(format: "folder not found: %@", v.path)) }
+            guard FileManager.default.isWritableFile(atPath: v.path) else { throw DestFailure(L(format: "folder not writable: %@", v.path)) }
             let isVault = FileManager.default.fileExists(atPath: v.appendingPathComponent(".obsidian").path)
-            return isVault ? "coffre « \(v.lastPathComponent) »" : "dossier inscriptible, mais sans .obsidian : ce n'est peut-être pas un coffre"
+            return isVault ? L(format: "vault “%@”", v.lastPathComponent) : L("writable folder, but without .obsidian: it may not be a vault")
         }
     }
 
-    /// Reprend le jeton et la base de cc-notion-logger (`logger.env`) sans les afficher.
+    /// Reuses the token and database of cc-notion-logger (`logger.env`) without displaying them.
     public func importNotion(from path: String) throws -> String {
         let url = URL(fileURLWithPath: (path as NSString).expandingTildeInPath)
-        guard let text = try? String(contentsOf: url, encoding: .utf8) else { throw DestFailure("fichier illisible : \(url.path)") }
+        guard let text = try? String(contentsOf: url, encoding: .utf8) else { throw DestFailure(L(format: "unreadable file: %@", url.path)) }
         var env: [String: String] = [:]
         for line in text.components(separatedBy: .newlines) {
             let l = line.trimmingCharacters(in: .whitespaces)
@@ -528,16 +528,16 @@ public final class DestinationService: @unchecked Sendable {
             if v.count >= 2, let f = v.first, f == v.last, f == "\"" || f == "'" { v = String(v.dropFirst().dropLast()) }
             env[k] = v
         }
-        guard let token = env["NOTION_TOKEN"], !token.isEmpty else { throw DestFailure("NOTION_TOKEN absent de \(url.lastPathComponent)") }
+        guard let token = env["NOTION_TOKEN"], !token.isEmpty else { throw DestFailure(L(format: "NOTION_TOKEN missing from %@", url.lastPathComponent)) }
         do { try keys.setKey(token, for: "notion") } catch let f as LLMFailure { throw DestFailure(f.message) }
-        var done = ["jeton"]
-        if let dbid = env["NOTION_DB_ID"], !dbid.isEmpty { try setSetting("dest.notion.database_id", .string(dbid)); done.append("base") }
-        return "repris de \(url.lastPathComponent) : \(done.joined(separator: " et "))"
+        var done = [L("token")]
+        if let dbid = env["NOTION_DB_ID"], !dbid.isEmpty { try setSetting("dest.notion.database_id", .string(dbid)); done.append(L("database")) }
+        return L(format: "taken from %@: %@", url.lastPathComponent, done.joined(separator: L(" and ")))
     }
 }
 
-/// Markdown vers blocs Notion, porté de `set_retrospective.py` (cc-notion-logger) : titres 1 à 3, paragraphes,
-/// listes, citations, séparateurs, blocs de code ; gras, italique, code et liens en ligne.
+/// Markdown to Notion blocks, ported from `set_retrospective.py` (cc-notion-logger): headings 1 to 3, paragraphs,
+/// lists, quotes, dividers, code blocks; inline bold, italic, code and links.
 public enum NotionMarkdown {
     static let chunk = 1900
 

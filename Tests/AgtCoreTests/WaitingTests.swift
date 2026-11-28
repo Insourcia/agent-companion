@@ -3,23 +3,23 @@ import Foundation
 import GRDB
 import Testing
 
-/// Session qui attend l'utilisateur : le registre de Claude Code (`status` = `waiting`, `waitingFor`) remonte
-/// jusqu'à la fiche, avec un libellé et une durée.
+/// Session waiting for the user: Claude Code's registry (`status` = `waiting`, `waitingFor`) flows up
+/// to the card, with a label and a duration.
 @Suite struct WaitingTests {
     @Test func labelsNameWhatTheSessionWaitsFor() {
-        #expect(Waiting.label("permission prompt") == "Attend une permission")
-        #expect(Waiting.label("input needed") == "Attend ta réponse")
-        #expect(Waiting.label("dialog open") == "Boîte de dialogue ouverte")
-        // Une valeur inconnue d'une version future reste lisible.
-        #expect(Waiting.label("something new") == "Attend ta réponse")
+        #expect(Waiting.label("permission prompt") == "Waiting for permission")
+        #expect(Waiting.label("input needed") == "Waiting for your reply")
+        #expect(Waiting.label("dialog open") == "Dialog open")
+        // An unknown value from a future version stays readable.
+        #expect(Waiting.label("something new") == "Waiting for your reply")
     }
 
     @Test func labelsCarryTheDuration() {
         let now: Int64 = 10_000_000
-        #expect(Waiting.label("permission prompt", since: now - 30_000, now: now) == "Attend une permission")
-        #expect(Waiting.label("permission prompt", since: now - 3 * 60_000, now: now) == "Attend une permission depuis 3 min")
-        #expect(Waiting.label("input needed", since: now - 2 * 3_600_000, now: now) == "Attend ta réponse depuis 2 h")
-        #expect(Waiting.label("input needed", since: nil, now: now) == "Attend ta réponse")
+        #expect(Waiting.label("permission prompt", since: now - 30_000, now: now) == "Waiting for permission")
+        #expect(Waiting.label("permission prompt", since: now - 3 * 60_000, now: now) == "Waiting for permission for 3 min")
+        #expect(Waiting.label("input needed", since: now - 2 * 3_600_000, now: now) == "Waiting for your reply for 2 h")
+        #expect(Waiting.label("input needed", since: nil, now: now) == "Waiting for your reply")
     }
 
     @Test func theSummaryCarriesTheWaitingState() throws {

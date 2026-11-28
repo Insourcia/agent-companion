@@ -3,26 +3,26 @@ import AgtMCPBridge
 import ArgumentParser
 import Foundation
 
-/// `agco mcp-relais <nom> -- <commande> <args…>` : à déclarer à la place d'un serveur MCP stdio. Quand le pont du
-/// démon partage ce serveur avec la même déclaration, la session passe par sa copie unique ; sinon (démon arrêté,
-/// pont coupé, serveur non coché, déclaration différente), la commande d'origine est lancée comme sans le relais.
+/// `agco mcp-relay <name> -- <command> <args…>`: to declare in place of a stdio MCP server. When the daemon's
+/// bridge shares this server with the same declaration, the session goes through its single copy; otherwise (daemon
+/// stopped, bridge off, server not checked, different declaration), the original command is launched as without the relay.
 struct MCPRelayCommand: ParsableCommand {
     static let configuration = CommandConfiguration(commandName: MCPRelayDecl.subcommand,
-        abstract: "Serveur MCP stdio relayé vers la copie partagée par le démon, ou lancé tel quel sans elle.",
-        discussion: """
-        Exemple de déclaration : {"command": "agco", "args": ["mcp-relais", "tavily", "--", "npx", "-y", "tavily-mcp@latest"]}
-        AGCO_MCP_DIRECT=1 force le lancement direct.
-        """)
-    @Argument(help: "Nom du serveur dans le pont (celui de la déclaration).") var name: String
-    @Argument(parsing: .postTerminator, help: "Commande d'origine, après --.") var command: [String] = []
+        abstract: L("stdio MCP server relayed to the copy shared by the daemon, or launched as is without it."),
+        discussion: L("""
+        Example declaration: {"command": "agco", "args": ["mcp-relay", "tavily", "--", "npx", "-y", "tavily-mcp@latest"]}
+        AGCO_MCP_DIRECT=1 forces a direct launch.
+        """), aliases: [MCPRelayDecl.legacySubcommand])
+    @Argument(help: ArgumentHelp(L("Server name in the bridge (the one in the declaration)."))) var name: String
+    @Argument(parsing: .postTerminator, help: ArgumentHelp(L("Original command, after --."))) var command: [String] = []
 
     func run() throws {
-        guard let exe = command.first else { throw ValidationError("commande d'origine attendue après --") }
+        guard let exe = command.first else { throw ValidationError(L("original command expected after --")) }
         let args = Array(command.dropFirst())
-        // Sans la clé du pont (fichier illisible), pas de copie partagée : le pont refuserait la session.
+        // Without the bridge key (unreadable file), no shared copy: the bridge would refuse the session.
         if ProcessInfo.processInfo.environment["AGCO_MCP_DIRECT"] != "1", let (url, keys) = Self.shared(name),
            let auth = MCPBridgeAuth(keyFile: AgtPaths().supportDir.appendingPathComponent(MCPBridge.keyFileName)) {
-            // Empreinte de ce que la session a donné au relais : commande, arguments, valeurs des variables déclarées.
+            // Fingerprint of what the session gave the relay: command, arguments, values of the declared variables.
             let env = ProcessInfo.processInfo.environment
             let fp = MCPServerSpec.fingerprint(command: exe, args: args, env: Dictionary(uniqueKeysWithValues: keys.map { ($0, env[$0] ?? "") }))
             let relay = MCPRelay(url: url, fingerprint: fp, fallback: command, auth: auth)
@@ -35,8 +35,8 @@ struct MCPRelayCommand: ParsableCommand {
         Self.exec(exe, args)
     }
 
-    /// Adresse et variables déclarées du serveur si le pont tourne et le partage ; nil au moindre doute
-    /// (le lancement direct marche toujours).
+    /// Server URL and declared variables if the bridge is running and shares it; nil at the slightest doubt
+    /// (launching directly always works).
     static func shared(_ name: String) -> (URL, [String])? {
         guard let st = try? AgtClient().call("mcp.bridge.status", nil, timeout: 3),
               st["running"]?.boolValue == true, st["shared"]?.stringArray.contains(name) == true,
@@ -47,12 +47,13 @@ struct MCPRelayCommand: ParsableCommand {
         return (url, srv["env_keys"]?.stringArray ?? [])
     }
 
-    /// Remplace le relais par la commande d'origine : même processus, mêmes entrée et sortie, même environnement.
+    /// Replaces the relay with the original command: same process, same input and output, same environment.
     static func exec(_ exe: String, _ args: [String]) -> Never {
         setenv("PATH", MCPSpecReader.appendedPath(), 1)
         let argv: [UnsafeMutablePointer<CChar>?] = ([exe] + args).map { strdup($0) } + [nil]
         execvp(exe, argv)
-        FileHandle.standardError.write(Data("agco mcp-relais : lancement de \(exe) impossible (\(String(cString: strerror(errno))))\n".utf8))
+        let reason = String(cString: strerror(errno))
+        FileHandle.standardError.write(Data((L(format: "agco mcp-relay: cannot launch %@ (%@)", exe, reason) + "\n").utf8))
         Foundation.exit(127)
     }
 }

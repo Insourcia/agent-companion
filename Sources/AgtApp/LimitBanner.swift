@@ -2,11 +2,11 @@ import AgtCore
 import AgtQuota
 import SwiftUI
 
-/// État « bloquée par une limite » d'une session (`sessions.limit`), lu par la fiche.
+/// "Blocked by a limit" state of a session (`sessions.limit`), read by the sheet.
 struct SessionLimitState: Equatable {
     var window: String?
     var resetsAt: Date
-    /// `event` : message de limite dans le transcript ; `account` : fenêtre du compte relevée épuisée.
+    /// `event`: limit message in the transcript; `account`: account window recorded as exhausted.
     var source: String
     var profile: String
     var moveTo: (label: String, configDir: String, headroom: Int)?
@@ -33,7 +33,7 @@ struct SessionLimitState: Equatable {
 @MainActor
 final class LimitLoader: ObservableObject {
     @Published var state: SessionLimitState?
-    /// Réveil programmé, même quand la limite n'est plus lue (passée ou levée) : on peut encore l'annuler.
+    /// Scheduled wake-up, even when the limit is no longer read (past or lifted): it can still be cancelled.
     @Published var wakeAt: Date?
 
     func load(_ model: AppModel, _ id: String) {
@@ -47,9 +47,9 @@ final class LimitLoader: ObservableObject {
     }
 }
 
-/// Bandeau de la fiche d'une session bloquée par une limite : la déplacer vers le compte
-/// qui a le plus de marge, ou la réveiller à la réinitialisation. Rien ne part sans clic ; un nouveau tour dans
-/// la session annule le réveil.
+/// Sheet banner of a session blocked by a limit: move it to the account
+/// with the most headroom, or wake it up at the reset. Nothing goes out without a click; a new turn in
+/// the session cancels the wake-up.
 struct LimitBanner: View {
     @Environment(\.theme) private var theme
     @EnvironmentObject var model: AppModel
@@ -59,13 +59,13 @@ struct LimitBanner: View {
 
     var body: some View {
         Group {
-            if let s = loader.state, session.state != .archivee {
+            if let s = loader.state, session.state != .archived {
                 banner(s)
             } else if let w = loader.wakeAt {
                 HStack(spacing: 10) {
                     Image(systemName: "alarm").foregroundStyle(theme.muted).accessibilityHidden(true)
-                    Text("Réveil prévu à \(Self.time(w))").font(Typo.secondary).foregroundStyle(theme.muted)
-                    Button("Annuler le réveil") { cancelWake() }.themedButton()
+                    Text("Wake-up set for \(Self.time(w))").font(Typo.secondary).foregroundStyle(theme.muted)
+                    Button("Cancel wake-up") { cancelWake() }.themedButton()
                     Spacer(minLength: 0)
                 }
             }
@@ -83,9 +83,9 @@ struct LimitBanner: View {
     func title(_ s: SessionLimitState) -> String {
         let at = Self.time(s.resetsAt)
         switch s.window {
-        case "five_hour": return L(format: "Limite de 5 h atteinte sur %@ : reprise à %@", s.profile, at)
-        case "seven_day": return L(format: "Limite de la semaine atteinte sur %@ : reprise à %@", s.profile, at)
-        default: return L(format: "Limite atteinte sur %@ : reprise à %@", s.profile, at)
+        case "five_hour": return L(format: "5-hour limit reached on %@: resumes at %@", s.profile, at)
+        case "seven_day": return L(format: "Weekly limit reached on %@: resumes at %@", s.profile, at)
+        default: return L(format: "Limit reached on %@: resumes at %@", s.profile, at)
         }
     }
 
@@ -97,26 +97,26 @@ struct LimitBanner: View {
                 Spacer(minLength: 0)
             }
             if s.source == "account" {
-                Text("Le compte est épuisé d'après le dernier relevé : la session s'arrêtera au prochain tour.")
+                Text("The account is used up according to the latest reading: the session will stop on its next turn.")
                     .font(Typo.secondary).foregroundStyle(theme.muted).fixedSize(horizontal: false, vertical: true)
             }
             FlowLayout(spacing: 8, lineSpacing: 6) {
                 if let m = s.moveTo {
                     Button { relocate(m.configDir) } label: {
-                        Label(L(format: "Déplacer vers %@", m.label), systemImage: "arrow.left.arrow.right")
+                        Label(L(format: "Move to %@", m.label), systemImage: "arrow.left.arrow.right")
                     }
                     .themedButton(primary: true)
-                    .help(L(format: "%@ garde %lld %% de marge. La session est endormie, copiée vers ce compte, puis reprise dans un nouvel onglet.", m.label, m.headroom))
+                    .help(L(format: "%@ has %lld%% left. The session is put to sleep, copied to that account, then resumed in a new tab.", m.label, m.headroom))
                 }
                 if let w = s.wakeAt {
-                    Text("Réveil prévu à \(Self.time(w))").font(Typo.secondary).foregroundStyle(theme.muted)
-                    Button("Annuler le réveil") { cancelWake() }.themedButton()
+                    Text("Wake-up set for \(Self.time(w))").font(Typo.secondary).foregroundStyle(theme.muted)
+                    Button("Cancel wake-up") { cancelWake() }.themedButton()
                 } else {
                     Button { scheduleWake() } label: {
-                        Label(L(format: "Réveiller à %@", Self.time(s.resetsAt.addingTimeInterval(60))), systemImage: "alarm")
+                        Label(L(format: "Wake at %@", Self.time(s.resetsAt.addingTimeInterval(60))), systemImage: "alarm")
                     }
                     .themedButton(primary: s.moveTo == nil)
-                    .help("La session est endormie d'ici là, puis reprise dans un nouvel onglet à la réinitialisation. Un nouveau message dans la session annule le réveil.")
+                    .help("The session sleeps until then, then resumes in a new tab when the limit resets. A new message in the session cancels the wake-up.")
                 }
             }
             .disabled(busy || !model.daemonConnected)
@@ -129,7 +129,7 @@ struct LimitBanner: View {
         busy = true
         Task {
             if let r = await model.act("sessions.relocate", ["id": .string(session.id), "to": .string(configDir)]) {
-                model.undo = UndoBanner(text: L(format: "Session déplacée vers %@ et reprise", r["to"]?.stringValue ?? configDir), sessions: [])
+                model.undo = UndoBanner(text: L(format: "Session moved to %@ and resumed", r["to"]?.stringValue ?? configDir), sessions: [])
             }
             busy = false
             loader.load(model, session.id)
@@ -141,8 +141,8 @@ struct LimitBanner: View {
         Task {
             if let r = await model.act("sessions.limit.wake", ["id": .string(session.id)]), let at = r["wake_at"]?.intValue {
                 let t = Self.time(Date(timeIntervalSince1970: Double(at) / 1000))
-                model.undo = UndoBanner(text: r["slept"]?.boolValue == true ? L(format: "Session endormie, réveil à %@", t)
-                                        : L(format: "Réveil prévu à %@", t), sessions: [])
+                model.undo = UndoBanner(text: r["slept"]?.boolValue == true ? L(format: "Session asleep, wake-up at %@", t)
+                                        : L(format: "Wake-up set for %@", t), sessions: [])
             }
             busy = false
             loader.load(model, session.id)

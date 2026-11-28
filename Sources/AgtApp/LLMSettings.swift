@@ -2,8 +2,8 @@ import AgtCore
 import GRDB
 import SwiftUI
 
-/// Réglages › Moteur LLM (§7, document UX E16) : clés, chaîne de repli par type, limites, déclencheurs N/X,
-/// tâches de fond. Les clés vont au trousseau par le démon ; rien n'est écrit dans la base.
+/// Settings › LLM engine (§7, UX document E16): keys, fallback chain per type, limits, N/X triggers,
+/// background tasks. Keys go to the keychain through the daemon; nothing is written to the database.
 @MainActor
 final class LLMSettingsModel: ObservableObject {
     struct RouteRow: Identifiable {
@@ -17,10 +17,10 @@ final class LLMSettingsModel: ObservableObject {
         var params: [String: JSONValue]
     }
     @Published var routes: [RouteRow] = []
-    /// Ordre d'essai des fournisseurs et fournisseurs coupés (`llm.providers.set`), pour toutes les tâches.
+    /// Provider try order and disabled providers (`llm.providers.set`), for all tasks.
     @Published var order: [String] = AppModel.providerLabels.map(\.id)
     @Published var off: Set<String> = []
-    /// Faux tant que le démon n'a pas répondu : la section Routage le dit au lieu de rester vide.
+    /// False until the daemon has answered: the Routing section says so instead of staying empty.
     @Published var routesLoaded = false
     @Published var keys: [String: String] = [:]
     @Published var baseURL = ""
@@ -30,7 +30,7 @@ final class LLMSettingsModel: ObservableObject {
     @Published var message: SettingsMessage?
     private var loaded = false
 
-    static let taskOrder = ["titre", "journal", "recherche", "retrospective", "rapport", "nettoyage", "doublons", "export"]
+    static let taskOrder = ["title", "journal", "search", "retrospective", "report", "cleanup", "duplicates", "export"]
 
     func load(_ model: AppModel) {
         Task {
@@ -55,7 +55,7 @@ final class LLMSettingsModel: ObservableObject {
         }
     }
 
-    /// « openrouter:deepseek/x, claude-p:haiku@claude-2 » ; le modèle peut contenir « : » (suffixe OpenRouter).
+    /// "openrouter:deepseek/x, claude-p:haiku@claude-2"; the model may contain ":" (OpenRouter suffix).
     static func format(_ chain: JSONValue?) -> String {
         (chain?.arrayValue ?? []).map { l in
             "\(l["provider"]?.stringValue ?? "?"):\(l["model"]?.stringValue ?? "?")" + (l["profile"]?.stringValue.map { "@\($0)" } ?? "")
@@ -82,7 +82,7 @@ final class LLMSettingsModel: ObservableObject {
 
     func save(_ model: AppModel, _ row: RouteRow) {
         guard let chain = Self.parse(row.chain) else {
-            message = .failure(L(format: "Chaîne illisible pour %@ : « fournisseur:modèle@profil », séparés par des virgules.", row.label))
+            message = .failure(L(format: "Unreadable chain for %@: “provider:model@profile”, separated by commas.", row.label))
             return
         }
         var p: [String: JSONValue] = ["type": .string(row.type), "chain": chain]
@@ -90,7 +90,7 @@ final class LLMSettingsModel: ObservableObject {
         p["max_cost_usd"] = Double(row.maxCost.replacingOccurrences(of: ",", with: ".")).map { .double($0) } ?? .null
         Task {
             if await model.act("routing.set", p, onRefused: { self.message = .failure($0) }) != nil {
-                message = .ok(L(format: "%@ : réglage enregistré.", row.label))
+                message = .ok(L(format: "%@: setting saved.", row.label))
                 load(model)
             }
         }
@@ -113,7 +113,7 @@ final class LLMSettingsModel: ObservableObject {
         Task { await model.act("llm.background.set", ["enabled": .bool(on)], onRefused: { self.message = .failure($0) }) }
     }
 
-    /// Monte ou descend un fournisseur dans l'ordre d'essai.
+    /// Moves a provider up or down in the try order.
     func move(_ model: AppModel, _ id: String, by delta: Int) {
         guard let i = order.firstIndex(of: id), order.indices.contains(i + delta) else { return }
         var o = order
@@ -132,7 +132,7 @@ final class LLMSettingsModel: ObservableObject {
         Task {
             _ = await model.act("llm.providers.set", ["order": .array(o.map { .string($0) }), "off": .array(f.sorted().map { .string($0) })],
                                 onRefused: { self.message = .failure($0) })
-            load(model)  // routage recalculé, ou retour à l'état réel après un refus
+            load(model)  // routing recomputed, or back to the real state after a refusal
         }
     }
 
@@ -141,7 +141,7 @@ final class LLMSettingsModel: ObservableObject {
         Task {
             if let r = await model.act("llm.key.set", ["provider": .string(provider), "key": .string(k)], onRefused: { self.message = .failure($0) }) {
                 keys[provider] = ""
-                message = .ok(r["configured"]?.boolValue == true ? L("Clé rangée dans le trousseau.") : L("Clé retirée du trousseau."))
+                message = .ok(r["configured"]?.boolValue == true ? L("Key stored in the keychain.") : L("Key removed from the keychain."))
                 model.refreshLLMStatus()
             }
         }
@@ -150,7 +150,7 @@ final class LLMSettingsModel: ObservableObject {
     func saveConfig(_ model: AppModel) {
         Task {
             if await model.act("llm.config.set", ["openai_base_url": .string(baseURL)], onRefused: { self.message = .failure($0) }) != nil {
-                message = .ok(baseURL.isEmpty ? L("URL du fournisseur compatible OpenAI retirée.") : L("URL du fournisseur compatible OpenAI enregistrée."))
+                message = .ok(baseURL.isEmpty ? L("OpenAI-compatible provider URL removed.") : L("OpenAI-compatible provider URL saved."))
             }
             model.refreshLLMStatus()
         }
@@ -170,87 +170,87 @@ struct LLMSettings: View {
                     let used = !s.off.contains(p.id)
                     HStack {
                         Text("\(i + 1)").font(Typo.mono).foregroundStyle(.secondary).frame(width: 14)
-                            .accessibilityLabel("rang \(i + 1)")
+                            .accessibilityLabel("rank \(i + 1)")
                         Image(systemName: ok ? "checkmark.circle.fill" : "circle").foregroundStyle(ok && used ? .green : .secondary)
-                            .accessibilityLabel(ok ? "réglé" : "non réglé")
+                            .accessibilityLabel(ok ? "set up" : "not set up")
                         Text(p.label).foregroundStyle(used ? .primary : .secondary)
-                        if !used { Text("coupé").font(Typo.secondary).foregroundStyle(.secondary) }
+                        if !used { Text("off").font(Typo.secondary).foregroundStyle(.secondary) }
                         Spacer()
                         if p.id == "claude-p" {
                             Text(claudeDetail).font(Typo.secondary).foregroundStyle(.secondary)
                         } else {
-                            SecureField(L(format: "Clé d'API de %@", p.label), text: Binding(get: { s.keys[p.id] ?? "" }, set: { s.keys[p.id] = $0 }),
-                                        prompt: Text(ok ? "clé dans le trousseau" : "clé d'API"))
+                            SecureField(L(format: "%@ API key", p.label), text: Binding(get: { s.keys[p.id] ?? "" }, set: { s.keys[p.id] = $0 }),
+                                        prompt: Text(ok ? "key in the keychain" : "API key"))
                                 .textFieldStyle(.roundedBorder).labelsHidden().frame(width: 200)
                                 .onSubmit { s.saveKey(model, p.id) }
-                            Button(ok && (s.keys[p.id] ?? "").isEmpty ? "Retirer la clé" : "Enregistrer") { s.saveKey(model, p.id) }
+                            Button(ok && (s.keys[p.id] ?? "").isEmpty ? "Remove key" : "Save") { s.saveKey(model, p.id) }
                                 .disabled(!ok && (s.keys[p.id] ?? "").isEmpty)
                         }
-                        Toggle("Utiliser \(p.label)", isOn: Binding(get: { used }, set: { s.setUsed(model, p.id, $0) }))
+                        Toggle("Use \(p.label)", isOn: Binding(get: { used }, set: { s.setUsed(model, p.id, $0) }))
                             .labelsHidden().toggleStyle(.switch).controlSize(.small)
-                            .help(used ? "Couper ce fournisseur : il ne sera plus appelé, sa clé reste au trousseau" : "Rallumer ce fournisseur")
+                            .help(used ? "Turn off this provider: it will no longer be called, its key stays in the keychain" : "Turn this provider back on")
                         Button { s.move(model, p.id, by: -1) } label: { Image(systemName: "chevron.up") }
-                            .buttonStyle(.borderless).disabled(i == 0).help("Essayer avant").accessibilityLabel("Monter \(p.label)")
+                            .buttonStyle(.borderless).disabled(i == 0).help("Try earlier").accessibilityLabel("Move \(p.label) up")
                         Button { s.move(model, p.id, by: 1) } label: { Image(systemName: "chevron.down") }
-                            .buttonStyle(.borderless).disabled(i == s.order.count - 1).help("Essayer après").accessibilityLabel("Descendre \(p.label)")
+                            .buttonStyle(.borderless).disabled(i == s.order.count - 1).help("Try later").accessibilityLabel("Move \(p.label) down")
                     }
                 }
-                LabeledContent("URL du fournisseur compatible OpenAI") {
-                    TextField("URL du fournisseur compatible OpenAI", text: $s.baseURL, prompt: Text(verbatim: "https://…/v1"))
+                LabeledContent("OpenAI-compatible provider URL") {
+                    TextField("OpenAI-compatible provider URL", text: $s.baseURL, prompt: Text(verbatim: "https://…/v1"))
                         .textFieldStyle(.roundedBorder).labelsHidden().frame(maxWidth: 320)
                         .onSubmit { s.saveConfig(model) }
                 }
             } header: {
-                Text("Fournisseurs, par ordre de préférence")
+                Text("Providers, in order of preference")
             } footer: {
                 SettingsNote {
-                    Text("Chaque tâche essaie les fournisseurs dans cet ordre et passe au suivant en cas d'échec. Le modèle dépend de la tâche : léger pour les titres et journaux, solide pour les analyses. Un fournisseur coupé n'est jamais appelé. claude -p consomme l'abonnement du profil choisi, sans clé d'API.")
+                    Text("Each task tries the providers in this order and moves to the next one on failure. The model depends on the task: light for titles and journals, strong for analyses. A provider that is off is never called. claude -p uses the chosen profile's subscription, with no API key.")
                 }
             }
             Section {
                 if !s.routesLoaded {
-                    Text(model.daemonConnected ? "Lecture du routage…" : "Le démon ne répond pas : routage illisible pour l'instant.")
+                    Text(model.daemonConnected ? "Reading routing…" : "The daemon is not responding: routing unreadable for now.")
                         .foregroundStyle(.secondary)
                 }
                 ForEach($s.routes) { $r in RouteEditor(row: $r, save: { s.save(model, r) }, reset: { s.reset(model, r.type) }) }
             } header: {
-                Text("Routage par type de tâche")
+                Text("Routing by task type")
             } footer: {
                 SettingsNote {
-                    Text("Chaîne : « fournisseur:modèle@profil », séparés par des virgules (openrouter, claude-p, anthropic, openai). Une chaîne écrite à la main garde son ordre ; « Par défaut » la rend à l'ordre ci-dessus. Au-delà d'un plafond, la tâche passe au maillon suivant ; le plafond de coût ne vaut que pour l'API Anthropic.")
+                    Text("Chain: “provider:model@profile”, separated by commas (openrouter, claude-p, anthropic, openai). A chain written by hand keeps its order; “Default” returns it to the order above. Beyond a cap, the task moves to the next link; the cost cap only applies to the Anthropic API.")
                 }
             }
             Section {
-                // Écrits au geste seulement : la lecture des valeurs du démon ne les lui renvoie pas.
-                Stepper("Après \(s.everyMessages) nouveaux messages",
+                // Written on user action only: reading the daemon's values does not send them back to it.
+                Stepper("After \(s.everyMessages) new messages",
                         value: Binding(get: { s.everyMessages }, set: { s.everyMessages = $0; s.saveTriggers(model) }), in: 5...200, step: 5)
-                Stepper("Après \(s.idleMinutes) min d'inactivité",
+                Stepper("After \(s.idleMinutes) min idle",
                         value: Binding(get: { s.idleMinutes }, set: { s.idleMinutes = $0; s.saveTriggers(model) }), in: 5...240, step: 5)
-                Toggle("Tenir les journaux à jour en tâche de fond",
+                Toggle("Keep journals up to date in the background",
                        isOn: Binding(get: { s.background }, set: { s.background = $0; s.setBackground(model, $0) }))
             } header: {
                 Text("Journal")
             } footer: {
                 SettingsNote {
-                    Text("Désactivé, un journal se génère seulement à la demande, depuis la fiche. Activé, seules les sessions qui bougent après l'activation sont prises.")
+                    Text("Off, a journal is only generated on request, from the overview. On, only sessions that move after it is turned on are included.")
                 }
             }
         }
         .formStyle(.grouped)
         .onAppear { s.load(model) }
-        // Réglages ouverts pendant que le démon redémarre : on relit quand il revient.
+        // Settings open while the daemon restarts: reread when it comes back.
         .onChange(of: model.daemonConnected) { _, on in if on { s.load(model) } }
         .settingsToast($s.message)
     }
 
     var claudeDetail: String {
         let profiles = model.llmStatus?["profiles"]?.stringArray ?? []
-        return profiles.isEmpty ? L("binaire ou profil introuvable") : L(format: "profils : %@", profiles.joined(separator: ", "))
+        return profiles.isEmpty ? L("binary or profile not found") : L(format: "profiles: %@", profiles.joined(separator: ", "))
     }
 }
 
-/// Une tâche du routage : son nom, sa chaîne, puis ses deux plafonds avec leur nom écrit. Ils n'avaient qu'une
-/// indication grisée dans le champ, qui disparaissait dès qu'une valeur était saisie. Retour enregistre.
+/// A routing task: its name, its chain, then its two caps with their written name. They only had a greyed-out
+/// hint in the field, which disappeared as soon as a value was entered. Return saves.
 private struct RouteEditor: View {
     @Binding var row: LLMSettingsModel.RouteRow
     let save: () -> Void
@@ -260,17 +260,17 @@ private struct RouteEditor: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(row.label).font(Typo.body.weight(.semibold))
-                if row.custom { Chip(text: L("modifié"), tone: .accent) }
+                if row.custom { Chip(text: L("modified"), tone: .accent) }
                 Spacer()
-                if row.custom { Button("Par défaut", action: reset) }
-                Button("Enregistrer", action: save)
+                if row.custom { Button("Default", action: reset) }
+                Button("Save", action: save)
             }
-            TextField("Chaîne", text: $row.chain, prompt: Text(verbatim: "fournisseur:modèle@profil, …"))
+            TextField("Chain", text: $row.chain, prompt: Text("provider:model@profile, …"))
                 .font(Typo.mono).textFieldStyle(.roundedBorder).labelsHidden()
                 .onSubmit(save)
             HStack(spacing: 20) {
-                cap("Plafond de tokens", text: $row.maxTokens, unit: L("tokens"))
-                cap("Plafond de coût", text: $row.maxCost, unit: "$")
+                cap("Token cap", text: $row.maxTokens, unit: L("tokens"))
+                cap("Cost cap", text: $row.maxCost, unit: "$")
                 Spacer(minLength: 0)
             }
         }
@@ -280,7 +280,7 @@ private struct RouteEditor: View {
     private func cap(_ title: LocalizedStringKey, text: Binding<String>, unit: String) -> some View {
         HStack(spacing: 6) {
             Text(title).foregroundStyle(.secondary)
-            TextField(title, text: text, prompt: Text("aucun"))
+            TextField(title, text: text, prompt: Text("none"))
                 .textFieldStyle(.roundedBorder).labelsHidden().frame(width: 96).multilineTextAlignment(.trailing)
                 .onSubmit(save)
             Text(unit).foregroundStyle(.secondary)
@@ -289,9 +289,9 @@ private struct RouteEditor: View {
     }
 }
 
-/// Réglages › Projets : fournisseurs autorisés par projet (un projet client peut exclure les fournisseurs tiers).
-/// Un projet par ligne, nommé par son dossier : la plupart acceptent tout, seuls les projets restreints déplient
-/// leurs fournisseurs. Un filtre, car la liste suit tous les projets qui ont des sessions.
+/// Settings › Projects: providers allowed per project (a client project can exclude third-party providers).
+/// One project per row, named after its folder: most accept everything, only restricted projects expand
+/// their providers. A filter, since the list tracks every project that has sessions.
 struct ProjectsSettings: View {
     @EnvironmentObject var model: AppModel
     @State private var projects: [(cwd: String, allowed: [String]?)] = []
@@ -310,20 +310,20 @@ struct ProjectsSettings: View {
                 if projects.count > 8 {
                     HStack(spacing: 6) {
                         Image(systemName: "magnifyingglass").foregroundStyle(.secondary).accessibilityHidden(true)
-                        TextField("Filtrer les projets", text: $filter, prompt: Text("Filtrer par nom ou chemin"))
+                        TextField("Filter projects", text: $filter, prompt: Text("Filter by name or path"))
                             .textFieldStyle(.roundedBorder).labelsHidden()
                     }
                 }
-                if projects.isEmpty { Text("Aucun projet connu pour l'instant.").foregroundStyle(.secondary) }
-                else if shown.isEmpty { Text("Aucun projet ne correspond.").foregroundStyle(.secondary) }
+                if projects.isEmpty { Text("No known project yet.").foregroundStyle(.secondary) }
+                else if shown.isEmpty { Text("No project matches.").foregroundStyle(.secondary) }
                 ForEach(shown, id: \.cwd) { p in row(p) }
             } header: {
                 let restricted = projects.filter { $0.allowed != nil }.count
-                Text(restricted == 0 ? L(format: "%lld projets", projects.count)
-                                     : L(format: "%lld projets, dont %lld restreints", projects.count, restricted))
+                Text(restricted == 0 ? L(format: "%lld projects", projects.count)
+                                     : L(format: "%lld projects, %lld restricted", projects.count, restricted))
             } footer: {
                 SettingsNote {
-                    Text("Par défaut, chaque projet accepte tous les fournisseurs. Une restriction s'applique aux journaux, titres et analyses de ses sessions : un maillon interdit est sauté.")
+                    Text("By default, every project accepts all providers. A restriction applies to the journals, titles and analyses of its sessions: a forbidden link is skipped.")
                 }
             }
         }
@@ -336,11 +336,11 @@ struct ProjectsSettings: View {
     @ViewBuilder private func row(_ p: (cwd: String, allowed: [String]?)) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             LabeledContent {
-                Picker("Fournisseurs", selection: Binding(get: { p.allowed == nil }, set: { all in
+                Picker("Providers", selection: Binding(get: { p.allowed == nil }, set: { all in
                     set(p.cwd, all ? nil : AppModel.providerLabels.map(\.id))
                 })) {
-                    Text("Tous").tag(true)
-                    Text("Restreints").tag(false)
+                    Text("All").tag(true)
+                    Text("Restricted").tag(false)
                 }
                 .labelsHidden().pickerStyle(.segmented).fixedSize()
             } label: {
@@ -349,7 +349,7 @@ struct ProjectsSettings: View {
             }
             if let allowed = p.allowed {
                 HStack(spacing: 14) {
-                    Text("Autorisés :").font(Typo.secondary).foregroundStyle(.secondary)
+                    Text("Allowed:").font(Typo.secondary).foregroundStyle(.secondary)
                     ForEach(AppModel.providerLabels, id: \.id) { prov in
                         Toggle(prov.label, isOn: Binding(get: { allowed.contains(prov.id) }, set: { on in
                             set(p.cwd, on ? allowed + [prov.id] : allowed.filter { $0 != prov.id })

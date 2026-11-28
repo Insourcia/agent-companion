@@ -5,8 +5,8 @@ import AgtQuota
 import Foundation
 import GRDB
 
-/// Méthodes `profiles.*` de la spec multi-comptes : ajouter un compte, partager la configuration, choisir le profil
-/// d'une nouvelle session.
+/// `profiles.*` methods from the multi-account spec: add an account, share the configuration, pick the profile of a
+/// new session.
 extension Services {
     static func registerProfileMethods(_ d: Daemon) {
         let s = d.server
@@ -14,7 +14,7 @@ extension Services {
 
         func profileRow(_ id: Int64) throws -> ProfileRow {
             guard let p = try d.db.read({ try ProfileRow.fetchAll($0) }).first(where: { $0.id == id }) else {
-                throw AgtError.notFound("profil \(id) inconnu")
+                throw AgtError.notFound(L(format: "unknown profile %@", "\(id)"))
             }
             return p
         }
@@ -29,9 +29,9 @@ extension Services {
         }
         let statuslineDir = StatuslineHook.dir(d.paths.supportDir).path
 
-        // Nouveau compte : dossier ~/.claude-<nom>, configuration partagée, puis un onglet pour la connexion.
+        // New account: ~/.claude-<nom> folder, shared configuration, then a tab for signing in.
         s.register("profiles.add") { p in
-            guard let raw = p?["name"]?.stringValue else { throw AgtError.invalid("name attendu") }
+            guard let raw = p?["name"]?.stringValue else { throw AgtError.invalid(L("name expected")) }
             let dir = try ProfileSetup.create(home: home, name: raw)
             var shared: JSONValue = .null
             if let from = p?["share_from"]?.intValue {
@@ -46,7 +46,7 @@ extension Services {
             }
             AgtLog.shared.info("profil ajouté : \(dir)")
             d.server.notifyChanged(["profiles"])
-            // Premier lancement de Claude Code dans ce dossier : il propose lui-même la connexion.
+            // First launch of Claude Code in this folder: it offers the sign-in itself.
             let command = "CLAUDE_CONFIG_DIR=\(shellQuoted(dir)) claude"
             var o: [String: JSONValue] = ["profile_id": .int(id), "config_dir": .string(dir), "label": .string(label),
                                           "login_command": .string(command), "shared": shared]
@@ -57,7 +57,7 @@ extension Services {
             return .object(o)
         }
 
-        // Dossiers qui changent de compte par `/login` (AccountSwitch) : à séparer en un dossier par compte.
+        // Folders that switch accounts through `/login` (AccountSwitch): to be split into one folder per account.
         s.register("profiles.switches") { _ in
             let list = try d.db.read { try AccountSwitch.detect($0) }
             return .array(list.map { w in
@@ -70,31 +70,31 @@ extension Services {
             })
         }
         s.register("profiles.ignore_switch") { p in
-            guard let id = p?["profile"]?.intValue else { throw AgtError.invalid("profile attendu") }
+            guard let id = p?["profile"]?.intValue else { throw AgtError.invalid(L("profile expected")) }
             try d.db.write { try AccountSwitch.ignore($0, profileID: id) }
             d.server.notifyChanged(["profiles"])
             return ["ok": true]
         }
 
         s.register("profiles.share") { p in
-            guard let from = p?["from"]?.intValue, let to = p?["to"]?.intValue else { throw AgtError.invalid("from et to attendus") }
-            guard from != to else { throw AgtError.invalid("source et cible identiques") }
+            guard let from = p?["from"]?.intValue, let to = p?["to"]?.intValue else { throw AgtError.invalid(L("from and to expected")) }
+            guard from != to else { throw AgtError.invalid(L("source and target are the same")) }
             let src = try profileRow(from), dst = try profileRow(to)
-            // Claude Code réécrit son fichier de compte pendant une session : pas de serveurs MCP ajoutés sous ses pieds.
+            // Claude Code rewrites its account file during a session: no MCP servers added behind its back.
             let busy = liveOn(dst.configDir)
             let r = try ProfileSetup.share(from: src.configDir, to: dst.configDir, statuslineDir: statuslineDir, mcp: busy == 0)
             var o: [String: JSONValue] = ["from": .string(src.displayLabel), "to": .string(dst.displayLabel), "report": report(r)]
-            if busy > 0 { o["mcp_skipped"] = .string("\(busy) session(s) en cours sur \(dst.displayLabel) : serveurs MCP non partagés") }
+            if busy > 0 { o["mcp_skipped"] = .string(L(format: "%lld session(s) running on %@: MCP servers not shared", busy, dst.displayLabel)) }
             return .object(o)
         }
 
         s.register("profiles.pick") { p in
             let rows = try d.db.read { try ProfileRow.fetchAll($0) }.filter { $0.enabled && $0.agent == "claude-code" }
-            // `claude --resume <id>` : la session ne se rouvre que dans le dossier qui garde son transcript.
+            // `claude --resume <id>`: the session only reopens in the folder that keeps its transcript.
             if let sid = p?["resume"]?.stringValue, !sid.isEmpty {
                 let owner = try d.db.read { db in
                     try Int64.fetchOne(db, sql: """
-                        SELECT profile_id FROM session_copies WHERE session_id = ? AND is_subagent = 0 AND state IS NOT 'disparu'
+                        SELECT profile_id FROM session_copies WHERE session_id = ? AND is_subagent = 0 AND state IS NOT 'gone'
                         ORDER BY last_ingested_at DESC LIMIT 1
                         """, arguments: [sid])
                 }

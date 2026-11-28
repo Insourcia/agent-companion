@@ -12,7 +12,7 @@ let package = Package(
     dependencies: [
         .package(url: "https://github.com/groue/GRDB.swift.git", from: "7.0.0"),
         .package(url: "https://github.com/apple/swift-argument-parser.git", from: "1.5.0"),
-        // Mises à jour de l'app (flux signé EdDSA) : framework binaire, embarqué par scripts/build-app.sh.
+        // App updates (EdDSA-signed feed): binary framework, embedded by scripts/build-app.sh.
         .package(url: "https://github.com/sparkle-project/Sparkle.git", from: "2.10.1"),
     ],
     targets: [
@@ -21,7 +21,7 @@ let package = Package(
         .target(name: "AgtLive", dependencies: ["AgtCore", .product(name: "GRDB", package: "GRDB.swift")]),
         .target(name: "AgtLifecycle", dependencies: ["AgtCore", "AgtLive", .product(name: "GRDB", package: "GRDB.swift")]),
         .target(name: "AgtLLM", dependencies: ["AgtCore", .product(name: "GRDB", package: "GRDB.swift")],
-                resources: ["journal", "titre", "retrospective", "rapport", "nettoyage", "doublons", "export", "recherche", "recherche_tri"].map {
+                resources: ["journal", "title", "retrospective", "report", "cleanup", "duplicates", "export", "search", "search_ranking"].map {
                     .embedInCode("Resources/prompts/\($0).md")
                 }),
         .target(name: "AgtBus", dependencies: ["AgtCore", .product(name: "GRDB", package: "GRDB.swift")]),
@@ -43,9 +43,10 @@ let package = Package(
         .testTarget(name: "AgtToolsTests", dependencies: ["AgtCore", "AgtTools", "AgtQuota", .product(name: "GRDB", package: "GRDB.swift")]),
         .testTarget(name: "AgtDestTests", dependencies: ["AgtCore", "AgtDest", "AgtLLM", "AgtIngest", .product(name: "GRDB", package: "GRDB.swift")]),
         .testTarget(name: "AgtQuotaTests", dependencies: ["AgtCore", "AgtQuota", .product(name: "GRDB", package: "GRDB.swift")]),
-        .testTarget(name: "AgtMCPBridgeTests", dependencies: ["AgtCore", "AgtMCPBridge"], exclude: ["faux_serveur_mcp.py"]),
+        .testTarget(name: "AgtMCPBridgeTests", dependencies: ["AgtCore", "AgtMCPBridge"], exclude: ["fake_mcp_server.py"]),
         .testTarget(name: "AgtBusTests", dependencies: ["AgtCore", "AgtBus", .product(name: "GRDB", package: "GRDB.swift")]),
         .testTarget(name: "AgtInteropTests", dependencies: ["AgtCore", "AgtInterop"]),
+        .testTarget(name: "agcoTests", dependencies: ["agco", .product(name: "ArgumentParser", package: "swift-argument-parser")]),
         .testTarget(name: "AgtLifecycleTests", dependencies: ["AgtCore", "AgtLive", "AgtLifecycle", "AgtIngest", .product(name: "GRDB", package: "GRDB.swift")]),
     ],
     swiftLanguageModes: [.v5]

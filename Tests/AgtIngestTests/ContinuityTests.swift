@@ -4,7 +4,7 @@ import Foundation
 import GRDB
 import Testing
 
-/// Reprises de session, titres `summary` et rattachement des sous-agents (jeux d'essai synthétiques).
+/// Session resumes, `summary` titles and subagent attachment (synthetic test data).
 @Suite struct ContinuityTests {
     let S3 = "33333333-3333-4333-8333-333333333333"
 
@@ -12,8 +12,8 @@ import Testing
         Fx.line(["type": "continued-in", "sessionId": sid, "continuedInSessionId": next, "timestamp": "2026-11-01T11:00:00.000Z"])
     }
 
-    /// La reprise recopie l'historique (mêmes uuid) : chaque message reste à la session qui l'a écrit,
-    /// même quand la copie, plus grosse, est lue la première.
+    /// The resume copies the history (same uuids): each message stays with the session that wrote it,
+    /// even when the copy, which is larger, is read first.
     @Test func continuationDoesNotStealHistory() throws {
         let sb = try Sandbox()
         let history = [Fx.user("u1", S1, "première question"), Fx.assistant("a1", S1, "première réponse"), Fx.user("u2", S1, "deuxième question")]
@@ -31,7 +31,7 @@ import Testing
         let first = try sb.pool.read { try String.fetchOne($0, sql: "SELECT first_prompt FROM sessions WHERE id=?", arguments: [S2]) }
         #expect(first == "suite après reprise")
 
-        // L'ancien fichier reste suivi : ce qu'il reçoit après la reprise lui revient.
+        // The old file stays tracked: what it receives after the resume goes to it.
         try sb.append("p1", S1, Fx.user("u9", S1, "ligne tardive dans l'ancien fichier"))
         try sb.scan()
         #expect(try sb.count("SELECT count(*) FROM messages WHERE session_id=?", [S1]) == 4)
@@ -49,7 +49,7 @@ import Testing
         #expect(try sb.count("SELECT count(*) FROM messages WHERE session_id=?", [S2]) == 1)
     }
 
-    /// Base indexée avant le correctif : l'historique est sous la copie. La reprise une fois relue le rend.
+    /// Database indexed before the fix: the history is under the copy. Reading the resume again restores it.
     @Test func backfillReclaimsHistoryTakenByContinuation() throws {
         let sb = try Sandbox()
         let history = [Fx.user("u1", S1, "un"), Fx.assistant("a1", S1, "deux")]
@@ -63,7 +63,7 @@ import Testing
         #expect(try sb.count("SELECT message_count FROM sessions WHERE id=?", [S2]) == 1)
     }
 
-    /// `summary` (anciens formats) : un titre par `leafUuid`, le dernier lu, posé sur la session de la feuille.
+    /// `summary` (old formats): one title per `leafUuid`, the last one read, set on the leaf's session.
     @Test func summariesAreDedupedByLeaf() throws {
         let sb = try Sandbox()
         try sb.write("p1", S1, [
@@ -74,7 +74,7 @@ import Testing
         try sb.scan()
         let t = try sb.pool.read { try String.fetchOne($0, sql: "SELECT cc_ai_title FROM sessions WHERE id=?", arguments: [S1]) }
         #expect(t == "Titre retenu")
-        // Un résumé recopié dans une autre session (reprise) titre la session de sa feuille, pas le fichier qui le porte.
+        // A summary copied into another session (resume) titles its leaf's session, not the file carrying it.
         try sb.write("p1", S2, [Fx.line(["type": "summary", "summary": "Titre d'une autre session", "leafUuid": "a1"]), Fx.user("u2", S2, "ailleurs")])
         try sb.scan()
         let t2 = try sb.pool.read { try String.fetchOne($0, sql: "SELECT cc_ai_title FROM sessions WHERE id=?", arguments: [S2]) }
@@ -95,7 +95,7 @@ import Testing
         return dir
     }
 
-    /// Le `.meta.json` donne l'appel et la description ; à défaut, le résultat de l'appel dans la session mère.
+    /// The `.meta.json` gives the call and the description; failing that, the call's result in the parent session.
     @Test func subagentsAreLinkedToTheirToolCall() throws {
         let sb = try Sandbox()
         try sb.write("p1", S1, [
@@ -125,8 +125,8 @@ import Testing
         #expect(all[S1]?.first { $0.id == "bbb222" }?.description == "Chercher B")
     }
 
-    /// Lignes de sous-agent dans le transcript principal : rattachées par la chaîne `parentUuid` à l'appel dont
-    /// le prompt est celui de leur racine, sorties du fil principal et de l'index.
+    /// Subagent lines in the main transcript: attached through the `parentUuid` chain to the call whose
+    /// prompt is their root's, removed from the main thread and from the index.
     @Test func sidechainLinesInMainTranscript() throws {
         let sb = try Sandbox()
         func side(_ uuid: String, parent: String?, _ text: String, user: Bool) -> String {
@@ -166,7 +166,7 @@ import Testing
         let r = l.resolve(uuid: "x3", parentUuid: nil, parentToolUseID: nil, rootPrompt: "  a\n")
         #expect(r.key == "t1")
         #expect(r.link?.description == "A")
-        // Plus aucun appel en attente : une racine sans correspondance devient un sous-agent à part.
+        // No call pending anymore: a root without a match becomes a separate subagent.
         let r4 = l.resolve(uuid: "abcdef1234", parentUuid: nil, parentToolUseID: nil, rootPrompt: "c")
         #expect(r4.key == "sidechain-abcdef12")
         #expect(launchedAgentID("Async agent launched successfully.\nagentId: a16a1be9c76c26ed0 (internal ID)") == "a16a1be9c76c26ed0")

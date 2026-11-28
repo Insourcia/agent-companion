@@ -1,7 +1,7 @@
 import AgtCore
 import SwiftUI
 
-/// Fenêtre principale (document UX §3) : barre latérale, liste, détail, inspecteur, bandeaux.
+/// Main window (UX document §3): sidebar, list, detail, inspector, banners.
 struct RootView: View {
     @Environment(\.theme) private var theme
     @Environment(\.openSettings) private var openSettings
@@ -17,52 +17,52 @@ struct RootView: View {
                 banners
                 switch model.pane {
                 case .sessions:
-                    // Sessions qui attendent : en travers de la liste et de la fiche, comme les autres bandeaux, pour
-                    // que les en-têtes des deux zones (et leurs boutons) partent de la même hauteur.
+                    // Waiting sessions: across the list and the detail pane, like the other banners, so
+                    // that the headers of both panes (and their buttons) start at the same height.
                     let waiting = model.waitingSessions
                     if !waiting.isEmpty {
                         WaitingStrip(sessions: waiting)
                         Rectangle().fill(theme.paneLine).frame(height: 1)
                     }
                     HSplitView {
-                        // La liste prend la place ; la fiche garde une largeur de lecture.
+                        // The list takes the space; the detail pane keeps a reading width.
                         SessionsList().frame(minWidth: 560, idealWidth: 760).layoutPriority(1)
                         if model.showDetail { DetailPane().frame(minWidth: 420, idealWidth: 460, maxWidth: 620) }
                     }
-                case .fils:
+                case .threads:
                     BusView()
-                case .salles:
+                case .rooms:
                     RoomsView()
                 case .quotas:
                     QuotasView()
                 case .performance:
                     PerformanceView()
-                case .outils:
+                case .tools:
                     ToolsView()
                 }
             }
             .background(theme.bg.ignoresSafeArea())
-            // L'inspecteur décrit la session choisie dans la liste : seulement dans la vue Sessions.
+            // The inspector describes the session selected in the list: only in the Sessions view.
             .inspector(isPresented: Binding(get: { model.showInspector && model.pane == .sessions },
                                             set: { if model.pane == .sessions { model.showInspector = $0 } })) {
                 SessionInspector().inspectorColumnWidth(min: 220, ideal: 260, max: 340)
             }
-            // Après l'inspecteur, pour le couvrir aussi : la barre d'outils n'a pas de fond propre, et sans cet aplat les
-            // séparateurs de colonnes (liste et fiche, inspecteur) monteraient jusqu'au titre. Elle garde ainsi la teinte
-            // du contenu jusqu'au bord droit de la fenêtre.
+            // After the inspector, so it covers it too: the toolbar has no background of its own, and without this fill
+            // the column separators (list and detail, inspector) would run up to the title. This way it keeps the
+            // content tint up to the window's right edge.
             .overlay(alignment: .top) {
                 GeometryReader { g in
                     theme.bg.frame(height: g.safeAreaInsets.top).offset(y: -g.safeAreaInsets.top)
                 }
                 .allowsHitTesting(false)
             }
-            // Trait sous la barre d'outils, de la barre latérale au bord droit : les séparateurs de colonnes en descendent
-            // au lieu de partir de nulle part.
+            // Line under the toolbar, from the sidebar to the right edge: the column separators hang from it
+            // instead of starting from nowhere.
             .overlay(alignment: .top) { Rectangle().fill(theme.paneLine).frame(height: 1).allowsHitTesting(false) }
         }
-        // Pas de fond propre à la barre d'outils : la barre latérale monte jusqu'en haut de la fenêtre avec sa teinte, et
-        // le reste de la barre, inspecteur compris, prend la teinte du contenu (aplat ci-dessus). Le titre de la page se
-        // détache ainsi de la barre latérale, plus sombre, et le haut de la fenêtre reste d'un seul tenant.
+        // No background of its own for the toolbar: the sidebar runs up to the top of the window with its tint, and
+        // the rest of the bar, inspector included, takes the content tint (fill above). The page title thus
+        // stands out from the darker sidebar, and the top of the window stays in one piece.
         .toolbarBackground(.hidden, for: .windowToolbar)
         .sheet(isPresented: $model.showDuplicates) { DuplicatesSheet() }
         .sheet(isPresented: $model.showOnboarding) { OnboardingSheet() }
@@ -71,7 +71,7 @@ struct RootView: View {
         .sheet(item: $model.askTarget) { t in AskSheet(target: t) }
         .sheet(item: $model.sendTarget) { t in SendSessionSheet(sessionID: t.id) }
         .sheet(item: $model.receiveTarget) { r in ReceiveSheet(ref: r) }
-        // Premier lancement : une fois le démon joint et les profils lus.
+        // First launch: once the daemon is reached and the profiles read.
         .onChange(of: model.profiles.count) { _, n in
             if n > 0 && OnboardingSheet.needed && !model.showOnboarding { model.showOnboarding = true }
         }
@@ -84,62 +84,62 @@ struct RootView: View {
             openSettings()
             model.settingsRequest = nil
         }
-        .alert("Action impossible", isPresented: Binding(get: { model.errorMessage != nil }, set: { if !$0 { model.errorMessage = nil } })) {
+        .alert("Action not possible", isPresented: Binding(get: { model.errorMessage != nil }, set: { if !$0 { model.errorMessage = nil } })) {
             Button("OK", role: .cancel) { model.errorMessage = nil }
         } message: {
             Text(model.errorMessage ?? "")
         }
         .alert(item: $model.openFailure) { f in
-            Alert(title: Text("Impossible d'aller à l'onglet de « \(f.session.title) »"),
+            Alert(title: Text("Can't go to the tab of “\(f.session.title)”"),
                   message: Text(f.message + (f.session.state.isLive
-                      ? ". La session tourne hors d'iTerm : sa commande de reprise permet de la rouvrir ailleurs une fois arrêtée."
+                      ? L(". The session runs outside iTerm: its resume command can reopen it elsewhere once it stops.")
                       : ".")),
                   primaryButton: f.session.state.isLive
-                      ? .default(Text("Copier la commande de reprise")) { model.copyResumeCommand(f.session) }
-                      : .default(Text("Reprendre dans un nouvel onglet")) {
+                      ? .default(Text("Copy resume command")) { model.copyResumeCommand(f.session) }
+                      : .default(Text("Resume in a new tab")) {
                           Task { await model.act("sessions.open", ["id": .string(f.session.id), "ask": true]) } },
                   secondaryButton: f.session.state.isLive
-                      ? .cancel(Text("Fermer"))
-                      : .default(Text("Copier la commande de reprise")) { model.copyResumeCommand(f.session) })
+                      ? .cancel(Text("Close"))
+                      : .default(Text("Copy resume command")) { model.copyResumeCommand(f.session) })
         }
         .confirmationDialog(deleteTitle, isPresented: Binding(get: { model.confirmDelete != nil }, set: { if !$0 { model.confirmDelete = nil } }),
                             titleVisibility: .visible) {
-            Button("Placer dans la Corbeille", role: .destructive) {
+            Button("Move to Trash", role: .destructive) {
                 if let ids = model.confirmDelete { model.delete(ids) }
                 model.confirmDelete = nil
             }
-            Button("Annuler", role: .cancel) { model.confirmDelete = nil }
+            Button("Cancel", role: .cancel) { model.confirmDelete = nil }
         } message: {
-            Text("Les transcripts de toutes les copies partent dans la Corbeille, d'où ils se récupèrent. L'index les oublie.")
+            Text("The transcripts of all copies go to the Trash, where they can be recovered. The index forgets them.")
         }
-        .confirmationDialog("Réponses directes pour « \(model.confirmDirectReply?.title ?? "") » ?",
+        .confirmationDialog("Direct replies for “\(model.confirmDirectReply?.title ?? "")”?",
                             isPresented: Binding(get: { model.confirmDirectReply != nil }, set: { if !$0 { model.confirmDirectReply = nil } }),
                             titleVisibility: .visible) {
-            Button("Activer les réponses directes") {
+            Button("Turn on direct replies") {
                 if let s = model.confirmDirectReply { model.setAutoReply(s, .direct, confirmed: true) }
                 model.confirmDirectReply = nil
             }
-            Button("Annuler", role: .cancel) { model.confirmDirectReply = nil }
+            Button("Cancel", role: .cancel) { model.confirmDirectReply = nil }
         } message: {
-            Text("Quand un message du bus arrive sur un fil de cette session, elle rédige la réponse sans outils, depuis ce qu'elle sait, et la réponse part en ton nom sans que tu la relises. Elle commence par « [réponse automatique … non relue] ». Plafond par expéditeur et par jour au tarif API, payé par ton compte : \(Int(BusAutoReply.defaultDailyUSD)) $ par défaut (agco bus auto --plafond).")
+            Text("When a bus message arrives on a thread of this session, it drafts the reply without tools, from what it knows, and the reply is sent in your name without you reviewing it. It starts with “[réponse automatique … non relue]”. Cap per sender and per day at API prices, paid by your account: $\(Int(BusAutoReply.defaultDailyUSD)) by default (agco bus auto --cap).")
         }
     }
 
     var deleteTitle: String {
         let n = model.confirmDelete?.count ?? 0
-        if n == 1, let id = model.confirmDelete?.first, let s = model.session(id) { return "Supprimer « \(s.title) » ?" }
-        return "Supprimer \(n) sessions ?"
+        if n == 1, let id = model.confirmDelete?.first, let s = model.session(id) { return L(format: "Delete “%@”?", s.title) }
+        return L(format: "Delete %lld sessions?", n)
     }
 
-    // MARK: Barre latérale
+    // MARK: Sidebar
 
-    /// Sessions : celles qui attendent une réponse (le seul compte qui appelle un geste). Fils : messages non lus.
-    /// Performance : mémoire des sessions vivantes, sous-processus compris (le chiffre qui dit quand endormir ; le
-    /// CPU varie trop d'une minute à l'autre pour un badge).
+    /// Sessions: those waiting for an answer (the only count that calls for action). Threads: unread messages.
+    /// Performance: memory of live sessions, subprocesses included (the figure that tells when to sleep them; the
+    /// CPU varies too much from one minute to the next for a badge).
     func badge(_ p: Pane) -> Text? {
         switch p {
         case .sessions: model.waitingSessions.isEmpty ? nil : Text("\(model.waitingSessions.count)")
-        case .fils: model.busUnread > 0 ? Text("\(model.busUnread)") : nil
+        case .threads: model.busUnread > 0 ? Text("\(model.busUnread)") : nil
         case .performance: model.liveMemory > 0 ? Text(Format.compactBytes(model.liveMemory)) : nil
         default: nil
         }
@@ -149,16 +149,16 @@ struct RootView: View {
         switch p {
         case .sessions:
             let n = model.waitingSessions.count
-            return n == 0 ? p.label : n == 1 ? L("Sessions, 1 attend ta réponse") : L(format: "Sessions, %lld attendent ta réponse", n)
-        case .fils: return model.busUnread > 0 ? L(format: "%@, %lld non lus", p.label, model.busUnread) : p.label
-        case .performance: return model.liveMemory > 0 ? L(format: "%@, %@ de mémoire pour les sessions", p.label, Format.bytes(model.liveMemory)) : p.label
+            return n == 0 ? p.label : n == 1 ? L("Sessions, 1 waiting for your reply") : L(format: "Sessions, %lld waiting for your reply", n)
+        case .threads: return model.busUnread > 0 ? L(format: "%@, %lld unread", p.label, model.busUnread) : p.label
+        case .performance: return model.liveMemory > 0 ? L(format: "%@, %@ of memory for sessions", p.label, Format.bytes(model.liveMemory)) : p.label
         default: return p.label
         }
     }
 
     var sidebar: some View {
         VStack(alignment: .leading, spacing: 0) {
-            // Une seule liste, sans en-tête « Vues » : l'en-tête ne disait rien que la liste ne montre déjà.
+            // A single list, without a "Vues" header: the header said nothing the list did not already show.
             List(selection: Binding(get: { model.pane }, set: { if let p = $0 { model.pane = p } })) {
                 ForEach(Pane.allCases, id: \.self) { p in
                     Label {
@@ -186,18 +186,18 @@ struct RootView: View {
                 Image(systemName: "circle.fill").font(.system(size: 7))
                     .foregroundStyle(model.daemonConnected ? theme.ok : theme.bad)
                     .accessibilityHidden(true)
-                Text(model.daemonConnected ? L("Démon actif") : L("Démon injoignable")).font(Typo.secondary).foregroundStyle(theme.text)
+                Text(model.daemonConnected ? L("Daemon running") : L("Daemon unreachable")).font(Typo.secondary).foregroundStyle(theme.text)
             }
             if let st = model.status {
-                Text("\(st.sessions) sessions indexées").font(Typo.monoSmall).foregroundStyle(theme.muted)
-                    .help("Schéma de la base : version \(st.schema_version)")
-                // L'indexation est un état du démon : elle vit ici, pas dans un bandeau qui ferait sauter la liste.
-                // Liste encore vide (premier lancement) : la grande barre de son état vide prend le relais.
+                Text("\(st.sessions) sessions indexed").font(Typo.monoSmall).foregroundStyle(theme.muted)
+                    .help("Database schema: version \(st.schema_version)")
+                // Indexing is a daemon state: it lives here, not in a banner that would make the list jump.
+                // List still empty (first launch): the large bar of its empty state takes over.
                 if let i = st.ingest, i.running {
                     ProgressView(value: Double(i.files_done), total: Double(max(i.files_total, 1)))
                         .progressViewStyle(.linear).controlSize(.small).padding(.top, 2)
-                    Text("Indexation \(i.files_done)/\(i.files_total)").font(Typo.monoSmall).foregroundStyle(theme.muted)
-                        .help("Indexation : \(i.files_done) transcripts sur \(i.files_total)")
+                    Text("Indexing \(i.files_done)/\(i.files_total)").font(Typo.monoSmall).foregroundStyle(theme.muted)
+                        .help("Indexing: \(i.files_done) transcripts of \(i.files_total)")
                 }
             }
         }
@@ -210,29 +210,29 @@ struct RootView: View {
     @ViewBuilder var banners: some View {
         if !model.daemonConnected {
             Banner(level: .error,
-                   text: model.lastDataAt.map { d -> LocalizedStringKey in "Le démon ne répond pas. Les données affichées datent de \(d.formatted(Format.time))." }
-                       ?? "Le démon ne répond pas. Aucune donnée chargée.") {
-                Button("Relancer") { model.restartDaemon() }.themedButton(primary: true)
+                   text: model.lastDataAt.map { d -> LocalizedStringKey in "The daemon is not responding. The data shown is from \(d.formatted(Format.time))." }
+                       ?? "The daemon is not responding. No data loaded.") {
+                Button("Retry") { model.restartDaemon() }.themedButton(primary: true)
             }
         }
         ForEach(model.accountSwitches) { w in
             Banner(level: .info,
-                   text: "Tu changes de compte dans \(AccountSwitch.shorten(w.configDir)) (\(w.otherName) puis \(w.currentName)). Garder les deux connectés ?") {
-                Button("Séparer…") { model.splitTarget = w }.themedButton(primary: true)
-                Button("Ignorer") { Task { await model.act("profiles.ignore_switch", ["profile": .int(w.profileID)]) } }.themedButton()
+                   text: "You switch accounts in \(AccountSwitch.shorten(w.configDir)) (\(w.otherName) then \(w.currentName)). Keep both signed in?") {
+                Button("Split…") { model.splitTarget = w }.themedButton(primary: true)
+                Button("Ignore") { Task { await model.act("profiles.ignore_switch", ["profile": .int(w.profileID)]) } }.themedButton()
             }
         }
         if let plan = model.restorePlan {
             let ids = plan["opened"]?.stringArray ?? []
             VStack(alignment: .leading, spacing: 0) {
                 Banner(level: .info,
-                       text: ids.count > 1 ? "\(ids.count) sessions ouvertes avant le redémarrage. Les rouvrir dans iTerm ?"
-                           : "1 session ouverte avant le redémarrage. La rouvrir dans iTerm ?") {
-                    Button(showRestoreList ? "Masquer la liste" : "Choisir…") { showRestoreList.toggle() }.themedButton()
-                    Button("Restaurer") { model.restore(typeOnly: false) }.themedButton(primary: true).disabled(model.restoreChecked.isEmpty)
-                    Button("Taper seulement") { model.restore(typeOnly: true) }.themedButton().disabled(model.restoreChecked.isEmpty)
-                        .help("Tape la commande de reprise sans l'exécuter")
-                    Button("Ignorer") { model.dismissRestore() }.themedButton()
+                       text: ids.count > 1 ? "\(ids.count) sessions were open before the restart. Reopen them in iTerm?"
+                           : "1 session was open before the restart. Reopen it in iTerm?") {
+                    Button(showRestoreList ? "Hide list" : "Choose…") { showRestoreList.toggle() }.themedButton()
+                    Button("Restore") { model.restore(typeOnly: false) }.themedButton(primary: true).disabled(model.restoreChecked.isEmpty)
+                    Button("Type only") { model.restore(typeOnly: true) }.themedButton().disabled(model.restoreChecked.isEmpty)
+                        .help("Types the resume command without running it")
+                    Button("Ignore") { model.dismissRestore() }.themedButton()
                 }
                 if showRestoreList {
                     VStack(alignment: .leading, spacing: 4) {
@@ -250,8 +250,8 @@ struct RootView: View {
         }
         if let u = model.undo {
             Banner(level: .info, text: LocalizedStringKey(u.text)) {
-                if !u.sessions.isEmpty { Button("Annuler") { model.undoSleep() }.themedButton(primary: true) }
-                Button("Fermer") { model.undo = nil }.themedButton()
+                if !u.sessions.isEmpty { Button("Cancel") { model.undoSleep() }.themedButton(primary: true) }
+                Button("Close") { model.undo = nil }.themedButton()
             }
             .task(id: u.text) {
                 try? await Task.sleep(for: .seconds(12))
@@ -261,72 +261,72 @@ struct RootView: View {
     }
 }
 
-/// Commandes de menu et raccourcis (document UX §6).
+/// Menu commands and shortcuts (UX document §6).
 struct AppCommands: Commands {
     @ObservedObject var model: AppModel
 
     var body: some Commands {
         CommandGroup(after: .appInfo) { CheckForUpdatesCommand() }
         CommandGroup(after: .sidebar) {
-            // ⌘1 à ⌘6 dans l'ordre de la barre latérale : le raccourci se devine en regardant la liste.
+            // ⌘1 to ⌘6 in sidebar order: the shortcut can be guessed by looking at the list.
             ForEach(Pane.allCases, id: \.self) { p in
                 Button(p.label) { model.pane = p }
                     .keyboardShortcut(p.shortcutKey)
             }
             Divider()
-            Button(model.showDetail ? "Replier la fiche" : "Afficher la fiche") { model.showDetail.toggle() }
+            Button(model.showDetail ? "Collapse overview" : "Show overview") { model.showDetail.toggle() }
                 .keyboardShortcut("f", modifiers: [.command, .option])
                 .disabled(model.pane != .sessions)
-            Button(model.showInspector ? "Masquer les infos session" : "Afficher les infos session") { model.showInspector.toggle() }
+            Button(model.showInspector ? "Hide session info" : "Show session info") { model.showInspector.toggle() }
                 .keyboardShortcut("i", modifiers: [.command, .option])
                 .disabled(model.pane != .sessions)
         }
         CommandGroup(after: .textEditing) {
-            // Un seul champ : ⇧⌘F y cherche aussi dans le contenu, ⌘K garde le choix en cours.
-            Button("Rechercher dans les sessions") {
+            // A single field: ⇧⌘F also searches the content there, ⌘K keeps the current choice.
+            Button("Search sessions") {
                 model.pane = .sessions
-                if model.searchKind == .noms { model.searchKind = .partout }
+                if model.searchKind == .names { model.searchKind = .everywhere }
                 model.focusFilterToken += 1
             }
             .keyboardShortcut("f", modifiers: [.command, .shift])
-            Button("Filtrer la liste") { model.pane = .sessions; model.focusFilterToken += 1 }
+            Button("Filter list") { model.pane = .sessions; model.focusFilterToken += 1 }
                 .keyboardShortcut("k", modifiers: [.command])
         }
         CommandGroup(replacing: .help) {
-            Button("Assistant de démarrage…") { model.showOnboarding = true }
+            Button("Setup Assistant…") { model.showOnboarding = true }
         }
         CommandMenu("Session") {
             let sel = model.selectedSessions
-            Button("Session suivante qui attend") { model.selectNextWaiting() }
+            Button("Next waiting session") { model.selectNextWaiting() }
                 .keyboardShortcut("j", modifiers: [.command, .shift])
                 .disabled(model.waitingSessions.isEmpty)
             Divider()
-            Button("Aller à l'onglet / Réveiller") { model.primaryAction(model.selection) }
+            Button("Go to tab / Wake") { model.primaryAction(model.selection) }
                 .keyboardShortcut("o", modifiers: [.command])
                 .disabled(sel.isEmpty)
-            Button("Endormir") { model.sleep(sel) }
+            Button("Sleep") { model.sleep(sel) }
                 .keyboardShortcut("s", modifiers: [.command, .option])
                 .disabled(!sel.contains { $0.state.isLive })
-            Button("Réveiller") { model.wake(sel) }
-                // ⌥⌘W (document UX) est pris par « Tout fermer » du menu Fichier : ⌥⌘R (écart noté).
+            Button("Wake") { model.wake(sel) }
+                // ⌥⌘W (UX document) is taken by the File menu's "Tout fermer": ⌥⌘R (deviation noted).
                 .keyboardShortcut("r", modifiers: [.command, .option])
-                .disabled(!sel.contains { $0.state == .endormie })
-            Button("Copier la commande de reprise") { if let s = sel.first { model.copyResumeCommand(s) } }
+                .disabled(!sel.contains { $0.state == .asleep })
+            Button("Copy resume command") { if let s = sel.first { model.copyResumeCommand(s) } }
                 .keyboardShortcut("c", modifiers: [.command, .shift])
                 .disabled(sel.count != 1 || !(sel.first?.state.isResumable ?? false))
             Divider()
-            Button("Épingler / retirer l'épingle") {
+            Button("Pin / unpin") {
                 model.setPinned(sel, !(sel.allSatisfy(\.pinned)))
             }
             .keyboardShortcut("p", modifiers: [.command, .option])
             .disabled(sel.isEmpty)
-            Button("Chercher les doublons…") { model.duplicatesScope = sel.count > 1 ? sel.map(\.id) : []; model.showDuplicates = true }
+            Button("Find Duplicates…") { model.duplicatesScope = sel.count > 1 ? sel.map(\.id) : []; model.showDuplicates = true }
                 .disabled(!model.daemonConnected)
             Divider()
-            Button("Fiche") { model.detailTab = .fiche }.keyboardShortcut("[", modifiers: [.command])
+            Button("Overview") { model.detailTab = .card }.keyboardShortcut("[", modifiers: [.command])
             Button("Transcript") { model.detailTab = .transcript }.keyboardShortcut("]", modifiers: [.command])
             Divider()
-            Button("Supprimer…") { model.confirmDelete = sel.map(\.id) }
+            Button("Delete…") { model.confirmDelete = sel.map(\.id) }
                 .keyboardShortcut(.delete, modifiers: [.command])
                 .disabled(sel.isEmpty || sel.contains { $0.state.isLive })
         }

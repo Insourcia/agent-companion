@@ -1,8 +1,8 @@
 import AgtCore
 import Foundation
 
-/// Fichiers lus par les anciens utilitaires (`ccwake`, `ccsleep --auto`, le logger Notion) dans
-/// `~/.local/state/cc-tabs/`. Le démon les écrit tant que ces outils n'ont pas basculé (spec §5.2).
+/// Files read by the old utilities (`ccwake`, `ccsleep --auto`, the Notion logger) in
+/// `~/.local/state/cc-tabs/`. The daemon writes them until those tools have switched over (spec §5.2).
 public struct LegacyState: Sendable {
     public let dir: URL
 
@@ -50,7 +50,7 @@ public struct LegacyState: Sendable {
         return f.string(from: Date(timeIntervalSince1970: Double(ms) / 1000)).replacingOccurrences(of: "Z", with: "+00:00")
     }
 
-    /// Écriture atomique en 600, comme `ccsleep` (le hook SessionEnd du logger la lit avant le signal).
+    /// Atomic write with mode 600, like `ccsleep` (the logger's SessionEnd hook reads it before the signal).
     public func writeSleeping(_ r: SleepRecord) {
         writeAtomic(sleepingDir.appendingPathComponent("\(r.session_id).json"), try? JSONEncoder.sorted.encode(r))
     }
@@ -69,7 +69,7 @@ public struct LegacyState: Sendable {
         }
     }
 
-    /// N'écrit que si les anciens outils ont créé leur dossier : sur une autre machine, rien n'apparaît dans ~/.local/state.
+    /// Writes only if the old tools created their folder: on another machine, nothing shows up in ~/.local/state.
     func writeAtomic(_ url: URL, _ data: Data?) {
         guard let data else { return }
         let fm = FileManager.default

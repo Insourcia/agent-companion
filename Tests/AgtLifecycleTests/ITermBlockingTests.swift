@@ -3,10 +3,10 @@ import AgtCore
 import Foundation
 import Testing
 
-/// 24/11 : `AEDeterminePermissionToAutomateTarget` resté bloqué a figé le relevé, puis tout le démon ; et un réveil
-/// attendait derrière la liste des onglets iTerm. Ni l'un ni l'autre ne doit plus attendre un terminal.
+/// 24/11: a stuck `AEDeterminePermissionToAutomateTarget` froze the reading, then the whole daemon; and a wakeup
+/// was waiting behind the iTerm tab list. Neither must wait on a terminal anymore.
 @Suite struct ITermBlockingTests {
-    /// Vérification qui ne répond qu'au bout de `delay` secondes.
+    /// Check that only answers after `delay` seconds.
     static func slowITerm(delay: TimeInterval, answer: ITerm.Permission = .granted) -> ITerm {
         let t = ITerm()
         t.runningOverride = true
@@ -23,11 +23,11 @@ import Testing
         var first: ITerm.Permission = .granted
         #expect(Self.elapsed { first = t.permission() } < 3)
         #expect(first == .unknown)
-        // Pendant la vérification en cours, la réponse est immédiate (dernier état connu).
+        // While the check is in progress, the answer is immediate (last known state).
         var second: ITerm.Permission = .granted
         #expect(Self.elapsed { second = t.permission() } < 0.5)
         #expect(second == .unknown)
-        // Le résultat arrivé en retard sert ensuite, sans revérifier.
+        // The result that arrived late is used afterwards, without checking again.
         Thread.sleep(forTimeInterval: 4)
         var third: ITerm.Permission = .unknown
         #expect(Self.elapsed { third = t.permission() } < 0.5)
@@ -36,7 +36,7 @@ import Testing
 
     @Test func aStuckCheckLeavesTheTabListUnchanged() throws {
         let t = Self.slowITerm(delay: 4)
-        #expect(t.sessionsIfAllowed() == nil)   // illisible pour l'instant, pas « aucun onglet »
+        #expect(t.sessionsIfAllowed() == nil)   // unreadable for now, not "no tab"
         let closed = ITerm(); closed.runningOverride = false
         #expect(closed.sessionsIfAllowed() == [])
     }
@@ -46,7 +46,7 @@ import Testing
         let live = sb.lifecycle.live
         live.iterm = Self.slowITerm(delay: 5)
         #expect(Self.elapsed { _ = live.refreshNow() } < 1.5)
-        // Une seconde demande pendant que la liste des onglets attend encore le terminal.
+        // A second request while the tab list is still waiting on the terminal.
         #expect(Self.elapsed { _ = live.refreshNow() } < 1.5)
     }
 }

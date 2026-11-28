@@ -3,12 +3,12 @@ import AgtLive
 import Foundation
 import GRDB
 
-/// Actions sur les fichiers de Claude Code : move (porté de `ccmove`), delete, move-project (porté du skill
-/// `move-project`). Toutes refusent une session vivante.
+/// Actions on Claude Code's files: move (ported from `ccmove`), delete, move-project (ported from the
+/// `move-project` skill). All of them refuse a live session.
 public final class Transfer: @unchecked Sendable {
     public let lifecycle: Lifecycle
     public let supportDir: URL
-    /// Demande une passe d'ingestion après une écriture dans les profils.
+    /// Requests an ingestion pass after a write in the profiles.
     public var rescan: () -> Void = {}
     let fm = FileManager.default
 
@@ -17,14 +17,14 @@ public final class Transfer: @unchecked Sendable {
         self.supportDir = supportDir
     }
 
-    /// Nom de dossier projet de Claude Code : chaque caractère hors [A-Za-z0-9] devient « - ».
+    /// Claude Code project folder name: every character outside [A-Za-z0-9] becomes "-".
     public static func slug(_ cwd: String) -> String {
         String(cwd.unicodeScalars.map { CharacterSet.alphanumerics.contains($0) && $0.isASCII ? Character($0) : "-" })
     }
 
     func refuseIfLive(_ id: String) throws {
         if let l = lifecycle.live.refreshNow().first(where: { $0.entry.sessionId == id }) {
-            throw AgtError.refused("session vivante (pid \(l.entry.pid)) : l'endormir ou la fermer d'abord")
+            throw AgtError.refused(L(format: "live session (pid %@): put it to sleep or close it first", "\(l.entry.pid)"))
         }
     }
 
@@ -35,7 +35,7 @@ public final class Transfer: @unchecked Sendable {
             || ($0.configDir as NSString).lastPathComponent == ref || ($0.configDir as NSString).lastPathComponent == "." + ref }) {
             return p
         }
-        throw AgtError.notFound("profil \(ref) inconnu (\(all.map(\.displayLabel).joined(separator: ", ")))")
+        throw AgtError.notFound(L(format: "unknown profile %@ (%@)", ref, all.map(\.displayLabel).joined(separator: ", ")))
     }
 
     // MARK: move
@@ -49,7 +49,7 @@ public final class Transfer: @unchecked Sendable {
         public var backup: String?
     }
 
-    /// Copie la session vers le profil `to`. L'original reste en place (comme `ccmove`).
+    /// Copies the session to profile `to`. The original stays in place (like `ccmove`).
     public func move(_ id: String, to ref: String) throws -> MoveResult {
         try refuseIfLive(id)
         let dest = try profile(ref)
@@ -59,10 +59,10 @@ public final class Transfer: @unchecked Sendable {
                 WHERE c.session_id=? AND c.is_subagent=0
                 """, arguments: [id])
         }.filter { fm.fileExists(atPath: $0["transcript_path"]) }
-        guard !copies.isEmpty else { throw AgtError.notFound("aucun transcript de la session \(id) sur le disque") }
+        guard !copies.isEmpty else { throw AgtError.notFound(L(format: "no transcript of session %@ on disk", id)) }
         let others = copies.filter { ($0["profile_id"] as Int64) != dest.id }
         guard let src = others.max(by: { size($0["transcript_path"]) < size($1["transcript_path"]) }) else {
-            throw AgtError.refused("la session n'existe que dans \(dest.displayLabel)")
+            throw AgtError.refused(L(format: "the session only exists in %@", dest.displayLabel))
         }
         let srcPath: String = src["transcript_path"]
         let srcDir: String = src["config_dir"]
@@ -75,7 +75,7 @@ public final class Transfer: @unchecked Sendable {
             let r = try merge(id: id, a: srcPath, b: dstPath)
             return MoveResult(action: r.action, to: dest.displayLabel, transcript: dstPath, copied: [], resume_command: resume, backup: r.backup)
         }
-        // Copie : même nom de dossier projet que la source, puis les annexes.
+        // Copy: same project folder name as the source, then the attachments.
         let slugDir = (srcPath as NSString).deletingLastPathComponent
         let slugName = (slugDir as NSString).lastPathComponent
         let dstProject = (dest.configDir as NSString).appendingPathComponent("projects/\(slugName)")
@@ -104,9 +104,9 @@ public final class Transfer: @unchecked Sendable {
 
     func size(_ p: String) -> Int64 { ((try? fm.attributesOfItem(atPath: p))?[.size] as? NSNumber)?.int64Value ?? 0 }
 
-    /// Session présente des deux côtés : identiques → rien ; l'une prolonge l'autre → la plus longue des deux
-    /// côtés ; sinon la plus longue plus les lignes absentes de l'autre, refusée si la fusion crée des
-    /// `parentUuid` orphelins qui n'existaient dans aucun original (port de `ccmove`).
+    /// Session present on both sides: identical → nothing; one extends the other → the longer one on both
+    /// sides; otherwise the longer one plus the lines missing from the other, refused if the merge creates
+    /// orphan `parentUuid`s that existed in neither original (port of `ccmove`).
     func merge(id: String, a: String, b: String) throws -> (action: String, backup: String?) {
         let la = try lines(a), lb = try lines(b)
         if la == lb { return ("identique", nil) }
@@ -121,11 +121,11 @@ public final class Transfer: @unchecked Sendable {
             let before = orphans(la).union(orphans(lb))
             let created = orphans(merged).subtracting(before)
             if !created.isEmpty {
-                throw AgtError.refused("fusion refusée : elle créerait \(created.count) parentUuid orphelins (copies trop divergentes)")
+                throw AgtError.refused(L(format: "merge refused: it would create %lld orphan parentUuids (copies too far apart)", created.count))
             }
             action = "fusion"
         }
-        // Deux fusions dans la même seconde ne partagent jamais leur dossier de sauvegarde.
+        // Two merges in the same second never share their backup folder.
         let stamp = Int(Date().timeIntervalSince1970)
         var backup = supportDir.appendingPathComponent("backups/move-\(id)-\(stamp)")
         var n = 2
@@ -166,15 +166,15 @@ public final class Transfer: @unchecked Sendable {
         public var messages_purged: Int
     }
 
-    /// Met les transcripts (toutes copies, sous-agents compris) à la corbeille, pose `deleted_at` et purge
-    /// messages et index. Jamais de suppression définitive.
+    /// Moves the transcripts (all copies, subagents included) to the trash, sets `deleted_at` and purges
+    /// messages and index. Never a permanent deletion.
     public func delete(_ id: String) throws -> DeleteResult {
         try refuseIfLive(id)
         let paths = try lifecycle.db.read { db in
             try String.fetchAll(db, sql: "SELECT transcript_path FROM session_copies WHERE session_id=?", arguments: [id])
         }
         guard try lifecycle.db.read({ db in try Bool.fetchOne(db, sql: "SELECT 1 FROM sessions WHERE id=? AND deleted_at IS NULL", arguments: [id]) }) == true else {
-            throw AgtError.notFound("session \(id) inconnue")
+            throw AgtError.notFound(L(format: "unknown session %@", id))
         }
         var targets = Set<String>()
         for p in paths where !p.contains("/subagents/") {
@@ -197,7 +197,7 @@ public final class Transfer: @unchecked Sendable {
             try db.execute(sql: "DELETE FROM files_touched WHERE session_id=?", arguments: [id])
             try db.execute(sql: "DELETE FROM messages WHERE session_id=?", arguments: [id])
             try db.execute(sql: "DELETE FROM copy_uuids WHERE copy_id IN (SELECT id FROM session_copies WHERE session_id=?)", arguments: [id])
-            try db.execute(sql: "UPDATE session_copies SET state='disparu', byte_cursor=0, head_hash=NULL, uuid_count=0 WHERE session_id=?", arguments: [id])
+            try db.execute(sql: "UPDATE session_copies SET state='gone', byte_cursor=0, head_hash=NULL, uuid_count=0 WHERE session_id=?", arguments: [id])
             try db.execute(sql: "DELETE FROM sleep_states WHERE session_id=?", arguments: [id])
             try db.execute(sql: "UPDATE sessions SET deleted_at=?, message_count=0, first_prompt=NULL WHERE id=?", arguments: [nowMs(), id])
             return n
@@ -220,17 +220,17 @@ public final class Transfer: @unchecked Sendable {
         public var conflicts: [String]
     }
 
-    /// Renomme le dossier du projet, les dossiers `projects/<slug>` de chaque profil (projet et sous-projets)
-    /// et met à jour la base (`projects.cwd`, `sessions.cwd`, chemins des copies, états endormis).
+    /// Renames the project folder and the `projects/<slug>` folders of each profile (project and subprojects)
+    /// and updates the database (`projects.cwd`, `sessions.cwd`, copy paths, sleeping states).
     public func moveProject(from a: String, to b: String, dryRun: Bool) throws -> MoveProjectResult {
         let A = normalizeCwd((a as NSString).expandingTildeInPath), B = normalizeCwd((b as NSString).expandingTildeInPath)
         var isDir: ObjCBool = false
-        guard fm.fileExists(atPath: A, isDirectory: &isDir), isDir.boolValue else { throw AgtError.notFound("dossier \(A) introuvable") }
+        guard fm.fileExists(atPath: A, isDirectory: &isDir), isDir.boolValue else { throw AgtError.notFound(L(format: "folder %@ not found", A)) }
         let caseOnly = A.lowercased() == B.lowercased() && A != B
-        if fm.fileExists(atPath: B) && !caseOnly { throw AgtError.refused("\(B) existe déjà") }
-        guard A != B, !B.hasPrefix(A + "/") else { throw AgtError.invalid("destination invalide") }
+        if fm.fileExists(atPath: B) && !caseOnly { throw AgtError.refused(L(format: "%@ already exists", B)) }
+        guard A != B, !B.hasPrefix(A + "/") else { throw AgtError.invalid(L("invalid destination")) }
         if let l = lifecycle.live.refreshNow().first(where: { ($0.entry.cwd.map(normalizeCwd) ?? "") == A || ($0.entry.cwd ?? "").hasPrefix(A + "/") }) {
-            throw AgtError.refused("une session tourne dans ce projet (pid \(l.entry.pid)) : l'endormir ou la fermer d'abord")
+            throw AgtError.refused(L(format: "a session is running in this project (pid %@): put it to sleep or close it first", "\(l.entry.pid)"))
         }
         let profiles = try lifecycle.db.read { db in try ProfileRow.fetchAll(db) }
         let cwds = Set(try lifecycle.db.read { db in
@@ -247,7 +247,7 @@ public final class Transfer: @unchecked Sendable {
                 renames.append((from, to))
             }
         }
-        // settings.local.json sous .claude/ du projet (chemins absolus de permissions).
+        // settings.local.json under the project's .claude/ (absolute permission paths).
         var settings: [String] = []
         if let e = fm.enumerator(atPath: A) {
             while let f = e.nextObject() as? String {
@@ -262,9 +262,9 @@ public final class Transfer: @unchecked Sendable {
         var result = MoveProjectResult(from: A, to: B, dry_run: dryRun, renamed_dirs: renames.map { [$0.0, $0.1] },
                                        settings_updated: settings.map { (B as NSString).appendingPathComponent($0) }, sessions: count, conflicts: conflicts)
         if dryRun { return result }
-        guard conflicts.isEmpty else { throw AgtError.refused("dossiers déjà présents côté Claude Code : \(conflicts.joined(separator: ", "))") }
+        guard conflicts.isEmpty else { throw AgtError.refused(L(format: "folders already present on the Claude Code side: %@", conflicts.joined(separator: ", "))) }
 
-        // 1. Le dossier lui-même (renommage de casse en deux temps).
+        // 1. The folder itself (case-only rename in two steps).
         try fm.createDirectory(atPath: (B as NSString).deletingLastPathComponent, withIntermediateDirectories: true)
         if caseOnly {
             let tmp = A + ".agco-tmp-\(getpid())"
@@ -273,13 +273,13 @@ public final class Transfer: @unchecked Sendable {
         } else {
             try fm.moveItem(atPath: A, toPath: B)
         }
-        // 2. Les chemins de settings.local.json.
+        // 2. The paths in settings.local.json.
         for f in result.settings_updated {
             if let s = try? String(contentsOfFile: f, encoding: .utf8) {
                 try s.replacingOccurrences(of: A, with: B).write(toFile: f, atomically: true, encoding: .utf8)
             }
         }
-        // 3. La base d'abord (chemins des copies), puis les dossiers de Claude Code : le scan suivant retrouve tout.
+        // 3. The database first (copy paths), then Claude Code's folders: the next scan finds everything again.
         try lifecycle.db.write { db in
             for c in cwds {
                 let nc = B + c.dropFirst(A.count)

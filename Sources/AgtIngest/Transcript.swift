@@ -1,7 +1,7 @@
 import Foundation
 
-// Décodage typé et tolérant d'une ligne de transcript Claude Code (spec §4.2, leçons du benchmark) :
-// chaque champ est lu avec `try?`, un champ absent ou d'un type inattendu ne fait pas tomber la ligne.
+// Typed, tolerant decoding of a Claude Code transcript line (spec §4.2, lessons from the benchmark):
+// each field is read with `try?`, so a missing field or one of an unexpected type does not bring down the line.
 
 struct Skip: Decodable { init(from decoder: Decoder) throws {} }
 
@@ -14,7 +14,7 @@ func decodeTolerantArray<T: Decodable>(_ dec: Decoder, _ t: T.Type) throws -> [T
     return out
 }
 
-/// Élément d'une liste `TodoWrite` (`input.todos[]`).
+/// Item of a `TodoWrite` list (`input.todos[]`).
 struct TodoItem: Decodable {
     var content, status, activeForm: String?
     enum K: String, CodingKey { case content, status, activeForm }
@@ -26,12 +26,12 @@ struct TodoItem: Decodable {
     }
 }
 
-/// Entrée d'outil : seuls quelques champs servent au résumé, aux fichiers touchés et à la liste de tâches.
+/// Tool input: only a few fields are used, for the summary, the touched files and the task list.
 struct ToolInput: Decodable {
     var command, file_path, notebook_path, path, pattern, url, query, description, prompt, skill, subagent_type: String?
     /// `TaskCreate` / `TaskUpdate`.
     var subject, activeForm, taskId, status: String?
-    /// `TodoWrite` : la liste entière à chaque appel.
+    /// `TodoWrite`: the whole list on every call.
     var todos: [TodoItem]?
     enum K: String, CodingKey {
         case command, file_path, notebook_path, path, pattern, url, query, description, prompt, skill, subagent_type
@@ -50,12 +50,12 @@ struct ToolInput: Decodable {
         prompt = try? c.decodeIfPresent(String.self, forKey: .prompt)
         skill = try? c.decodeIfPresent(String.self, forKey: .skill)
         subagent_type = try? c.decodeIfPresent(String.self, forKey: .subagent_type)
-        // Champs des outils de tâches, lus seulement s'ils sont là : la plupart des appels n'en ont aucun.
+        // Task tool fields, read only if present: most calls have none.
         if c.contains(.subject) { subject = try? c.decodeIfPresent(String.self, forKey: .subject) }
         if c.contains(.activeForm) { activeForm = try? c.decodeIfPresent(String.self, forKey: .activeForm) }
         if c.contains(.status) { status = try? c.decodeIfPresent(String.self, forKey: .status) }
         if c.contains(.taskId) {
-            // Identifiant écrit en chaîne (« 3 ») ou, parfois, en nombre.
+            // Identifier written as a string ("3") or, sometimes, as a number.
             taskId = (try? c.decodeIfPresent(String.self, forKey: .taskId)) ?? (try? c.decodeIfPresent(Int.self, forKey: .taskId)).map(String.init)
         }
         if c.contains(.todos) { todos = try? decodeTolerantArray(c.superDecoder(forKey: .todos), TodoItem.self) }
@@ -129,9 +129,9 @@ enum Content: Decodable {
 
 struct Usage: Decodable {
     var input_tokens, output_tokens, cache_creation_input_tokens, cache_read_input_tokens: Int64?
-    /// Part des écritures de cache faites pour une heure (2× l'entrée, contre 1,25× pour cinq minutes).
+    /// Share of cache writes made for one hour (2× input, versus 1.25× for five minutes).
     var cache_write_1h: Int64?
-    /// Part de réflexion de la sortie (`output_tokens_details.thinking_tokens`), comptée dans `output_tokens`.
+    /// Thinking share of the output (`output_tokens_details.thinking_tokens`), counted in `output_tokens`.
     var thinking_tokens: Int64?
     struct CacheCreation: Decodable {
         var ephemeral_1h_input_tokens: Int64?
@@ -184,7 +184,7 @@ struct ModelUsage: Decodable {
     var costUSD: Double?
 }
 
-/// Une ligne de transcript, décodée seulement dans ce qui sert.
+/// A transcript line, decoded only for what is used.
 struct Event: Decodable {
     var type: String?
     var subtype: String?
@@ -198,11 +198,11 @@ struct Event: Decodable {
     var agentId: String?
     var isMeta: Bool?
     var isCompactSummary: Bool?
-    /// Effort du tour (`perTurnEffort`, sinon `effort`), sur les réponses d'un Claude Code récent.
+    /// Effort of the turn (`perTurnEffort`, otherwise `effort`), on responses from a recent Claude Code.
     var effort: String?
-    /// Ligne d'un sous-agent écrite dans le transcript de la session mère (anciens formats).
+    /// Subagent line written in the parent session's transcript (old formats).
     var isSidechain: Bool?
-    /// Appel d'outil (`Task`, `Agent`) qui a lancé le sous-agent, quand la ligne le porte (formats du SDK).
+    /// Tool call (`Task`, `Agent`) that launched the subagent, when the line carries it (SDK formats).
     var parentToolUseId: String?
     var message: Msg?
     var content: String?          // system
@@ -210,10 +210,10 @@ struct Event: Decodable {
     var customTitle: String?
     var totalCostUSD: Double?
     var modelUsage: [String: ModelUsage]?
-    /// `summary` (anciens formats) : titre de la conversation qui finit sur `leafUuid`.
+    /// `summary` (old formats): title of the conversation that ends at `leafUuid`.
     var summary: String?
     var leafUuid: String?
-    /// `continued-in` : la session a été reprise dans une autre, qui recopie son historique.
+    /// `continued-in`: the session was resumed in another one, which copies its history.
     var continuedInSessionId: String?
 
     enum K: String, CodingKey {
@@ -267,8 +267,8 @@ struct Event: Decodable {
     }
 }
 
-/// Types de ligne connus : traités ou volontairement ignorés. Un type hors de cette liste est compté
-/// dans « types ignorés » pour repérer un changement de format (spec §4.2).
+/// Known line types: handled or deliberately ignored. A type outside this list is counted
+/// under "ignored types" to spot a format change (spec §4.2).
 let knownEventTypes: Set<String> = [
     "user", "assistant", "system", "ai-title", "custom-title", "cost-state", "summary",
     "attachment", "api-request", "api-request-blob", "api-request-shape", "last-prompt", "mode", "atis-latch",
@@ -288,7 +288,7 @@ let iso8601NoFrac: ISO8601DateFormatter = {
     return f
 }()
 
-/// Analyse rapide d'un horodatage ISO 8601 (« 2026-11-16T15:33:22.689Z ») en millisecondes UTC.
+/// Fast parsing of an ISO 8601 timestamp ("2026-11-16T15:33:22.689Z") into UTC milliseconds.
 func parseTimestamp(_ s: String?) -> Int64? {
     guard let s else { return nil }
     var u = Array(s.utf8)

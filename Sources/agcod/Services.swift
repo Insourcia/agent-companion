@@ -8,7 +8,7 @@ import GRDB
 typealias GRDBPool = DatabasePool
 nonisolated(unsafe) var signalSources: [DispatchSourceSignal] = []
 
-/// Démarre les services du démon au fil des jalons.
+/// Starts the daemon services, milestone by milestone.
 enum Services {
     nonisolated(unsafe) static var ingest: IngestService!
 
@@ -35,7 +35,7 @@ enum Services {
         registerRoomInboxMethods(d)
         startMCPBridge(d)
         wireEventSources(d)
-        startPair(d)
+        startPeer(d)
 
         d.server.register("daemon.reindex") { p in
             let sid = try p?["session"]?.stringValue.map { try d.resolveSession($0) }
@@ -53,7 +53,7 @@ enum Services {
             return try JSONValue.from(st)
         }
         d.server.register("profiles.set") { p in
-            guard let id = p?["id"]?.intValue else { throw AgtError.invalid("id attendu") }
+            guard let id = p?["id"]?.intValue else { throw AgtError.invalid(L("id expected")) }
             try d.db.write { db in
                 if let e = p?["enabled"]?.boolValue {
                     try db.execute(sql: "UPDATE profiles SET enabled=? WHERE id=?", arguments: [e ? 1 : 0, id])
@@ -70,13 +70,13 @@ enum Services {
 }
 
 extension Daemon {
-    /// Identifiant complet, ou préfixe unique.
+    /// Full identifier, or unique prefix.
     func resolveSession(_ s: String) throws -> String {
         let ids = try db.read { db in
             try String.fetchAll(db, sql: "SELECT id FROM sessions WHERE id LIKE ? || '%' AND deleted_at IS NULL LIMIT 2", arguments: [s])
         }
         if ids.count == 1 { return ids[0] }
-        if ids.isEmpty { throw AgtError.notFound("session \(s) inconnue") }
-        throw AgtError.invalid("préfixe \(s) ambigu")
+        if ids.isEmpty { throw AgtError.notFound(L(format: "unknown session %@", s)) }
+        throw AgtError.invalid(L(format: "ambiguous prefix %@", s))
     }
 }

@@ -2,7 +2,7 @@ import AgtCore
 import Darwin
 import Foundation
 
-/// Lecture des processus par sysctl et libproc : vivacité, heure de démarrage, tty, mémoire, temps CPU.
+/// Process reading through sysctl and libproc: liveness, start time, tty, memory, CPU time.
 public enum Processes {
     public struct Info: Sendable, Hashable {
         public var pid: pid_t
@@ -12,7 +12,7 @@ public enum Processes {
         public var comm: String
     }
 
-    /// Tous les processus de l'utilisateur courant.
+    /// All processes of the current user.
     public static func all() -> [Info] {
         var mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_UID, Int32(getuid())]
         var size = 0
@@ -25,9 +25,9 @@ public enum Processes {
         return buf.prefix(n).map(info)
     }
 
-    /// `devname` reparcourt `/dev` à chaque appel : sur plus d'un millier de processus, le relevé des sessions
-    /// vivantes y passait plusieurs secondes et retenait tout ce qui l'attend (endormir, ouvrir, les salles). Un
-    /// numéro de terminal désigne toujours le même nom (`ttysNNN` vient du mineur) : la réponse se garde.
+    /// `devname` walks `/dev` again on every call: with over a thousand processes, the live session scan
+    /// spent several seconds in it and held up everything waiting on it (sleep, open, rooms). A
+    /// terminal number always maps to the same name (`ttysNNN` comes from the minor): the answer can be cached.
     nonisolated(unsafe) static var ttyNames: [dev_t: String?] = [:]
     static let ttyLock = NSLock()
 
@@ -58,17 +58,17 @@ public enum Processes {
                     tty: tty, comm: comm)
     }
 
-    /// Le processus existe-t-il encore (signal 0) ?
+    /// Does the process still exist (signal 0)?
     public static func isAlive(_ pid: pid_t) -> Bool {
         kill(pid, 0) == 0 || errno == EPERM
     }
 
-    /// Heure de démarrage formatée comme `TZ=UTC ps -o lstart` (« Fri Nov 20 11:08:04 2026 »), forme du champ `procStart`.
+    /// Start time formatted like `TZ=UTC ps -o lstart` ("Fri Nov 20 11:08:04 2026"), the shape of the `procStart` field.
     public static func lstart(_ startSec: Int) -> String {
         var t = time_t(startSec)
         var tmv = tm()
-        gmtime_r(&t, &tmv)   // `procStart` vient de `TZ=UTC ps -o lstart`
-        // Noms anglais en dur : strftime suit la locale du processus, et `ps` écrit en anglais (locale C).
+        gmtime_r(&t, &tmv)   // `procStart` comes from `TZ=UTC ps -o lstart`
+        // Hard-coded English names: strftime follows the process locale, and `ps` writes in English (C locale).
         let days = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
         let months = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
         func two(_ n: Int32) -> String { n < 10 ? "0\(n)" : "\(n)" }
@@ -76,12 +76,12 @@ public enum Processes {
         return "\(days[Int(tmv.tm_wday)]) \(months[Int(tmv.tm_mon)]) \(day) \(two(tmv.tm_hour)):\(two(tmv.tm_min)):\(two(tmv.tm_sec)) \(1900 + tmv.tm_year)"
     }
 
-    /// Compare `procStart` du registre à l'heure de démarrage réelle (écarte les PID réutilisés).
+    /// Compares the registry's `procStart` with the actual start time (rules out reused PIDs).
     public static func matches(procStart: String?, startSec: Int) -> Bool {
         guard let ps = procStart?.trimmingCharacters(in: .whitespaces), !ps.isEmpty else { return true }
         let normalize = { (s: String) in s.split(separator: " ").joined(separator: " ") }
         if normalize(ps) == normalize(lstart(startSec)) { return true }
-        // Format numérique éventuel (secondes ou millisecondes).
+        // Possible numeric format (seconds or milliseconds).
         if let n = Double(ps) {
             let sec = n > 1e11 ? n / 1000 : n
             return abs(sec - Double(startSec)) < 2
@@ -92,7 +92,7 @@ public enum Processes {
     public struct Usage: Sendable {
         public var rss: Int64
         public var cpuMs: Int64
-        /// Empreinte physique (pages compressées et swappées comprises), comme `top` : c'est ce que libère l'arrêt.
+        /// Physical footprint (compressed and swapped pages included), like `top`: it is what stopping frees.
         public var footprint: Int64
     }
 
@@ -117,7 +117,7 @@ public enum Processes {
         return Usage(rss: Int64(ti.pti_resident_size), cpuMs: Int64(ns / 1e6), footprint: fp)
     }
 
-    /// Arguments d'un processus (KERN_PROCARGS2), exécutable exclu.
+    /// Arguments of a process (KERN_PROCARGS2), executable excluded.
     public static func arguments(_ pid: pid_t) -> [String] {
         var mib: [Int32] = [CTL_KERN, KERN_PROCARGS2, pid]
         var size = 0
@@ -138,7 +138,7 @@ public enum Processes {
         return out
     }
 
-    /// Envoie un signal et attend la disparition du processus (sondage toutes les 0,2 s).
+    /// Sends a signal and waits for the process to disappear (polling every 0.2 s).
     @discardableResult
     public static func terminate(_ pid: pid_t, startSec: Int, signal sig: Int32, wait: TimeInterval) -> Bool {
         guard let i = info(pid: pid), i.startSec == startSec else { return true }
@@ -151,7 +151,7 @@ public enum Processes {
         return info(pid: pid).map { $0.startSec != startSec } ?? true
     }
 
-    /// Descendants d'un processus (enfants, petits-enfants…).
+    /// Descendants of a process (children, grandchildren…).
     public static func descendants(of pid: pid_t, in table: [Info]) -> [Info] {
         var children: [pid_t: [Info]] = [:]
         for p in table { children[p.ppid, default: []].append(p) }
@@ -164,7 +164,7 @@ public enum Processes {
         return out
     }
 
-    /// Variables d'environnement d'un processus de l'utilisateur (KERN_PROCARGS2).
+    /// Environment variables of a process of the user (KERN_PROCARGS2).
     public static func environment(_ pid: pid_t) -> [String: String] {
         var mib: [Int32] = [CTL_KERN, KERN_PROCARGS2, pid]
         var size = 0
@@ -173,7 +173,7 @@ public enum Processes {
         guard sysctl(&mib, 3, &buf, &size, nil, 0) == 0, size > 4 else { return [:] }
         let argc = Int(buf.withUnsafeBytes { $0.load(as: Int32.self) })
         var i = 4
-        while i < size && buf[i] != 0 { i += 1 }        // chemin de l'exécutable
+        while i < size && buf[i] != 0 { i += 1 }        // executable path
         while i < size && buf[i] == 0 { i += 1 }        // remplissage
         var seen = 0
         while i < size && seen < argc {                 // arguments

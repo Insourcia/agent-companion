@@ -1,6 +1,6 @@
 import Foundation
 
-/// Fonctions POSIX communes au serveur (démon) et aux clients (CLI, app).
+/// POSIX functions shared by the server (daemon) and the clients (CLI, app).
 public enum UnixSocket {
     public static func makeAddress(_ path: String) -> sockaddr_un? {
         var addr = sockaddr_un()
@@ -15,7 +15,7 @@ public enum UnixSocket {
         return addr
     }
 
-    /// Connexion cliente ; rend le descripteur ou nil si le démon est injoignable.
+    /// Client connection; returns the descriptor, or nil if the daemon is unreachable.
     public static func connect(path: String, timeout: TimeInterval = 5) -> Int32? {
         let fd = socket(AF_UNIX, SOCK_STREAM, 0)
         guard fd >= 0, var addr = makeAddress(path) else { return nil }
@@ -46,21 +46,21 @@ public enum UnixSocket {
 }
 
 extension timeval {
-    /// Délai en secondes, fractions comprises (un hook n'attend le démon que 300 ms). Jamais zéro, qui voudrait
-    /// dire « sans limite » pour `SO_RCVTIMEO`.
+    /// Timeout in seconds, fractions included (a hook waits only 300 ms for the daemon). Never zero, which would
+    /// mean "no limit" for `SO_RCVTIMEO`.
     init(seconds: TimeInterval) {
         let t = max(seconds, 0.001)
         self.init(tv_sec: Int(t), tv_usec: Int32((t - t.rounded(.down)) * 1_000_000))
     }
 }
 
-/// Découpe un flux d'octets en lignes terminées par « \n ».
+/// Splits a byte stream into lines terminated by "\n".
 public struct LineBuffer {
     var buffer = Data()
-    /// Taille au-delà de laquelle une ligne inachevée est abandonnée : un pair qui n'envoie jamais de « \n » ne fait
-    /// pas grossir la mémoire sans fin.
+    /// Size beyond which an unfinished line is dropped: a peer that never sends "\n" cannot make
+    /// memory grow without bound.
     public let limit: Int
-    /// Vrai dès qu'une ligne a dépassé `limit` : le flux n'est plus fiable, à l'appelant de fermer.
+    /// True as soon as a line has exceeded `limit`: the stream is no longer reliable, the caller should close it.
     public private(set) var overflowed = false
     public init(limit: Int = .max) { self.limit = limit }
     public mutating func append(_ d: Data) -> [Data] {
@@ -78,7 +78,7 @@ public struct LineBuffer {
     }
 }
 
-/// Client synchrone : une requête, une réponse (CLI).
+/// Synchronous client: one request, one response (CLI).
 public final class AgtClient {
     public let paths: AgtPaths
     var nextID: Int64 = 1
@@ -100,18 +100,18 @@ public final class AgtClient {
         while true {
             let n = read(fd, &buf, buf.count)
             if n < 0 && errno == EINTR { continue }
-            if n <= 0 { throw Failure.protocolError("connexion fermée sans réponse") }
+            if n <= 0 { throw Failure.protocolError(L("connection closed with no response")) }
             for line in lb.append(Data(buf[0..<n])) {
                 guard case .response(let r)? = AgtIncoming.parse(line), r.id == id else { continue }
                 if r.ok { return r.result ?? .null }
-                throw Failure.remote(r.error ?? AgtError.internalError("erreur sans détail"))
+                throw Failure.remote(r.error ?? AgtError.internalError(L("error with no details")))
             }
         }
     }
 }
 
 extension AgtClient {
-    /// Envoie une requête sans attendre sa réponse (accusé de réception d'un hook). Faux si le démon est injoignable.
+    /// Sends a request without waiting for its response (a hook's acknowledgement). False if the daemon is unreachable.
     @discardableResult
     public func send(_ method: String, _ params: JSONValue? = nil, timeout: TimeInterval = 0.3) -> Bool {
         guard let fd = UnixSocket.connect(path: paths.socket.path, timeout: timeout) else { return false }
@@ -122,7 +122,7 @@ extension AgtClient {
     }
 }
 
-/// Client persistant : abonnement aux événements et appels asynchrones (app).
+/// Persistent client: event subscription and asynchronous calls (app).
 public final class AgtEventClient: @unchecked Sendable {
     public let paths: AgtPaths
     private let queue = DispatchQueue(label: "agco.events")

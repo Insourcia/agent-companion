@@ -1,18 +1,18 @@
 import Foundation
 
-/// Création d'un profil par compte Claude et partage de configuration entre profils (spec multi-comptes, étapes 2 et 3).
+/// Creating one profile per Claude account and sharing configuration between profiles (multi-account spec, steps 2 and 3).
 ///
-/// Un profil vit dans `~/.claude-<nom>` : c'est la convention de `CLAUDE_CONFIG_DIR`, que les autres outils
-/// connaissent, et le dossier (historique des sessions, connexion) survit à l'app. Claude Code nomme l'élément du
-/// trousseau d'après le chemin : un profil ne se déplace pas sans perdre sa connexion, d'où un emplacement fixe.
+/// A profile lives in `~/.claude-<name>`: that is the `CLAUDE_CONFIG_DIR` convention, which other tools
+/// know, and the folder (session history, login) outlives the app. Claude Code names the keychain item
+/// after the path: a profile cannot move without losing its login, hence a fixed location.
 ///
-/// Toutes les fonctions prennent le dossier personnel en paramètre, si bien que les tests ne touchent jamais les
-/// vrais profils.
+/// Every function takes the home folder as a parameter, so tests never touch the
+/// real profiles.
 public enum ProfileSetup {
-    /// Éléments partagés par lien symbolique : ce qui décrit l'utilisateur, pas le compte.
+    /// Items shared through a symbolic link: what describes the user, not the account.
     public static let linkedItems = ["skills", "agents", "commands", "output-styles", "CLAUDE.md"]
 
-    /// `Travail perso` → `travail-perso` ; nil si rien d'utilisable.
+    /// `Travail perso` → `travail-perso`; nil if nothing usable.
     public static func sanitize(_ name: String) -> String? {
         let folded = name.folding(options: [.diacriticInsensitive, .caseInsensitive], locale: Locale(identifier: "fr_FR")).lowercased()
         var out = ""
@@ -27,13 +27,13 @@ public enum ProfileSetup {
         (home as NSString).appendingPathComponent(".claude-\(name)")
     }
 
-    /// Crée `~/.claude-<nom>` (droits 700) et son `projects/`, que la découverte des profils attend.
-    /// Refuse un dossier qui existe déjà : on ne réutilise pas le dossier d'un autre compte par mégarde.
+    /// Creates `~/.claude-<name>` (mode 700) and its `projects/`, which profile discovery expects.
+    /// Refuses a folder that already exists: another account's folder must not be reused by mistake.
     public static func create(home: String, name raw: String) throws -> String {
-        guard let name = sanitize(raw) else { throw AgtError.invalid("nom de profil vide ou invalide : \(raw)") }
+        guard let name = sanitize(raw) else { throw AgtError.invalid(L(format: "empty or invalid profile name: %@", raw)) }
         let dir = directory(home: home, name: name)
         let fm = FileManager.default
-        if fm.fileExists(atPath: dir) { throw AgtError.refused("\(dir) existe déjà") }
+        if fm.fileExists(atPath: dir) { throw AgtError.refused(L(format: "%@ already exists", dir)) }
         try fm.createDirectory(atPath: (dir as NSString).appendingPathComponent("projects"), withIntermediateDirectories: true,
                                attributes: [.posixPermissions: 0o700])
         try fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: dir)
@@ -43,7 +43,7 @@ public enum ProfileSetup {
     public struct ShareReport: Equatable, Sendable {
         public var linked: [String] = []
         public var already: [String] = []
-        /// Élément présent des deux côtés sans être le même : laissé tel quel.
+        /// Item present on both sides without being the same: left as is.
         public var skipped: [String] = []
         public var settingsCopied = false
         public var mcpAdded: [String] = []
@@ -51,13 +51,13 @@ public enum ProfileSetup {
         public init() {}
     }
 
-    /// Partage la configuration de `source` avec `target`, sans rien écraser :
-    /// - `skills`, `agents`, `commands`, `output-styles` et `CLAUDE.md` deviennent des liens vers ceux de la source ;
-    /// - `settings.json` est copié s'il manque (une copie, pas un lien : permissions et hooks peuvent différer),
-    ///   sans la statusline de l'app, propre à chaque profil (`statuslineDir`) ;
-    /// - les serveurs MCP de portée utilisateur absents de la cible y sont ajoutés (`mcp: false` pour s'abstenir,
-    ///   par exemple quand une session tourne sur la cible : Claude Code réécrit ce fichier) ;
-    /// - la mémoire de chaque projet de la source est liée dans la cible quand la cible n'en a pas.
+    /// Shares the configuration of `source` with `target`, without overwriting anything:
+    /// - `skills`, `agents`, `commands`, `output-styles` and `CLAUDE.md` become links to the source's;
+    /// - `settings.json` is copied if missing (a copy, not a link: permissions and hooks may differ),
+    ///   without the app's statusline, which is specific to each profile (`statuslineDir`);
+    /// - user-scope MCP servers missing from the target are added to it (`mcp: false` to skip this,
+    ///   for instance when a session is running on the target: Claude Code rewrites that file);
+    /// - each project's memory in the source is linked into the target when the target has none.
     public static func share(from source: String, to target: String, statuslineDir: String? = nil, mcp: Bool = true) throws -> ShareReport {
         let fm = FileManager.default
         var r = ShareReport()
@@ -104,8 +104,8 @@ public enum ProfileSetup {
         return r
     }
 
-    /// Ajoute à la cible les serveurs MCP de portée utilisateur qu'elle n'a pas ; ne retire ni ne modifie rien.
-    /// Les autres clés du fichier de compte (connexion, préférences) sont gardées telles quelles.
+    /// Adds to the target the user-scope MCP servers it lacks; removes or modifies nothing.
+    /// The other keys of the account file (login, preferences) are kept as they are.
     static func shareMCP(from source: String, to target: String) throws -> [String] {
         let fm = FileManager.default
         guard let data = fm.contents(atPath: ClaudeAccount.file(configDir: source)),
@@ -115,7 +115,7 @@ public enum ProfileSetup {
         var dst: [String: Any] = [:]
         if let d = fm.contents(atPath: file) {
             guard let o = try JSONSerialization.jsonObject(with: d) as? [String: Any] else {
-                throw AgtError.refused("\(file) illisible : serveurs MCP non partagés")
+                throw AgtError.refused(L(format: "%@ unreadable: MCP servers not shared", file))
             }
             dst = o
         }
@@ -126,7 +126,7 @@ public enum ProfileSetup {
         dst["mcpServers"] = mine
         let out = try JSONSerialization.data(withJSONObject: dst, options: [.prettyPrinted, .sortedKeys, .withoutEscapingSlashes])
         try out.write(to: URL(fileURLWithPath: file), options: .atomic)
-        // Fichier de compte : lisible par l'utilisateur seul, comme Claude Code le crée.
+        // Account file: readable by the user only, as Claude Code creates it.
         try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file)
         return added
     }

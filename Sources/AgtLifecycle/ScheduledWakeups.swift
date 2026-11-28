@@ -2,34 +2,34 @@ import AgtCore
 import Foundation
 import GRDB
 
-/// Réveils programmés d'une session : `CronCreate` (ponctuel ou récurrent) et `ScheduleWakeup` (boucle `/loop`).
-/// Ils vivent dans le processus `claude` : endormir la session les supprime (`durable: false`) ou les suspend
-/// jusqu'au réveil. Une session qui attend l'un d'eux paraît inactive ; l'hibernation doit la laisser tranquille.
+/// Scheduled wake-ups of a session: `CronCreate` (one-shot or recurring) and `ScheduleWakeup` (`/loop`).
+/// They live in the `claude` process: putting the session to sleep deletes them (`durable: false`) or suspends
+/// them until wake. A session waiting for one looks idle; hibernation must leave it alone.
 ///
-/// Lu dans le transcript, qui garde pour chaque `CronCreate` son identifiant, son caractère récurrent et
-/// l'heure du prochain déclenchement (`toolUseResult.nextFireAt`), et pour chaque `CronDelete` l'identifiant annulé.
+/// Read from the transcript, which keeps for each `CronCreate` its id, whether it recurs and
+/// the time of the next fire (`toolUseResult.nextFireAt`), and for each `CronDelete` the cancelled id.
 public enum ScheduledWakeups {
-    /// Un ponctuel en retard de moins de 5 min peut encore partir (la session était occupée à l'heure dite).
+    /// A one-shot less than 5 min late can still fire (the session was busy at the scheduled time).
     static let lateGraceMs: Int64 = 5 * 60_000
-    /// Un récurrent expire seul au bout de 7 jours.
+    /// A recurring one expires on its own after 7 days.
     static let recurringLifeMs: Int64 = 7 * 24 * 3600_000
 
     public struct Wakeup: Equatable, Sendable {
         public var id: String
         public var recurring: Bool
-        /// Créé à (ms). Un réveil `durable: false` meurt avec le processus : créé avant son démarrage, il n'existe plus.
+        /// Created at (ms). A `durable: false` wake-up dies with the process: created before its start, it no longer exists.
         public var createdAt: Int64
         public var durable: Bool
-        /// Prochain déclenchement connu (ms), ou fin de vie pour un récurrent.
+        /// Next known fire (ms), or end of life for a recurring one.
         public var until: Int64
     }
 
-    /// Réveils encore attendus à `now`, d'après des lignes JSONL de transcript (dans l'ordre du fichier).
-    /// `processStart` (ms) : démarrage du processus `claude` actuel ; les réveils non durables d'avant sont morts avec l'ancien.
+    /// Wake-ups still pending at `now`, from transcript JSONL lines (in file order).
+    /// `processStart` (ms): start of the current `claude` process; non-durable wake-ups from before died with the old one.
     public static func pending(lines: some Sequence<Substring>, now: Int64, processStart: Int64 = 0) -> [Wakeup] {
         var byID: [String: Wakeup] = [:]
         var order: [String] = []
-        var loops: [String: Wakeup] = [:]     // ScheduleWakeup : un seul en attente par session
+        var loops: [String: Wakeup] = [:]     // ScheduleWakeup: only one pending per session
         for line in lines {
             guard line.contains("\"CronCreate\"") || line.contains("\"CronDelete\"") || line.contains("\"ScheduleWakeup\"")
                     || line.contains("nextFireAt"),
@@ -62,8 +62,8 @@ public enum ScheduledWakeups {
         return (crons + loops.values).filter { ($0.durable || $0.createdAt >= processStart) && $0.until + ($0.recurring ? 0 : lateGraceMs) > now }
     }
 
-    /// Réveils attendus par la session `id` dans le profil `profileID`. Ne lit le transcript qu'à partir du premier
-    /// appel de réveil des 7 derniers jours, et seulement s'il y en a un.
+    /// Wake-ups pending for session `id` in profile `profileID`. Reads the transcript only from the first
+    /// wake-up call of the last 7 days, and only if there is one.
     public static func pending(db: DatabasePool, session id: String, profileID: Int64, processStart: Int64, now: Int64) -> [Wakeup] {
         let since = now - recurringLifeMs
         let found = try? db.read { db -> (String, Int64)? in
@@ -85,9 +85,9 @@ public enum ScheduledWakeups {
 
     static let markers = ["\"CronCreate\"", "\"CronDelete\"", "\"ScheduleWakeup\"", "nextFireAt"]
 
-    /// Lignes qui parlent de réveils, dans l'ordre du fichier. Le transcript d'une longue session pèse des dizaines
-    /// de Mo et le plan d'hibernation le relit pour chaque candidate : chercher les marqueurs dans les octets
-    /// (`memmem`) puis découper leurs seules lignes coûte une fraction de quatre recherches sur chaque ligne.
+    /// Lines that mention wake-ups, in file order. A long session's transcript weighs tens
+    /// of MB and the hibernation plan rereads it for each candidate: searching for the markers in the bytes
+    /// (`memmem`) then splitting only their lines costs a fraction of four searches on every line.
     static func wakeupLines(_ data: Data) -> [Substring] {
         var ranges: [Range<Int>] = []
         data.withUnsafeBytes { (buf: UnsafeRawBufferPointer) in

@@ -3,7 +3,7 @@ import CoreServices
 import Foundation
 import GRDB
 
-/// Déclencheurs de l'ingestion (spec §4.4) : FSEvents regroupés sur 500 ms, balayage complet toutes les 60 s.
+/// Ingestion triggers (spec §4.4): FSEvents coalesced over 500 ms, full scan every 60 s.
 public final class IngestService: @unchecked Sendable {
     public let ingester: Ingester
     let queue = DispatchQueue(label: "agcod.ingest", qos: .utility)
@@ -14,9 +14,9 @@ public final class IngestService: @unchecked Sendable {
     var stream: FSEventStreamRef?
     var timer: DispatchSourceTimer?
     var watched: [String] = []
-    /// Appelé après un passage qui a changé des profils ou des sessions.
+    /// Called after a pass that changed profiles or sessions.
     public var onProfilesChanged: (() -> Void)?
-    /// Appelé à chaque fin de passage, avec les identifiants de sessions touchées (pour les tâches suivantes).
+    /// Called at the end of each pass, with the identifiers of the sessions touched (for the follow-up tasks).
     public var onSessionsTouched: ((Set<String>) -> Void)?
 
     public init(ingester: Ingester) { self.ingester = ingester }
@@ -55,7 +55,7 @@ public final class IngestService: @unchecked Sendable {
         timer = t
     }
 
-    /// Balayage complet ; appelé sur la file d'ingestion.
+    /// Full scan; called on the ingestion queue.
     func scan() {
         let t0 = DispatchTime.now()
         setStatus { $0.running = true; $0.files_done = 0 }
@@ -74,9 +74,9 @@ public final class IngestService: @unchecked Sendable {
         }
     }
 
-    /// Une fois après la montée au schéma v7 : la ventilation du cache des réponses déjà indexées.
-    /// Le réglage `ingest.cache_split` retient qu'elle est faite : une réponse dont la ligne a disparu du
-    /// transcript resterait sans ventilation, et ne doit pas faire relire les fichiers à chaque démarrage.
+    /// Once after the upgrade to schema v7: cache breakdown of the responses already indexed.
+    /// The `ingest.cache_split` setting records that it is done: a response whose line has disappeared from the
+    /// transcript would stay without a breakdown, and must not cause the files to be reread at every startup.
     func backfillCacheSplit() {
         let db = ingester.db
         if (try? db.read { try String.fetchOne($0, sql: "SELECT value FROM settings WHERE key='ingest.cache_split'") }) != nil { return }
@@ -91,9 +91,9 @@ public final class IngestService: @unchecked Sendable {
         }
     }
 
-    /// Une fois après la montée au schéma v21 : effort et réflexion des réponses déjà indexées des 30 derniers jours.
-    /// Le réglage `ingest.effort` retient qu'elle est faite, pour la même raison que `ingest.cache_split` : une
-    /// réponse d'un Claude Code qui ne notait pas l'effort en restera sans.
+    /// Once after the upgrade to schema v21: effort and thinking of the already indexed responses of the last 30 days.
+    /// The `ingest.effort` setting records that it is done, for the same reason as `ingest.cache_split`: a
+    /// response from a Claude Code version that did not record the effort will stay without it.
     func backfillEffort() {
         let db = ingester.db
         if (try? db.read { try String.fetchOne($0, sql: "SELECT value FROM settings WHERE key='ingest.effort'") }) != nil { return }
@@ -108,7 +108,7 @@ public final class IngestService: @unchecked Sendable {
         }
     }
 
-    /// Une fois après la montée au schéma v22 (`ingest.liens_v22`) : liens des sous-agents et reprises déjà indexés.
+    /// Once after the upgrade to schema v22 (`ingest.liens_v22`): links of subagents and resumes already indexed.
     func backfillLinks() {
         let db = ingester.db
         if (try? db.read { try String.fetchOne($0, sql: "SELECT value FROM settings WHERE key='ingest.liens_v22'") }) != nil { return }
@@ -123,7 +123,7 @@ public final class IngestService: @unchecked Sendable {
         }
     }
 
-    /// Une fois après la montée au schéma v23 (`ingest.taches_v23`) : listes de tâches des sessions déjà indexées.
+    /// Once after the upgrade to schema v23 (`ingest.taches_v23`): task lists of the sessions already indexed.
     func backfillTaskOps() {
         let db = ingester.db
         if (try? db.read { try String.fetchOne($0, sql: "SELECT value FROM settings WHERE key='ingest.taches_v23'") }) != nil { return }
@@ -185,7 +185,7 @@ public final class IngestService: @unchecked Sendable {
         stream = s
     }
 
-    /// Les événements sont regroupés sur 500 ms avant traitement.
+    /// Events are coalesced over 500 ms before processing.
     func enqueue(_ list: [String]) {
         var any = false
         for p in list where p.hasSuffix(".jsonl") || p.hasSuffix(".json") {
@@ -196,7 +196,7 @@ public final class IngestService: @unchecked Sendable {
         queue.asyncAfter(deadline: .now() + 0.5) { self.flushPending() }
     }
 
-    /// Chemins `sessions/*.json` du registre : relayés à l'état vivant.
+    /// `sessions/*.json` paths of the registry: forwarded to the live state.
     public var onRegistryChange: (() -> Void)?
 
     func flushPending() {

@@ -3,14 +3,14 @@ import Foundation
 import GRDB
 import Testing
 
-/// Équipe, étape « observer » : carte, masquage, rapprochement, table et bilan. Jeux d'essai synthétiques.
+/// Team, "observe" stage: card, masking, matching, table and summary. Synthetic test data.
 @Suite struct TeamTests {
     static let home = "/Users/alice"
     static let root = "/Users/alice/dev/app"
     static let repo = TeamRepoInfo(root: root, remote: "gitlab.com/acme/app", branch: "feat/export")
 
     func input(_ id: String = "11111111-aaaa-bbbb-cccc-000000000001", title: String? = "Relance du scraper sur les timeouts",
-               origin: TextOrigin = .claude, state: SessionState = .vivante, last: Int64? = 1_000_000_000,
+               origin: TextOrigin = .claude, state: SessionState = .live, last: Int64? = 1_000_000_000,
                summary: String? = nil, files: [String] = [], prompt: String? = nil, branch: String? = "feat/export") -> TeamCardInput {
         TeamCardInput(session: id, title: title, titleOrigin: origin, state: state, lastMessageAt: last, sleptAt: nil,
                       gitBranch: branch, firstPrompt: prompt, summary: summary, tags: "python, scraper", files: files, cwd: Self.root)
@@ -22,7 +22,7 @@ import Testing
                  tags: tags, files: files, tickets: tickets, state: "vivante", lastActivity: 0, updatedAt: 0)
     }
 
-    // MARK: Dépôt, chemins, tickets
+    // MARK: Repo, paths, tickets
 
     @Test func remoteURLsNormalizeToHostAndPath() {
         #expect(TeamRepo.normalize("git@gitlab.com:acme/app.git") == "gitlab.com/acme/app")
@@ -65,7 +65,7 @@ import Testing
         #expect(summary.contains("<secret>"))
         #expect(summary.contains("~/dev/app"))
         #expect(!summary.contains("Troisième"))
-        // Rien du premier prompt ne part, sauf le ticket qu'on y a repéré.
+        // Nothing from the first prompt goes out, except the ticket spotted in it.
         let json = String(decoding: try c.encoded(), as: UTF8.self)
         #expect(!json.contains("hunter2"))
         #expect(!json.contains("Mot de passe"))
@@ -76,7 +76,7 @@ import Testing
     }
 
     @Test func aTitleTakenFromTheFirstPromptIsNotShared() {
-        let c = TeamCards.build(input(title: "corrige le bug du client Dupont", origin: .premierPrompt), repo: Self.repo, person: "alice", name: "", now: 0)
+        let c = TeamCards.build(input(title: "corrige le bug du client Dupont", origin: .firstPrompt), repo: Self.repo, person: "alice", name: "", now: 0)
         #expect(c.title == nil)
         #expect(c.name == "alice")
     }
@@ -98,11 +98,11 @@ import Testing
 
     @Test func eligibilityAndPublishThrottling() {
         let now: Int64 = 100 * 3_600_000
-        #expect(TeamCards.eligible(input(state: .vivante, last: 0), now: now))
-        #expect(TeamCards.eligible(input(state: .arretee, last: now - 3_600_000), now: now))
-        #expect(!TeamCards.eligible(input(state: .endormie, last: now - 13 * 3_600_000), now: now))
-        #expect(!TeamCards.eligible(input(state: .archivee, last: now), now: now))
-        var deleted = input(state: .vivante, last: now); deleted.deleted = true
+        #expect(TeamCards.eligible(input(state: .live, last: 0), now: now))
+        #expect(TeamCards.eligible(input(state: .stopped, last: now - 3_600_000), now: now))
+        #expect(!TeamCards.eligible(input(state: .asleep, last: now - 13 * 3_600_000), now: now))
+        #expect(!TeamCards.eligible(input(state: .archived, last: now), now: now))
+        var deleted = input(state: .live, last: now); deleted.deleted = true
         #expect(!TeamCards.eligible(deleted, now: now))
 
         let c = card("alice", session: "s1", title: "x")
@@ -120,16 +120,16 @@ import Testing
     @Test func mechanicalSignalsComeFirst() throws {
         let t = try #require(TeamMatcher.match(card("alice", tickets: ["cu:abc123"]), card("bob", repo: "gitlab.com/acme/autre", tickets: ["cu:abc123"])))
         #expect(t.kind == "ticket" && t.score == 1)
-        // Un numéro GitLab ne vaut que dans le même dépôt.
+        // A GitLab number only counts within the same repo.
         #expect(TeamMatcher.match(card("alice", tickets: ["mr:4"]), card("bob", repo: "gitlab.com/acme/autre", tickets: ["mr:4"])) == nil)
         let b = try #require(TeamMatcher.match(card("alice", branch: "feat/export"), card("bob", branch: "feat/export")))
-        #expect(b.kind == "branche")
+        #expect(b.kind == "branch")
         #expect(TeamMatcher.match(card("alice", branch: "main"), card("bob", branch: "main")) == nil)
         let f = try #require(TeamMatcher.match(card("alice", files: ["src/scraper.py", "package-lock.json"]),
                                                card("bob", files: ["src/scraper.py", "package-lock.json", "x.py"])))
-        #expect(f.kind == "fichiers" && f.files == ["src/scraper.py"])
+        #expect(f.kind == "files" && f.files == ["src/scraper.py"])
         #expect(TeamMatcher.match(card("alice", files: ["CLAUDE.md"]), card("bob", files: ["CLAUDE.md"])) == nil)
-        // Ses propres cartes ne se rapprochent pas entre elles.
+        // One's own cards are not matched with each other.
         #expect(TeamMatcher.match(card("alice", branch: "feat/x"), card("alice", branch: "feat/x")) == nil)
     }
 
@@ -137,17 +137,17 @@ import Testing
         let a = card("alice", title: "Scraper : relances sur les timeouts", summary: "Les timeouts du scraper Shopify font échouer le backfill.")
         let b = card("bob", title: "Backfill Shopify bloqué", summary: "Le scraper part en timeout pendant le backfill.")
         let m = try #require(TeamMatcher.match(a, b))
-        #expect(m.kind == "mots")
+        #expect(m.kind == "words")
         #expect(Set(m.words).isSuperset(of: ["scraper", "timeout", "backfill", "shopify"]))
         #expect(m.score >= TeamMatcher.minJaccard)
         let c = card("bob", title: "Page de tarifs", summary: "Nouvelle grille et bouton de paiement.")
         #expect(TeamMatcher.match(a, c) == nil)
-        // Autre dépôt, pas de ticket : rien.
+        // Other repo, no ticket: nothing.
         #expect(TeamMatcher.match(a, card("bob", repo: "github.com/x/y", title: b.title, summary: b.summary)) == nil)
         #expect(TeamMatcher.words("Les élèves éditent des sessions") == ["eleve", "editent"])
     }
 
-    // MARK: Table et bilan
+    // MARK: Table and summary
 
     func db() throws -> DatabaseQueue {
         let q = try DatabaseQueue()
@@ -159,8 +159,8 @@ import Testing
         let q = try db()
         let mine = card("alice", session: "m1", title: "Scraper timeouts")
         let other = card("bob", session: "o1", title: "Scraper timeouts backfill")
-        let words = TeamMatch(kind: "mots", score: 0.4, mine: mine, other: other, tickets: [], files: [], words: ["scraper"], sameBranch: false)
-        var files = words; files.kind = "fichiers"; files.score = 0.5; files.files = ["src/a.py"]
+        let words = TeamMatch(kind: "words", score: 0.4, mine: mine, other: other, tickets: [], files: [], words: ["scraper"], sameBranch: false)
+        var files = words; files.kind = "files"; files.score = 0.5; files.files = ["src/a.py"]
         try q.write { db in
             try TeamMatchStore.record(db, [files], now: 1_000)
             try TeamMatchStore.record(db, [words], now: 2_000)
@@ -168,19 +168,19 @@ import Testing
         let r = try q.read { try TeamReport.load($0, days: 7, now: 3_000) }
         #expect(r.pairs == 1)
         let item = try #require(r.items.first)
-        #expect(item.kind == "fichiers" && item.score == 0.5)
+        #expect(item.kind == "files" && item.score == 0.5)
         #expect(item.firstSeen == 1_000 && item.lastSeen == 2_000)
         #expect(item.otherName == "Bob")
 
-        try q.write { try TeamMatchStore.setVerdict($0, id: item.id, verdict: "vrai", now: 4_000) }
+        try q.write { try TeamMatchStore.setVerdict($0, id: item.id, verdict: "true", now: 4_000) }
         let r2 = try q.read { try TeamReport.load($0, days: 7, now: 5_000) }
-        #expect(r2.verdicts["vrai"] == 1 && r2.byKind["fichiers"] == 1)
+        #expect(r2.verdicts["true"] == 1 && r2.byKind["files"] == 1)
         let text = r2.render().joined(separator: "\n")
-        #expect(text.contains("1 paire : fichiers 1"))
-        #expect(text.contains("[vrai]"))
+        #expect(text.contains("1 pair: files 1"))
+        #expect(text.contains("[true]"))
         #expect(throws: AgtError.self) { try q.write { try TeamMatchStore.setVerdict($0, id: item.id, verdict: "peut-être", now: 0) } }
 
-        // Hors période, puis oubliée après 30 jours.
+        // Outside the period, then forgotten after 30 days.
         #expect(try q.read { try TeamReport.load($0, days: 7, now: 2_000 + 8 * 86_400_000) }.pairs == 0)
         try q.write { try TeamMatchStore.prune($0, now: 2_000 + TeamMatchStore.retentionMs + 1) }
         #expect(try q.read { try Int.fetchOne($0, sql: "SELECT count(*) FROM team_matches") } == 0)
@@ -195,18 +195,18 @@ import Testing
             for (id, last) in [("s-recente", now - 3_600_000), ("s-ancienne", now - 2 * 86_400_000)] {
                 try db.execute(sql: "INSERT INTO sessions(id, project_id, last_message_at, message_count, git_branch, first_prompt, cc_ai_title) VALUES(?,1,?,3,'feat/x','premier prompt','Titre de Claude')",
                                arguments: [id, last])
-                try db.execute(sql: "INSERT INTO session_copies(session_id, profile_id, transcript_path, state) VALUES(?,1,?,'identique')", arguments: [id, "/p/\(id).jsonl"])
+                try db.execute(sql: "INSERT INTO session_copies(session_id, profile_id, transcript_path, state) VALUES(?,1,?,'identical')", arguments: [id, "/p/\(id).jsonl"])
             }
-            try db.execute(sql: "INSERT INTO files_touched(session_id, path, op, last_at, count) VALUES('s-recente', ?, 'modification', 2, 1)", arguments: [Self.root + "/a.py"])
-            try db.execute(sql: "INSERT INTO files_touched(session_id, path, op, last_at, count) VALUES('s-recente', ?, 'lecture', 3, 1)", arguments: [Self.root + "/lu.py"])
-            try db.execute(sql: "INSERT INTO text_fields(session_id, field, generated_value) VALUES('s-recente', 'resume', 'But. État.')")
+            try db.execute(sql: "INSERT INTO files_touched(session_id, path, op, last_at, count) VALUES('s-recente', ?, 'edit', 2, 1)", arguments: [Self.root + "/a.py"])
+            try db.execute(sql: "INSERT INTO files_touched(session_id, path, op, last_at, count) VALUES('s-recente', ?, 'read', 3, 1)", arguments: [Self.root + "/lu.py"])
+            try db.execute(sql: "INSERT INTO text_fields(session_id, field, generated_value) VALUES('s-recente', 'summary', 'But. État.')")
         }
         let inputs = try q.read { try TeamCards.inputs($0, now: now) }
         #expect(inputs.map(\.session) == ["s-recente"])
         let i = try #require(inputs.first)
         #expect(i.files == [Self.root + "/a.py"])
         #expect(i.summary == "But. État.")
-        #expect(i.state == .arretee && i.title == "Titre de Claude" && i.cwd == Self.root)
+        #expect(i.state == .stopped && i.title == "Titre de Claude" && i.cwd == Self.root)
         let old = try q.read { try TeamCards.inputs($0, now: now, alsoSessions: ["s-ancienne", "s-inconnue"]) }
         #expect(!TeamCards.eligible(try #require(old.first { $0.session == "s-ancienne" }), now: now))
         #expect(old.first { $0.session == "s-inconnue" }?.deleted == true)

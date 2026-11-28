@@ -2,7 +2,7 @@
 import Foundation
 import Testing
 
-/// Registre de Claude Code (`<profil>/sessions/<pid>.json`) : `waitingFor` n'est écrit que pendant une attente.
+/// Claude Code's registry (`<profile>/sessions/<pid>.json`): `waitingFor` is written only during a wait.
 @Suite struct RegistryWaitingTests {
     @Test func decodesWaitingForWhenTheSessionWaits() throws {
         let json = #"{"pid":42,"sessionId":"s","status":"waiting","waitingFor":"permission prompt","statusUpdatedAt":1795528072291,"kind":"interactive"}"#

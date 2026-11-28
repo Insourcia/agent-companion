@@ -1,39 +1,48 @@
 import Foundation
 
-/// Budget mémoire de l'hibernation (écarts 89 et 93) : les sessions vivantes peuvent occuper une part de la RAM.
-/// Sous le budget, rien n'est endormi avant `maxIdleHours` ; au-dessus, les plus inactives d'abord. Ici, dans
-/// AgtCore, pour que l'app affiche les mêmes délais que ceux que le démon applique.
+/// Hibernation memory budget (gaps 89 and 93): live sessions may take up a share of RAM.
+/// Under the budget, nothing is put to sleep before `maxIdleHours`; above it, the most idle first. Here, in
+/// AgtCore, so that the app shows the same delays the daemon applies.
 public struct HibernationLevel: Sendable, Equatable {
-    /// Part de la RAM, en pourcentage (10 à 50, par crans de 5 dans l'app).
+    /// Share of RAM, as a percentage (10 to 50, in steps of 5 in the app).
     public let percent: Int
     public init(percent: Int) { self.percent = min(60, max(5, percent)) }
 
-    /// `econome`, `equilibre`, `large` (les trois règles d'avant la jauge, gardées telles quelles), ou `budget-NN`.
+    /// `thrifty`, `balanced`, `wide` (the three rules from before the gauge), or `budget-NN`. The French names
+    /// stored before v27 (`econome`, `equilibre`, `large`) are still read.
     public init?(rawValue: String) {
         switch rawValue {
-        case "econome": self.init(percent: 15)
-        case "equilibre": self.init(percent: 25)
-        case "large": self.init(percent: 40)
+        case "thrifty", "econome": self.init(percent: 15)
+        case "balanced", "equilibre": self.init(percent: 25)
+        case "wide", "large": self.init(percent: 40)
         default:
             guard rawValue.hasPrefix("budget-"), let n = Int(rawValue.dropFirst(7)) else { return nil }
             self.init(percent: n)
         }
     }
-    /// Les trois anciennes règles gardent leur nom, pour qu'un réglage enregistré reste lisible.
+    /// The three old rules keep a name of their own.
     public var rawValue: String {
-        switch percent { case 15: "econome"; case 25: "equilibre"; case 40: "large"; default: "budget-\(percent)" }
+        switch percent { case 15: "thrifty"; case 25: "balanced"; case 40: "wide"; default: "budget-\(percent)" }
     }
-    public static let econome = HibernationLevel(percent: 15)
-    public static let equilibre = HibernationLevel(percent: 25)
+    /// The `hours` rule (fixed delays, no memory budget).
+    public static let hoursPolicy = "hours"
+
+    /// A `hibernation.policy` value typed by hand: `hours` or a budget, French names from before v27 included.
+    public static func policy(_ s: String) -> String {
+        if s == hoursPolicy || s == "heures" { return hoursPolicy }
+        return HibernationLevel(rawValue: s)?.rawValue ?? s
+    }
+    public static let frugal = HibernationLevel(percent: 15)
+    public static let balanced = HibernationLevel(percent: 25)
     public static let large = HibernationLevel(percent: 40)
 
     public var fraction: Double { Double(percent) / 100 }
 
-    /// Délai minimal d'inactivité, d'après le cran le plus proche par en dessous. Les crans 15, 25 et 40 %
-    /// rendent les valeurs des trois règles d'avant (1 h, 2 h, 4 h).
+    /// Minimum idle delay, from the closest step below. Steps 15, 25 and 40 %
+    /// give the values of the three earlier rules (1 h, 2 h, 4 h).
     public var minIdleHours: Double { Self.step(percent, [10: 1, 15: 1, 20: 1.5, 25: 2, 30: 2.5, 35: 3, 40: 4, 45: 5, 50: 6]) }
 
-    /// Au-delà, une session est endormie même sous le budget (nil : jamais, à partir de 40 %).
+    /// Beyond this, a session is put to sleep even under the budget (nil: never, from 40 % up).
     public var maxIdleHours: Double? {
         percent >= 40 ? nil : Self.step(percent, [10: 12, 15: 24, 20: 72, 25: 168, 30: 336, 35: 720])
     }

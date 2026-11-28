@@ -4,7 +4,7 @@ import ArgumentParser
 import Foundation
 import GRDB
 
-/// Identifiant ou préfixe unique, avec les codes de sortie du ticket 18.
+/// Unique identifier or prefix, with the exit codes from ticket 18.
 func resolveArg(_ db: DatabaseQueue, _ s: String) -> String {
     do { return try db.read { try Queries.resolveSession($0, s) } } catch let e as Queries.Resolve {
         if case .ambiguous = e { fail(e.description, code: Exit.error) }
@@ -12,105 +12,107 @@ func resolveArg(_ db: DatabaseQueue, _ s: String) -> String {
     } catch { fail("\(error)", code: Exit.error) }
 }
 
-// Jalon 4 (ticket 19) : textes à deux couches, points ouverts, analyses, tâches, réglages du moteur.
+// Milestone 4 (ticket 19): two-layer texts, open points, analyses, tasks, engine settings.
 
-/// Appel long (analyse attendue) : le délai de réponse de la socket suit la tâche.
+/// Long call (analysis expected): the socket's response timeout follows the task.
 func daemonCallLong(_ method: String, _ params: JSONValue) -> JSONValue {
     do {
         return try AgtClient().call(method, params, timeout: 1800)
     } catch AgtClient.Failure.unreachable {
-        fail("le démon ne répond pas (\(AgtPaths().socket.path))", code: Exit.unreachable)
+        fail(L(format: "the daemon is not responding (%@)", AgtPaths().socket.path), code: Exit.unreachable)
     } catch AgtClient.Failure.remote(let e) {
-        fail(e.message, code: e.code == "introuvable" ? Exit.notFound : Exit.error)
+        fail(e.message, code: e.code == "not_found" ? Exit.notFound : Exit.error)
     } catch {
         fail("\(error)", code: Exit.error)
     }
 }
 
 struct EditCommand: ParsableCommand {
-    static let configuration = CommandConfiguration(commandName: "edit", abstract: "Modifie un texte de la session (couche utilisateur), ou revient au texte généré.")
+    static let configuration = CommandConfiguration(commandName: "edit", abstract: L("Edit a session text (user layer), or go back to the generated text."))
     @OptionGroup var ref: SessionRef
-    @Option(name: .customLong("title"), help: "Titre.") var title: String?
+    @Option(name: .customLong("title"), help: ArgumentHelp(L("Title."))) var title: String?
     @Option(help: "Journal.") var journal: String?
-    @Option(name: .customLong("summary"), help: "Résumé.") var summary: String?
+    @Option(name: .customLong("summary"), help: ArgumentHelp(L("Summary."))) var summary: String?
     @Option(help: "Notes.") var notes: String?
-    @Option(help: "Étiquettes, séparées par des virgules.") var tags: String?
-    @Option(help: "Revenir à la version générée : title, journal, summary, notes ou tags.") var revert: String?
+    @Option(help: ArgumentHelp(L("Tags, separated by commas."))) var tags: String?
+    @Option(help: ArgumentHelp(L("Go back to the generated version: title, journal, summary, notes or tags."))) var revert: String?
     @OptionGroup var opts: JSONOption
 
-    static let fieldNames = ["title": "titre", "journal": "journal", "summary": "resume", "notes": "notes", "tags": "etiquettes"]
+    /// Field names the command accepts: the stored ones, and the French ones used before v27.
+    static let fieldNames = ["titre": "title", "resume": "summary", "etiquettes": "tags"]
 
     func run() throws {
         let id = ref.resolve(openReadOnly())
         var results: [JSONValue] = []
         if let r = revert {
-            guard let f = Self.fieldNames[r] ?? (TwoLayer.fields.contains(r) ? r : nil) else { fail("champ inconnu : \(r)", code: ExitCode.validationFailure.rawValue) }
+            guard let f = Self.fieldNames[r] ?? (TwoLayer.fields.contains(r) ? r : nil) else { fail(L(format: "unknown field: %@", r), code: ExitCode.validationFailure.rawValue) }
             results.append(daemonCall("text.revert", ["id": .string(id), "field": .string(f)]))
         }
-        for (f, v) in [("titre", title), ("journal", journal), ("resume", summary), ("notes", notes), ("etiquettes", tags)] {
+        for (f, v) in [("title", title), ("journal", journal), ("summary", summary), ("notes", notes), ("tags", tags)] {
             if let v { results.append(daemonCall("text.edit", ["id": .string(id), "field": .string(f), "value": .string(v)])) }
         }
-        if results.isEmpty { fail("rien à faire : --title, --journal, --summary, --notes, --tags ou --revert", code: ExitCode.validationFailure.rawValue) }
+        if results.isEmpty { fail(L("nothing to do: --title, --journal, --summary, --notes, --tags or --revert"), code: ExitCode.validationFailure.rawValue) }
         if opts.json { printJSON(["schema_version": .int(Int64(AgtSchema.version)), "changes": .array(results)]); return }
         for r in results {
             let what: String
             switch r["origin"]?.stringValue {
-            case "utilisateur": what = "modifié par toi"
-            case "claude": what = "nom écrit dans Claude Code (\(r["transcripts"]?.intValue ?? 0) transcript(s))"
-            default: what = "version générée"
+            case "utilisateur": what = L("edited by you")
+            case "claude": what = L(format: "name written in Claude Code (%lld transcript(s))", r["transcripts"]?.intValue ?? 0)
+            default: what = L("generated version")
             }
-            print("\(r["field"]?.stringValue ?? "?") : \(what)")
+            let field = r["field"]?.stringValue ?? "?"
+            print(L(format: "%@: %@", Self.fieldNames.first(where: { $0.value == field })?.key ?? field, what))
         }
     }
 }
 
 struct PointCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
-        commandName: "point", abstract: "Points ouverts : add \"texte\", done <n>, undo <n>, delete <n> (n = rang affiché par agco show).")
+        commandName: "point", abstract: L("Open points: add \"text\", done <n>, undo <n>, delete <n> (n = rank shown by agco show)."))
     @OptionGroup var ref: SessionRef
-    @Argument(help: "add, done, undo ou delete.") var action: String?
-    @Argument(help: "Texte (add) ou rang du point.") var value: String?
+    @Argument(help: ArgumentHelp(L("add, done, undo or delete."))) var action: String?
+    @Argument(help: ArgumentHelp(L("Text (add) or rank of the point."))) var value: String?
     @OptionGroup var opts: JSONOption
 
     func run() throws {
         var ref = ref, action = action, value = value
-        // Avec --self, le premier argument est l'action.
+        // With --self, the first argument is the action.
         if ref.current, let s = ref.session { value = action; action = s; ref.session = nil }
         let id = ref.resolve(openReadOnly())
-        guard let action, let value else { fail("usage : agco point <session> add \"texte\" | done <n> | undo <n> | delete <n>", code: ExitCode.validationFailure.rawValue) }
+        guard let action, let value else { fail(L("usage: agco point <session> add \"text\" | done <n> | undo <n> | delete <n>"), code: ExitCode.validationFailure.rawValue) }
         var p: [String: JSONValue] = ["id": .string(id), "action": .string(action)]
         if action == "add" { p["text"] = .string(value) } else {
-            guard let n = Int64(value) else { fail("rang attendu : \(value)", code: ExitCode.validationFailure.rawValue) }
+            guard let n = Int64(value) else { fail(L(format: "rank expected: %@", value), code: ExitCode.validationFailure.rawValue) }
             p["index"] = .int(n)
         }
         let r = daemonCall("point.set", .object(p))
         if opts.json { printJSON(r); return }
-        print("point \(action == "add" ? "ajouté" : action == "done" ? "coché" : action == "undo" ? "décoché" : "supprimé")")
+        print(action == "add" ? L("point added") : action == "done" ? L("point checked") : action == "undo" ? L("point unchecked") : L("point deleted"))
     }
 }
 
 struct AnalyzeCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "analyze",
-        abstract: "Analyse par le moteur LLM : journal, titre, retrospective, rapport, nettoyage, dedup.",
-        discussion: "journal, titre et retrospective visent une session ; rapport, nettoyage et dedup une sélection, ou les sessions de la période (--days).")
-    @Argument(help: "journal, titre, retrospective, rapport, nettoyage ou dedup.") var type: String
-    @Argument(help: "Sessions (identifiant ou préfixe).") var sessions: [String] = []
-    @Flag(name: .customLong("self"), help: "Session courante.") var current = false
-    @Option(help: "Période en jours, sans sélection (7 pour rapport, 30 sinon).") var days: Int?
-    @Option(help: "Filtre de projet (sous-chaîne du chemin), sans sélection.") var project: String?
-    @Option(help: "Fournisseur pour cette fois : openrouter, claude-p, anthropic, openai.") var provider: String?
-    @Option(help: "Modèle pour cette fois.") var model: String?
-    @Option(help: "Profil pour claude -p.") var profile: String?
-    @Flag(name: .customLong("no-wait"), help: "Met en file et rend la main.") var noWait = false
-    @Flag(name: .long, help: "Rétrospective : relit toute la session au lieu de compléter la précédente.") var full = false
+        abstract: L("Analysis by the LLM engine: journal, title, retrospective, report, cleanup, dedup."),
+        discussion: L("journal, title and retrospective target a session; report, cleanup and dedup a selection, or the sessions of the period (--days)."))
+    @Argument(help: ArgumentHelp(L("journal, title, retrospective, report, cleanup or dedup."))) var type: String
+    @Argument(help: ArgumentHelp(L("Sessions (ID or prefix)."))) var sessions: [String] = []
+    @Flag(name: .customLong("self"), help: ArgumentHelp(L("Current session."))) var current = false
+    @Option(help: ArgumentHelp(L("Period in days, without a selection (7 for rapport, 30 otherwise)."))) var days: Int?
+    @Option(help: ArgumentHelp(L("Project filter (substring of the path), without a selection."))) var project: String?
+    @Option(help: ArgumentHelp(L("Provider for this time: openrouter, claude-p, anthropic, openai."))) var provider: String?
+    @Option(help: ArgumentHelp(L("Model for this time."))) var model: String?
+    @Option(help: ArgumentHelp(L("Profile for claude -p."))) var profile: String?
+    @Flag(name: .customLong("no-wait"), help: ArgumentHelp(L("Queue it and return."))) var noWait = false
+    @Flag(name: .long, help: ArgumentHelp(L("Retrospective: reread the whole session instead of completing the previous one."))) var full = false
     @OptionGroup var opts: JSONOption
 
     func run() throws {
         let db = openReadOnly()
         var ids = sessions.map { resolveArg(db, $0) }
         if current {
-            guard let c = currentSessionID(db) else { fail("session courante introuvable", code: Exit.notFound) }
+            guard let c = currentSessionID(db) else { fail(L("current session not found"), code: Exit.notFound) }
             ids.append(c)
         }
         var p: [String: JSONValue] = ["type": .string(type), "ids": .array(ids.map { .string($0) }), "trigger": "cli", "wait": .bool(!noWait)]
@@ -122,18 +124,18 @@ struct AnalyzeCommand: ParsableCommand {
         if let profile { p["profile"] = .string(profile) }
         let r = daemonCallLong("analyze.run", .object(p))
         if noWait {
-            if opts.json { printJSON(r) } else { print("tâche en file (exécution \(r["run"]?.intValue ?? 0)) : agco tasks pour suivre") }
+            if opts.json { printJSON(r) } else { print(L(format: "task queued (run %lld): agco tasks to follow it", r["run"]?.intValue ?? 0)) }
             return
         }
         guard r["ok"]?.boolValue == true else {
             if opts.json { printJSON(r) }
-            fail("échec : \(r["failure"]?.stringValue ?? "?") (relancer : agco tasks retry \(r["run"]?.intValue ?? 0))", code: Exit.error)
+            fail(L(format: "failed: %@ (retry: agco tasks retry %lld)", r["failure"]?.stringValue ?? "?", r["run"]?.intValue ?? 0), code: Exit.error)
         }
         let result = r["result"]?.intValue
         let row = try result.flatMap { id in try db.read { try Row.fetchOne($0, sql: "SELECT body_markdown, data FROM analysis_results WHERE id=?", arguments: [id]) } }
         if opts.json {
             var o: [String: JSONValue] = ["schema_version": .int(Int64(AgtSchema.version)), "run": r["run"] ?? .null]
-            if type == "dedup" || type == "doublons" {
+            if TaskType(parsing: type) == .duplicates {
                 o["groups"] = r["output"]?["groupes"] ?? .array([])
                 o["proofs"] = r["output"]?["preuves"] ?? .array([])
             } else if let out = r["output"] { o["output"] = out }
@@ -147,21 +149,21 @@ struct AnalyzeCommand: ParsableCommand {
             if let s = o["resume"]?.stringValue { print("\n\(s)") }
             if let j = o["journal"]?.stringValue { print("\n\(j)") }
             let pts = o["points_ouverts"]?.stringArray ?? []
-            if !pts.isEmpty { print("\nPOINTS OUVERTS"); pts.forEach { print("  - \($0)") } }
+            if !pts.isEmpty { print(L("\nOPEN POINTS")); pts.forEach { print("  - \($0)") } }
         }
     }
 }
 
 struct TasksCommand: ParsableCommand {
-    static let configuration = CommandConfiguration(commandName: "tasks", abstract: "Exécutions du moteur LLM (coût, tokens, replis).",
+    static let configuration = CommandConfiguration(commandName: "tasks", abstract: L("LLM engine runs (cost, tokens, fallbacks)."),
                                                     subcommands: [TasksListCommand.self, TasksRetryCommand.self], defaultSubcommand: TasksListCommand.self)
 }
 
 struct TasksListCommand: ParsableCommand {
-    static let configuration = CommandConfiguration(commandName: "list", abstract: "Dernières exécutions.")
-    @Flag(help: "Seulement les tâches en échec (fin de chaîne).") var failed = false
-    @Option(help: "Session (identifiant ou préfixe).") var session: String?
-    @Option(help: "Nombre de lignes.") var limit = 30
+    static let configuration = CommandConfiguration(commandName: "list", abstract: L("Latest runs."))
+    @Flag(help: ArgumentHelp(L("Only failed tasks (end of chain)."))) var failed = false
+    @Option(help: ArgumentHelp(L("Session (ID or prefix)."))) var session: String?
+    @Option(help: ArgumentHelp(L("Number of lines."))) var limit = 30
     @OptionGroup var opts: JSONOption
 
     func run() throws {
@@ -169,7 +171,7 @@ struct TasksListCommand: ParsableCommand {
         var sql = "SELECT r.*, (SELECT count(*) FROM llm_runs c WHERE c.fallback_of=r.id) AS children FROM llm_runs r WHERE 1"
         var args: [DatabaseValueConvertible] = []
         if let session { sql += " AND r.session_id=?"; args.append(resolveArg(db, session)) }
-        if failed { sql += " AND r.status='echec' AND NOT EXISTS (SELECT 1 FROM llm_runs c WHERE c.fallback_of=r.id)" }
+        if failed { sql += " AND r.status='failed' AND NOT EXISTS (SELECT 1 FROM llm_runs c WHERE c.fallback_of=r.id)" }
         sql += " ORDER BY r.id DESC LIMIT ?"
         args.append(limit)
         let rows = try db.read { try Row.fetchAll($0, sql: sql, arguments: StatementArguments(args)) }
@@ -188,15 +190,15 @@ struct TasksListCommand: ParsableCommand {
             }
             printJSON(["schema_version": .int(Int64(AgtSchema.version)), "runs": .array(list)]); return
         }
-        if rows.isEmpty { print("aucune exécution"); return }
+        if rows.isEmpty { print(L("no runs")); return }
         for r in rows {
             let status: String = r["status"] ?? "?"
-            let sym = status == "ok" ? "✓" : status == "echec" ? "✗" : "…"
+            let sym = status == "ok" ? "✓" : status == "failed" ? "✗" : "…"
             let cost = (r["cost_usd"] as Double?).map { String(format: "%.4f $", $0) } ?? "—"
             let tokens = "\(r["tokens_in"] as Int? ?? 0)+\(r["tokens_out"] as Int? ?? 0)"
-            let sid = (r["session_id"] as String?).map { String($0.prefix(8)) } ?? "sélection"
+            let sid = (r["session_id"] as String?).map { String($0.prefix(8)) } ?? L("selection")
             var line = "\(sym) \(pad(String(r["id"] as Int64), 5)) \(pad(r["task_type"] ?? "?", 13)) \(pad(sid, 9)) \(pad(r["provider"] ?? "—", 18)) \(pad(r["model"] ?? "—", 34)) \(pad(tokens, 12)) \(pad(cost, 10)) \(dateString(r["started_at"]))"
-            if let f: Int64 = r["fallback_of"] { line += " · repli de \(f)" }
+            if let f: Int64 = r["fallback_of"] { line += L(format: " · fallback of %lld", f) }
             print(line)
             if let reason: String = r["failure_reason"] { print("        \(reason)") }
         }
@@ -204,23 +206,23 @@ struct TasksListCommand: ParsableCommand {
 }
 
 struct TasksRetryCommand: ParsableCommand {
-    static let configuration = CommandConfiguration(commandName: "retry", abstract: "Relance une tâche depuis le début de sa chaîne.")
-    @Argument(help: "Identifiant d'exécution (agco tasks).") var runID: Int64
+    static let configuration = CommandConfiguration(commandName: "retry", abstract: L("Retry a task from the start of its chain."))
+    @Argument(help: ArgumentHelp(L("Run ID (agco tasks)."))) var runID: Int64
     func run() throws {
         let r = daemonCall("tasks.retry", ["run": .int(runID)])
-        print("relancée : exécution \(r["run"]?.intValue ?? 0)")
+        print(L(format: "retried: run %lld", r["run"]?.intValue ?? 0))
     }
 }
 
 struct LLMCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
-        commandName: "llm", abstract: "Réglages du moteur LLM : état, clés, routage, tâches de fond, politique des projets.",
+        commandName: "llm", abstract: L("LLM engine settings: state, keys, routing, background tasks, project policy."),
         subcommands: [LLMStatusCommand.self, LLMKeyCommand.self, LLMProvidersCommand.self, LLMBackgroundCommand.self, LLMRouteCommand.self, LLMPolicyCommand.self],
         defaultSubcommand: LLMStatusCommand.self)
 }
 
 struct LLMStatusCommand: ParsableCommand {
-    static let configuration = CommandConfiguration(commandName: "status", abstract: "Fournisseurs configurés et tâches de fond.")
+    static let configuration = CommandConfiguration(commandName: "status", abstract: L("Configured providers and background tasks."))
     @OptionGroup var opts: JSONOption
     func run() throws {
         let r = daemonCall("llm.status")
@@ -228,38 +230,38 @@ struct LLMStatusCommand: ParsableCommand {
         let off = r["off"]?.stringArray ?? []
         let order = r["order"]?.stringArray.compactMap(ProviderKind.init(rawValue:)) ?? ProviderKind.allCases
         for (i, k) in order.enumerated() {
-            let state = off.contains(k.rawValue) ? "coupé" : r[k.rawValue]?.boolValue == true ? "configuré" : "non configuré"
+            let state = off.contains(k.rawValue) ? L("off") : r[k.rawValue]?.boolValue == true ? L("configured") : L("not configured")
             print("\(i + 1). \(pad(k.label, 20)) \(state)")
         }
-        print("profils pour claude -p : \(r["profiles"]?.stringArray.joined(separator: ", ") ?? "—")")
-        print("journaux en fond : \(r["background"]?.boolValue == true ? "activés" : "désactivés")")
+        print(L(format: "profiles for claude -p: %@", r["profiles"]?.stringArray.joined(separator: ", ") ?? "—"))
+        print(r["background"]?.boolValue == true ? L("background journals: on") : L("background journals: off"))
     }
 }
 
 struct LLMKeyCommand: ParsableCommand {
-    static let configuration = CommandConfiguration(commandName: "key", abstract: "Range la clé d'un fournisseur dans le trousseau (lue sur l'entrée standard).")
-    @Argument(help: "openrouter, anthropic ou openai.") var provider: String
-    @Flag(help: "Retire la clé.") var delete = false
+    static let configuration = CommandConfiguration(commandName: "key", abstract: L("Store a provider key in the keychain (read from standard input)."))
+    @Argument(help: ArgumentHelp(L("openrouter, anthropic or openai."))) var provider: String
+    @Flag(help: ArgumentHelp(L("Remove the key."))) var delete = false
     func run() throws {
         var key = ""
         if !delete {
-            if isatty(0) != 0 { FileHandle.standardError.write("clé (entrée standard, puis Entrée) : ".data(using: .utf8)!) }
+            if isatty(0) != 0 { FileHandle.standardError.write(L("key (standard input, then Return): ").data(using: .utf8)!) }
             key = (readLine(strippingNewline: true) ?? "").trimmingCharacters(in: .whitespaces)
-            guard !key.isEmpty else { fail("clé vide", code: ExitCode.validationFailure.rawValue) }
+            guard !key.isEmpty else { fail(L("empty key"), code: ExitCode.validationFailure.rawValue) }
         }
         let r = daemonCall("llm.key.set", ["provider": .string(provider), "key": .string(key)])
-        print("\(provider) : \(r["configured"]?.boolValue == true ? "clé rangée" : "sans clé")")
+        print(L(format: "%@: %@", provider, r["configured"]?.boolValue == true ? L("key stored") : L("no key")))
     }
 }
 
 struct LLMProvidersCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
         commandName: "providers",
-        abstract: "Ordre d'essai des fournisseurs et fournisseurs coupés, pour toutes les tâches.",
-        discussion: "Exemple : agco llm providers claude-p openrouter --off openrouter. Une chaîne réglée à la main (agco llm route) garde son ordre ; un fournisseur coupé n'est jamais appelé, sa clé reste au trousseau.")
-    @Argument(help: "Fournisseurs dans l'ordre voulu : openrouter, claude-p, anthropic, openai. Les absents suivent.") var order: [String] = []
-    @Option(parsing: .upToNextOption, help: "Fournisseurs à couper.") var off: [String] = []
-    @Option(parsing: .upToNextOption, help: "Fournisseurs à rallumer.") var on: [String] = []
+        abstract: L("Order in which providers are tried, and providers turned off, for all tasks."),
+        discussion: L("Example: agco llm providers claude-p openrouter --off openrouter. A chain set by hand (agco llm route) keeps its order; a provider turned off is never called, its key stays in the keychain."))
+    @Argument(help: ArgumentHelp(L("Providers in the wanted order: openrouter, claude-p, anthropic, openai. Missing ones follow."))) var order: [String] = []
+    @Option(parsing: .upToNextOption, help: ArgumentHelp(L("Providers to turn off."))) var off: [String] = []
+    @Option(parsing: .upToNextOption, help: ArgumentHelp(L("Providers to turn back on."))) var on: [String] = []
     func run() throws {
         let cur = daemonCall("llm.status")
         let newOrder = order.isEmpty ? (cur["order"]?.stringArray ?? []) : order
@@ -268,28 +270,28 @@ struct LLMProvidersCommand: ParsableCommand {
         let r = daemonCall("llm.providers.set", ["order": .array(newOrder.map { .string($0) }), "off": .array(newOff.sorted().map { .string($0) })])
         let o = r["off"]?.stringArray ?? []
         for (i, p) in (r["order"]?.stringArray ?? []).enumerated() {
-            print("\(i + 1). \(pad(ProviderKind(rawValue: p)?.label ?? p, 20)) \(o.contains(p) ? "coupé" : "")")
+            print("\(i + 1). \(pad(ProviderKind(rawValue: p)?.label ?? p, 20)) \(o.contains(p) ? L("off") : "")")
         }
     }
 }
 
 struct LLMBackgroundCommand: ParsableCommand {
-    static let configuration = CommandConfiguration(commandName: "background", abstract: "Journaux recalculés en fond : on ou off.")
-    @Argument(help: "on ou off.") var state: String
+    static let configuration = CommandConfiguration(commandName: "background", abstract: L("Journals recomputed in the background: on or off."))
+    @Argument(help: ArgumentHelp(L("on or off."))) var state: String
     func run() throws {
-        guard state == "on" || state == "off" else { fail("on ou off", code: ExitCode.validationFailure.rawValue) }
+        guard state == "on" || state == "off" else { fail(L("on or off"), code: ExitCode.validationFailure.rawValue) }
         _ = daemonCall("llm.background.set", ["enabled": .bool(state == "on")])
-        print("journaux en fond : \(state == "on" ? "activés (sessions qui bougent à partir de maintenant)" : "désactivés")")
+        print(state == "on" ? L("background journals: on (sessions that change from now on)") : L("background journals: off"))
     }
 }
 
 struct LLMRouteCommand: ParsableCommand {
-    static let configuration = CommandConfiguration(commandName: "route", abstract: "Affiche ou règle la chaîne de repli d'un type de tâche.")
-    @Argument(help: "Type de tâche.") var type: String?
-    @Option(help: "Chaîne : fournisseur:modèle[@profil], séparés par des virgules.") var chain: String?
-    @Option(name: .customLong("max-tokens"), help: "Plafond estimé de tokens.") var maxTokens: Int?
-    @Option(name: .customLong("max-cost"), help: "Plafond de coût en dollars.") var maxCost: Double?
-    @Flag(help: "Revient au réglage par défaut.") var reset = false
+    static let configuration = CommandConfiguration(commandName: "route", abstract: L("Show or set the fallback chain of a task type."))
+    @Argument(help: ArgumentHelp(L("Task type."))) var type: String?
+    @Option(help: ArgumentHelp(L("Chain: provider:model[@profile], separated by commas."))) var chain: String?
+    @Option(name: .customLong("max-tokens"), help: ArgumentHelp(L("Estimated token cap."))) var maxTokens: Int?
+    @Option(name: .customLong("max-cost"), help: ArgumentHelp(L("Cost cap in dollars."))) var maxCost: Double?
+    @Flag(help: ArgumentHelp(L("Go back to the default setting."))) var reset = false
     @OptionGroup var opts: JSONOption
 
     func run() throws {
@@ -311,23 +313,23 @@ struct LLMRouteCommand: ParsableCommand {
         }
         let all = daemonCall("routing.get")
         if opts.json { printJSON(all); return }
-        for t in TaskType.allCases where type == nil || type == t.rawValue {
+        for t in TaskType.allCases where type == nil || TaskType(parsing: type!) == t {
             guard let r = all[t.rawValue] else { continue }
             let chain = (r["chain"]?.arrayValue ?? []).map { "\($0["provider"]?.stringValue ?? "?"):\($0["model"]?.stringValue ?? "?")\($0["profile"]?.stringValue.map { "@\($0)" } ?? "")" }
-            print("\(pad(t.rawValue, 14)) \(chain.joined(separator: " → "))\(r["custom"]?.boolValue == true ? "" : "  (défaut)")")
+            print("\(pad(t.rawValue, 14)) \(chain.joined(separator: " → "))\(r["custom"]?.boolValue == true ? "" : L("  (default)"))")
         }
     }
 }
 
 struct LLMPolicyCommand: ParsableCommand {
-    static let configuration = CommandConfiguration(commandName: "policy", abstract: "Fournisseurs autorisés pour un projet.")
-    @Argument(help: "Chemin du projet.") var project: String
-    @Option(help: "Fournisseurs autorisés, séparés par des virgules.") var providers: String?
-    @Flag(help: "Tous les fournisseurs (retire la règle).") var all = false
+    static let configuration = CommandConfiguration(commandName: "policy", abstract: L("Allowed providers for a project."))
+    @Argument(help: ArgumentHelp(L("Project path."))) var project: String
+    @Option(help: ArgumentHelp(L("Allowed providers, separated by commas."))) var providers: String?
+    @Flag(help: ArgumentHelp(L("All providers (removes the rule)."))) var all = false
     func run() throws {
-        guard providers != nil || all else { fail("--providers a,b ou --all", code: ExitCode.validationFailure.rawValue) }
+        guard providers != nil || all else { fail(L("--providers a,b or --all"), code: ExitCode.validationFailure.rawValue) }
         let list: JSONValue = all ? .null : .array(providers!.split(separator: ",").map { .string(String($0)) })
         let r = daemonCall("project.policy.set", ["project": .string(project), "providers": list])
-        print("\(r["project"]?.stringValue ?? project) : \(all ? "tous les fournisseurs" : providers!)")
+        print(L(format: "%@: %@", r["project"]?.stringValue ?? project, all ? L("all providers") : providers!))
     }
 }

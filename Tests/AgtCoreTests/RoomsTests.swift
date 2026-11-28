@@ -3,7 +3,7 @@ import Foundation
 import GRDB
 import Testing
 
-/// Salles : fil relu dans le transcript de l'animatrice, au format observé le 23/11 avec trois sessions.
+/// Rooms: thread read back from the host's transcript, in the format observed on 23/11 with three sessions.
 struct RoomsTests {
     let room = Room(id: "r1", subject: "Partage de docs/ecarts-spec.md", animatorSessionID: "aaaa", configDir: "/tmp/c2", cwd: "/tmp",
                     participants: [.init(sessionID: "s1", name: "RJ · Interface", address: "uds:/tmp/cc-socks/101.sock", cwd: "/p"),
@@ -24,14 +24,14 @@ struct RoomsTests {
         let parts: [Room.Participant] = [.init(sessionID: "s0", name: "disparue", address: "x", cwd: tmp.appendingPathComponent("absent").path),
                                          .init(sessionID: "s1", name: "A", address: "x", cwd: a.path),
                                          .init(sessionID: "s2", name: "B", address: "x", cwd: b.path)]
-        // Sans choix : la première participante dont le dossier existe, pas la première tout court.
+        // No choice: the first participant whose folder exists, not simply the first one.
         #expect(try Rooms.animatorDirectory(chosen: nil, participants: parts) == a.path)
         #expect(try Rooms.animatorDirectory(chosen: "  ", participants: parts) == a.path)
         #expect(try Rooms.animatorDirectory(chosen: nil, participants: [], home: "/maison") == "/maison")
-        // Choix : il l'emporte, même hors des dossiers des participantes.
+        // Choice: it wins, even outside the participants' folders.
         #expect(try Rooms.animatorDirectory(chosen: b.path, participants: parts) == b.standardizedFileURL.path)
         #expect(try Rooms.animatorDirectory(chosen: tmp.path + "/a/../b", participants: parts) == b.standardizedFileURL.path)
-        // Un choix qui n'existe pas, ou qui est un fichier, est refusé plutôt que remplacé en silence.
+        // A choice that does not exist, or is a file, is rejected rather than silently replaced.
         #expect(throws: AgtError.self) { try Rooms.animatorDirectory(chosen: tmp.path + "/absent", participants: parts) }
         #expect(throws: AgtError.self) { try Rooms.animatorDirectory(chosen: tmp.path + "/fichier", participants: parts) }
     }
@@ -54,11 +54,11 @@ struct RoomsTests {
         ].joined(separator: "\n")
 
         let t = Rooms.thread(jsonl: jsonl, room: room)
-        #expect(t.map(\.kind) == [.consigne, .animatrice, .envoi, .reception, .reception, .utilisateur])
+        #expect(t.map(\.kind) == [.brief, .animator, .send, .reception, .reception, .user])
         #expect(t[4].from == "RJ · Quotas" && t[4].text == "Plus tard.")
         #expect(t[2].to == "RJ · Interface")
         #expect(t[2].text == "Qui garde ecarts-spec.md ?")
-        // Le nom de la salle reste celui de l'ouverture, même si la session a été renommée depuis.
+        // The room's name stays the one it was opened with, even if the session has been renamed since.
         #expect(t[3].from == "RJ · Interface")
         #expect(t[3].text == "Moi, numéros 91 et 92.")
         #expect(t[3].ts == "t2")
@@ -84,8 +84,8 @@ struct RoomsTests {
         #expect(cmd.contains("CLAUDE_CONFIG_DIR=/tmp/c2 claude"))
     }
 
-    /// Une commande tapée dans un onglet qui s'ouvre est coupée à 1024 octets par le terminal : la consigne passe
-    /// par un fichier, et le nom de la session ne reprend que le début du sujet.
+    /// A command typed into a tab being opened is cut at 1024 bytes by the terminal: the instructions go
+    /// through a file, and the session name only takes the start of the topic.
     @Test func theLaunchCommandStaysShortWhateverTheSubject() throws {
         let subject = String(repeating: "Je nettoie mon Mac mini pour en faire un nœud d'essai, et j'aimerais l'avis de chacune. ", count: 12)
         var r = room
@@ -101,7 +101,7 @@ struct RoomsTests {
         #expect(cmd.utf8.count < 700, "\(cmd.utf8.count) octets")
         #expect(cmd.hasSuffix(" -- \"$(cat \(shellQuoted(file)))\""))
         #expect(!cmd.contains("Tu animes"))
-        #expect(r.animatorName == "Salle · Je nettoie mon Mac mini pour en faire un nœud d'essai, et…")
+        #expect(r.animatorName == "Room · Je nettoie mon Mac mini pour en faire un nœud d'essai, et…")
         #expect(Rooms.shortSubject("Sujet court\nsur deux lignes") == "Sujet court sur deux lignes")
         #expect(Rooms.shortSubject(String(repeating: "a", count: 80)) == String(repeating: "a", count: 60) + "…")
     }
@@ -129,7 +129,7 @@ struct RoomsTests {
     }
 
     @Test func theSuggestedBudgetCoversTheFirstTurnOfEverySession() {
-        // Mesuré le 23/11 : un tour à deux participantes réveillées a coûté 1,21 $.
+        // Measured on 23/11: a round with two awakened participants cost $1.21.
         #expect(Rooms.suggestedBudget(participants: 2, rounds: 1) == 1.5)
         #expect(Rooms.suggestedBudget(participants: 2, rounds: 3) == 3.0)
         #expect(Rooms.suggestedBudget(participants: 6, rounds: 10) == 19.5)
@@ -141,15 +141,15 @@ struct RoomsTests {
                                     .init(sessionID: "6a42bb3a-ae42", name: "RJ · Endormie", address: Room.Participant.askAddress("6a42bb3a-ae42"), cwd: "/q")],
                      maxRounds: 1, createdAt: 1)
         let p = Rooms.prompt(subject: "S", participants: r.participants, maxRounds: 1)
-        #expect(p.contains("`agco demander 6a42bb3a-ae42 '<message>'`"))
+        #expect(p.contains("`agco ask 6a42bb3a-ae42 '<message>'`"))
         #expect(p.contains("`uds:/tmp/cc-socks/1.sock`"))
-        #expect(Rooms.launchCommand(r, promptFile: "/tmp/consigne.txt").contains("claude --allowedTools 'Bash(agco demander:*)' --session-id anim"))
+        #expect(Rooms.launchCommand(r, promptFile: "/tmp/consigne.txt").contains("claude --allowedTools 'Bash(agco ask:*)' --session-id anim"))
         #expect(!Rooms.launchCommand(room, promptFile: "/tmp/consigne.txt").contains("--allowedTools"))
 
         let jsonl = [
             line(["type": "user", "message": ["role": "user", "content": "consigne"]]),
             line(["type": "assistant", "message": ["role": "assistant", "content": [
-                ["type": "tool_use", "id": "t1", "name": "Bash", "input": ["command": "agco demander 6a42bb3a 'Qu'\\''en penses-tu ?'"]],
+                ["type": "tool_use", "id": "t1", "name": "Bash", "input": ["command": "agco ask 6a42bb3a 'Qu'\\''en penses-tu ?'"]],
                 ["type": "tool_use", "id": "t2", "name": "Bash", "input": ["command": "ls -la"]],
             ]]]),
             line(["type": "user", "message": ["role": "user", "content": [
@@ -158,13 +158,13 @@ struct RoomsTests {
             ]]]),
         ].joined(separator: "\n")
         let t = Rooms.thread(jsonl: jsonl, room: r)
-        #expect(t.map(\.kind) == [.consigne, .envoi, .reception])
+        #expect(t.map(\.kind) == [.brief, .send, .reception])
         #expect(t[1].to == "RJ · Endormie" && t[1].text == "Qu'en penses-tu ?")
         #expect(t[2].from == "RJ · Endormie" && t[2].text == "Plutôt d'accord.")
     }
 
     @Test func shellWordsHandleQuotes() {
-        #expect(Rooms.shellWords(#"agco demander ab "un \"mot\"" 'deux mots' x\ y"#) == ["agco", "demander", "ab", #"un "mot""#, "deux mots", "x y"])
+        #expect(Rooms.shellWords(#"agco ask ab "un \"mot\"" 'deux mots' x\ y"#) == ["agco", "ask", "ab", #"un "mot""#, "deux mots", "x y"])
     }
 
     @Test func theAnimatorTakesThePermissionModeOfTheMessagingParticipants() throws {
@@ -184,7 +184,7 @@ struct RoomsTests {
         #expect(Rooms.launchCommand(r, promptFile: "/tmp/consigne.txt").contains("--permission-mode default --session-id"))
         r.participants[0].permissionMode = nil
         #expect(!Rooms.launchCommand(r, promptFile: "/tmp/consigne.txt").contains("--permission-mode"))
-        // Une participante interrogée par agco demander ne fixe pas le mode.
+        // A participant queried by agco ask does not set the mode.
         let asleep = Room.Participant(sessionID: "z", name: "Z", address: Room.Participant.askAddress("z"), cwd: nil, permissionMode: "plan")
         #expect(Rooms.animatorMode([asleep]) == nil)
     }

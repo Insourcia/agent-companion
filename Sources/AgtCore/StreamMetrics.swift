@@ -1,18 +1,18 @@
 import Foundation
 
-/// Compteur du flux d'événements que le démon pousse aux abonnés de la socket (carte « coalescence et bancs A/B »).
+/// Counter for the event stream the daemon pushes to socket subscribers ("coalescing and A/B benches" card).
 ///
-/// Il existe pour décider sur mesure : avant de construire une coalescence par entité et un plafond en octets par
-/// abonné (à la manière de `ThreadLiveEventCoalescer` / `LiveStreamBudget` de T3 Code), on compte ce qui part
-/// vraiment. Trois questions : combien de signalements `notifyChanged` arrivent et combien d'événements en sortent
-/// (efficacité du regroupement de 250 ms déjà en place), combien d'octets partent par abonné, et jusqu'où monte la
-/// file d'écriture d'un abonné lent (l'écriture sur la socket est bloquante : un abonné qui ne lit plus fait
-/// grossir la file de sa connexion).
+/// It exists to decide on measurements: before building per-entity coalescing and a per-subscriber byte cap
+/// (in the manner of T3 Code's `ThreadLiveEventCoalescer` / `LiveStreamBudget`), we count what actually
+/// goes out. Three questions: how many `notifyChanged` signals arrive and how many events come out of them
+/// (effectiveness of the 250 ms batching already in place), how many bytes go out per subscriber, and how high the
+/// write queue of a slow subscriber grows (writing to the socket is blocking: a subscriber that stops reading makes
+/// its connection's queue grow).
 ///
-/// Coût : un verrou et quelques additions par événement. Rien n'est écrit sur disque ; les chiffres repartent de
-/// zéro à chaque démarrage et se lisent par `daemon.metrics` ou dans le diagnostic.
+/// Cost: one lock and a few additions per event. Nothing is written to disk; the figures restart from
+/// zero at each startup and are read through `daemon.metrics` or in the diagnostics.
 public final class StreamMetrics: @unchecked Sendable {
-    /// Fenêtre glissante, en secondes, du débit récent.
+    /// Sliding window, in seconds, for the recent rate.
     public static let window = 60
 
     private let lock = NSLock()
@@ -26,28 +26,28 @@ public final class StreamMetrics: @unchecked Sendable {
     private var bytes: Int64 = 0
     private var responseFrames = 0
     private var responseBytes: Int64 = 0
-    /// Octets en attente d'écriture, par connexion ; seules y figurent les connexions dont la file n'est pas vide.
+    /// Bytes waiting to be written, per connection; only connections with a non-empty queue are listed.
     private var pending: [ObjectIdentifier: Int64] = [:]
     private var pendingHighWater: Int64 = 0
-    /// Événements émis par seconde : `buckets[s % window]` vaut pour la seconde `stamps[s % window]`.
+    /// Events emitted per second: `buckets[s % window]` holds the value for second `stamps[s % window]`.
     private var buckets = [Int](repeating: 0, count: StreamMetrics.window)
     private var stamps = [Int64](repeating: -1, count: StreamMetrics.window)
     private var peakPerSecond = 0
 
-    /// `clock` en millisecondes ; remplaçable pour les tests.
+    /// `clock` in milliseconds; replaceable for tests.
     public init(clock: @escaping () -> Int64 = { nowMs() }) {
         self.clock = clock
         self.startedAt = clock()
     }
 
-    /// Un appel à `notifyChanged`, avant regroupement.
+    /// One call to `notifyChanged`, before batching.
     public func notified(tables: Int) {
         lock.lock(); defer { lock.unlock() }
         notifyCalls += 1
         tablesNotified += tables
     }
 
-    /// Un événement diffusé à `subscribers` abonnés, `size` octets chacun.
+    /// One event broadcast to `subscribers` subscribers, `size` bytes each.
     public func emitted(_ event: String, size: Int, subscribers: Int) {
         lock.lock(); defer { lock.unlock() }
         events[event, default: 0] += 1
@@ -60,14 +60,14 @@ public final class StreamMetrics: @unchecked Sendable {
         peakPerSecond = max(peakPerSecond, buckets[i])
     }
 
-    /// Une réponse à une requête (hors événements), pour situer le volume des événements.
+    /// A response to a request (not an event), to put the event volume in perspective.
     public func responded(size: Int) {
         lock.lock(); defer { lock.unlock() }
         responseFrames += 1
         responseBytes += Int64(size)
     }
 
-    /// Octets mis en file pour une connexion (avant l'écriture effective).
+    /// Bytes queued for a connection (before the actual write).
     public func enqueued(_ conn: ObjectIdentifier, size: Int) {
         lock.lock(); defer { lock.unlock() }
         let p = pending[conn, default: 0] + Int64(size)
@@ -75,16 +75,16 @@ public final class StreamMetrics: @unchecked Sendable {
         pendingHighWater = max(pendingHighWater, p)
     }
 
-    /// Octets sortis de la file (écrits, ou abandonnés parce que la connexion est fermée).
+    /// Bytes taken off the queue (written, or dropped because the connection is closed).
     public func dequeued(_ conn: ObjectIdentifier, size: Int) {
         lock.lock(); defer { lock.unlock() }
         guard let p = pending[conn] else { return }
         let left = p - Int64(size)
-        // Une file vide sort du tableau : un envoi tardif sur une connexion fermée n'y laisse rien.
+        // An empty queue leaves the table: a late send on a closed connection leaves nothing behind.
         if left > 0 { pending[conn] = left } else { pending.removeValue(forKey: conn) }
     }
 
-    /// Connexion fermée : sa file ne compte plus.
+    /// Connection closed: its queue no longer counts.
     public func closed(_ conn: ObjectIdentifier) {
         lock.lock(); defer { lock.unlock() }
         pending.removeValue(forKey: conn)
@@ -94,22 +94,22 @@ public final class StreamMetrics: @unchecked Sendable {
         public var uptime_s: Double
         public var notify_calls: Int
         public var tables_notified: Int
-        /// Événements émis, par nom (`db.changed`, `task.progress`, `notify`).
+        /// Events emitted, by name (`db.changed`, `task.progress`, `notify`).
         public var events: [String: Int]
         public var events_total: Int
-        /// Envois à des abonnés (un événement compte une fois par abonné).
+        /// Sends to subscribers (an event counts once per subscriber).
         public var frames: Int
         public var bytes: Int64
         public var response_frames: Int
         public var response_bytes: Int64
-        /// Événements émis sur les `window_s` dernières secondes, et au plus en une seconde depuis le démarrage.
+        /// Events emitted over the last `window_s` seconds, and the most in one second since startup.
         public var window_s: Int
         public var events_in_window: Int
         public var peak_per_second: Int
-        /// Octets en attente d'écriture : la plus longue file en ce moment, et la plus longue vue depuis le démarrage.
+        /// Bytes waiting to be written: the longest queue right now, and the longest seen since startup.
         public var pending_bytes_max: Int64
         public var pending_bytes_high_water: Int64
-        /// Connexions qui ont des octets en attente.
+        /// Connections with bytes waiting.
         public var connections_waiting: Int
     }
 
@@ -129,18 +129,21 @@ public final class StreamMetrics: @unchecked Sendable {
                         connections_waiting: pending.count)
     }
 
-    /// Lignes du diagnostic.
+    /// Diagnostics lines.
     public static func diagnosticLines(_ s: Snapshot) -> [String] {
         let up = max(s.uptime_s, 1)
         let names = s.events.keys.sorted().map { "\($0) \(s.events[$0]!)" }.joined(separator: ", ")
         let ratio = s.events["db.changed"].map { $0 > 0 ? String(format: "%.1f", Double(s.notify_calls) / Double($0)) : "–" } ?? "–"
         return [
-            "## Flux d'événements",
-            "- \(s.events_total) événements en \(Int(s.uptime_s)) s (\(String(format: "%.3f", Double(s.events_total) / up))/s) : \(names.isEmpty ? "aucun" : names)",
-            "- \(s.events_in_window) sur les \(s.window_s) dernières secondes, au plus \(s.peak_per_second) en une seconde",
-            "- \(s.notify_calls) signalements de tables regroupés en \(s.events["db.changed"] ?? 0) db.changed (\(ratio) pour 1)",
-            "- envoyé aux abonnés : \(s.frames) trames, \(s.bytes) octets ; réponses : \(s.response_frames) trames, \(s.response_bytes) octets",
-            "- file d'écriture : \(s.pending_bytes_max) octets en attente, au plus \(s.pending_bytes_high_water) depuis le démarrage, \(s.connections_waiting) connexions en attente",
+            L("## Event stream"),
+            L(format: "- %lld events in %lld s (%@/s): %@", s.events_total, Int(s.uptime_s),
+              String(format: "%.3f", Double(s.events_total) / up), names.isEmpty ? L("none") : names),
+            L(format: "- %lld in the last %lld seconds, at most %lld in one second", s.events_in_window, s.window_s, s.peak_per_second),
+            L(format: "- %lld table notifications grouped into %lld db.changed (%@ per 1)", s.notify_calls, s.events["db.changed"] ?? 0, ratio),
+            L(format: "- sent to subscribers: %lld frames, %lld bytes; replies: %lld frames, %lld bytes",
+              s.frames, s.bytes, s.response_frames, s.response_bytes),
+            L(format: "- write queue: %lld bytes pending, at most %lld since startup, %lld connections waiting",
+              s.pending_bytes_max, s.pending_bytes_high_water, s.connections_waiting),
         ]
     }
 }

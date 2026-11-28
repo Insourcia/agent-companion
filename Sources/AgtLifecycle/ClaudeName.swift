@@ -2,26 +2,26 @@ import AgtCore
 import Foundation
 import GRDB
 
-/// Un seul nom par session : celui de Claude Code. Renommer une session dans l'app l'écrit dans Claude Code comme
-/// le fait `/rename` : une ligne `custom-title` à la fin du transcript et `custom-title.json` dans le dossier de la
-/// session. `claude --resume`, la liste Remote Control et l'onglet le reprennent à la reprise de la session.
+/// One name per session: Claude Code's. Renaming a session in the app writes it into Claude Code the way
+/// `/rename` does: a `custom-title` line at the end of the transcript and `custom-title.json` in the session
+/// folder. `claude --resume`, the Remote Control list and the tab pick it up when the session resumes.
 ///
-/// Une session ouverte garde son nom en mémoire et le réécrit à chaque tour (un hook de titre aussi) : un nom
-/// écrit pendant qu'elle tourne serait aussitôt remplacé. Elle se renomme donc dans son onglet (`/rename`), et
-/// l'app suit. Les renommages faits dans l'app avant cette règle (`text_fields.user_value`) sont écrits dans
-/// Claude Code dès que leur session est arrêtée (`flushPending`).
+/// An open session keeps its name in memory and rewrites it on every turn (so does a title hook): a name
+/// written while it runs would be replaced at once. So it is renamed from its tab (`/rename`), and
+/// the app follows. Renames made in the app before this rule (`text_fields.user_value`) are written to
+/// Claude Code as soon as their session is stopped (`flushPending`).
 public enum ClaudeName {
-    /// Écrit `name` dans chaque copie principale encore présente, puis l'adopte en base sans attendre le relevé
-    /// du transcript (qui le confirmera). Rend le nombre de transcripts écrits. Refuse une session ouverte.
+    /// Writes `name` into each primary copy still present, then adopts it in the database without waiting for the
+    /// transcript scan (which will confirm it). Returns the number of transcripts written. Refuses an open session.
     @discardableResult
     public static func write(_ db: Database, session: String, name: String) throws -> Int {
         let n = name.split(whereSeparator: \.isNewline).joined(separator: " ").trimmingCharacters(in: .whitespaces)
-        guard !n.isEmpty else { throw AgtError.invalid("nom vide") }
+        guard !n.isEmpty else { throw AgtError.invalid(L("empty name")) }
         guard try !isOpen(db, session: session) else {
-            throw AgtError.refused("session ouverte : Claude Code garde son nom tant qu'elle tourne. Renomme-la dans son onglet avec /rename \(n)")
+            throw AgtError.refused(L(format: "open session: Claude Code keeps its name while it runs. Rename it in its tab with /rename %@", n))
         }
         let paths = try String.fetchAll(db, sql: """
-            SELECT transcript_path FROM session_copies WHERE session_id=? AND is_subagent=0 AND state IS NOT 'disparu'
+            SELECT transcript_path FROM session_copies WHERE session_id=? AND is_subagent=0 AND state IS NOT 'gone'
             """, arguments: [session])
         let line = try serialize(["type": "custom-title", "customTitle": n, "sessionId": session])
         let fm = FileManager.default
@@ -34,26 +34,26 @@ public enum ClaudeName {
                 .write(to: URL(fileURLWithPath: (dir as NSString).appendingPathComponent("custom-title.json")), options: .atomic)
             written += 1
         }
-        guard written > 0 else { throw AgtError.notFound("aucun transcript de la session n'est présent sur ce Mac") }
+        guard written > 0 else { throw AgtError.notFound(L("no transcript of the session is present on this Mac")) }
         try db.execute(sql: "UPDATE sessions SET cc_custom_title=? WHERE id=?", arguments: [n, session])
-        try db.execute(sql: "UPDATE text_fields SET user_value=NULL, user_at=NULL WHERE session_id=? AND field='titre'",
+        try db.execute(sql: "UPDATE text_fields SET user_value=NULL, user_at=NULL WHERE session_id=? AND field='title'",
                        arguments: [session])
         return written
     }
 
-    /// Renommages faits dans l'app avant cette version : écrits dans Claude Code dès que leur session est arrêtée.
-    /// À appeler après un relevé des processus (`live_processes` est vide au démarrage du démon).
+    /// Renames made in the app before this version: written to Claude Code as soon as their session is stopped.
+    /// Call after a process scan (`live_processes` is empty at daemon startup).
     @discardableResult
     public static func flushPending(_ db: Database) throws -> [String] {
         let rows = try Row.fetchAll(db, sql: """
             SELECT t.session_id, t.user_value FROM text_fields t JOIN sessions s ON s.id=t.session_id
-            WHERE t.field='titre' AND t.user_value IS NOT NULL AND t.user_value != '' AND s.deleted_at IS NULL
+            WHERE t.field='title' AND t.user_value IS NOT NULL AND t.user_value != '' AND s.deleted_at IS NULL
               AND NOT EXISTS (SELECT 1 FROM live_processes lp WHERE lp.session_id=t.session_id)
             """)
         var done: [String] = []
         for r in rows {
             let id: String = r["session_id"], name: String = r["user_value"]
-            // Sans transcript présent (session d'une autre machine, copie disparue) : le nom reste dans l'app.
+            // No transcript present (session from another machine, copy gone): the name stays in the app.
             if (try? write(db, session: id, name: name)) != nil { done.append(id) }
         }
         return done
@@ -67,7 +67,7 @@ public enum ClaudeName {
         String(decoding: try JSONSerialization.data(withJSONObject: o, options: [.withoutEscapingSlashes, .sortedKeys]), as: UTF8.self)
     }
 
-    /// Ajout en fin de fichier, précédé d'un saut de ligne si la dernière ligne n'est pas terminée.
+    /// Appends at the end of the file, preceded by a newline if the last line is not terminated.
     static func append(_ line: String, to path: String) throws {
         guard let h = FileHandle(forUpdatingAtPath: path) else { throw AgtError.refused("transcript illisible : \(path)") }
         defer { try? h.close() }

@@ -1,24 +1,24 @@
 import AgtCore
 import Foundation
 
-/// Bloc `hooks` d'Agent Companion (`agco hook <événement>`) à fusionner dans `settings.json` d'un profil.
-/// Fusion clé par clé : chaque événement reçoit son propre groupe, ajouté à la suite de ceux de l'utilisateur,
-/// qui ne sont jamais modifiés. Une commande `agco hook` déjà présente est reconnue (même chemin : rien à faire ;
-/// autre chemin, après un déplacement de l'app : remplacée sur place). Écriture par `HookEditor` (empreinte
-/// exigée, copie `settings.json.agt-bak`, relecture). Même idée que Happy `generateHookSettings.ts`, sans code repris.
+/// Agent Companion `hooks` block (`agco hook <event>`) to merge into a profile's `settings.json`.
+/// Key-by-key merge: each event gets its own group, appended after the user's groups, which are
+/// never modified. An existing `agco hook` command is recognized (same path: nothing to do;
+/// different path, after the app moved: replaced in place). Written by `HookEditor` (fingerprint
+/// required, `settings.json.agt-bak` backup, read back). Same idea as Happy's `generateHookSettings.ts`, no code reused.
 public enum HookInstaller {
     public struct Spec: Sendable, Equatable {
         public var event: String
         public var matcher: String?
-        /// Hook lancé en arrière-plan : Claude Code n'attend pas sa fin. Tous sauf UserPromptSubmit, dont la
-        /// sortie porte les messages de salle, et la veille, qui a son propre mode.
+        /// Hook run in the background: Claude Code does not wait for it to finish. All except UserPromptSubmit, whose
+        /// output carries room messages, and the watch, which has its own mode.
         public var async: Bool
-        /// Délai de Claude Code, en secondes. `agco hook` abandonne de lui-même bien avant (300 ms).
+        /// Claude Code timeout, in seconds. `agco hook` gives up on its own well before that (300 ms).
         public var timeout: Int
-        /// Argument d'`agco hook` : l'événement lui-même, ou `rewake` pour la veille.
+        /// `agco hook` argument: the event itself, or `rewake` for the watch.
         public var arg: String
-        /// Veille `asyncRewake` : Claude Code la laisse tourner, et réveille le modèle avec sa sortie quand elle se
-        /// termine avec le code 2 (`agco hook rewake`).
+        /// `asyncRewake` watch: Claude Code leaves it running, and wakes the model with its output when it
+        /// exits with code 2 (`agco hook rewake`).
         public var rewake: Bool
 
         public init(event: String, matcher: String?, async: Bool, timeout: Int, arg: String? = nil, rewake: Bool = false) {
@@ -26,23 +26,23 @@ public enum HookInstaller {
             self.arg = arg ?? event; self.rewake = rewake
         }
 
-        /// Nom montré : l'événement, suivi de l'argument quand ce n'est pas lui.
+        /// Displayed name: the event, followed by the argument when it differs.
         public var label: String { arg == event ? event : "\(event) (\(arg))" }
     }
 
-    /// Délai de la veille : 12 h. Elle s'arrête d'elle-même avant (`HookRewake.maxAge`), et Stop la relance à
-    /// chaque fin de tour.
+    /// Watch timeout: 12 h. It stops on its own before that (`HookRewake.maxAge`), and Stop restarts it at
+    /// the end of every turn.
     public static let rewakeTimeout = 43_200
-    /// Ligne montrée dans le terminal quand la veille réveille la session, dans la langue de l'app à l'installation.
-    public static var rewakeSummary: String { L("Message reçu par Agent Companion") }
-    /// Début du rappel que lit le modèle au réveil. Sans lui, Claude Code présente la sortie comme une « erreur
-    /// bloquante d'un hook Stop » (constaté le 2026-11-26), ce qui n'est pas ce qui se passe.
+    /// Line shown in the terminal when the watch wakes the session, in the app's language at install time.
+    public static var rewakeSummary: String { L("Message received by Agent Companion") }
+    /// Start of the reminder the model reads on wake-up. Without it, Claude Code presents the output as a "blocking
+    /// error from a Stop hook" (seen on 2026-11-26), which is not what is happening.
     public static let rewakeMessage = "Agent Companion a reçu un message pour cette session pendant qu'elle attendait :"
 
-    /// PostToolUse n'est pas posé : il lancerait `agco` après chaque outil de chaque session, pour seulement
-    /// effacer une attente que le registre efface déjà (il repasse à `busy` après la permission, et
-    /// `HookOverlay` laisse alors tomber l'attente du hook). `agco hook PostToolUse` reste accepté si on l'ajoute
-    /// à la main.
+    /// PostToolUse is not installed: it would run `agco` after every tool of every session, only to
+    /// clear a wait the registry already clears (it goes back to `busy` after the permission, and
+    /// `HookOverlay` then drops the hook's wait). `agco hook PostToolUse` is still accepted if added
+    /// by hand.
     public static let specs: [Spec] = [
         Spec(event: "SessionStart", matcher: nil, async: true, timeout: 5),
         Spec(event: "UserPromptSubmit", matcher: nil, async: false, timeout: 3),
@@ -50,14 +50,14 @@ public enum HookInstaller {
         Spec(event: "Notification", matcher: "permission_prompt|idle_prompt|elicitation_dialog", async: true, timeout: 5),
         Spec(event: "Stop", matcher: nil, async: true, timeout: 5),
         Spec(event: "StopFailure", matcher: nil, async: true, timeout: 5),
-        // Veille d'une session inactive : armée au démarrage, relancée à chaque fin de tour (une par processus).
+        // Watch for an idle session: armed at startup, restarted at the end of every turn (one per process).
         Spec(event: "SessionStart", matcher: nil, async: false, timeout: rewakeTimeout, arg: "rewake", rewake: true),
         Spec(event: "Stop", matcher: nil, async: false, timeout: rewakeTimeout, arg: "rewake", rewake: true),
     ]
 
     public static func command(agco: String, event: String) -> String { "\(shellQuoted(agco)) hook \(event)" }
 
-    /// Une commande `agco hook <événement>` posée par nous, quel que soit le chemin d'`agco`.
+    /// An `agco hook <event>` command installed by us, whatever the path of `agco`.
     public static func isOurs(_ command: String?, event: String) -> Bool {
         guard let c = command?.trimmingCharacters(in: .whitespaces), c.hasSuffix(" hook \(event)") else { return false }
         let exe = String(c.dropLast(" hook \(event)".count)).trimmingCharacters(in: CharacterSet(charactersIn: "' "))
@@ -80,13 +80,13 @@ public enum HookInstaller {
         return e
     }
 
-    /// Une veille déjà posée a-t-elle les réglages d'aujourd'hui ? Sinon elle est réécrite (ajout de `rewakeMessage`
-    /// le 2026-11-26). Le résumé n'est pas comparé : il suit la langue de l'app au moment de l'installation.
+    /// Does an already installed watch have today's settings? Otherwise it is rewritten (`rewakeMessage` added
+    /// on 2026-11-26). The summary is not compared: it follows the app's language at install time.
     static func sameWatch(_ x: [String: Any], _ s: Spec) -> Bool {
         x["asyncRewake"] as? Bool == true && x["timeout"] as? Int == s.timeout && x["rewakeMessage"] as? String == rewakeMessage
     }
 
-    /// Le bloc seul, tel qu'il serait ajouté à un `settings.json` vide.
+    /// The block alone, as it would be added to an empty `settings.json`.
     public static func block(agco: String) -> [String: Any] {
         var h: [String: Any] = [:]
         for s in specs {
@@ -97,8 +97,8 @@ public enum HookInstaller {
         return ["hooks": h]
     }
 
-    /// Fusionne le bloc dans `settings` (fonction pure). Les autres clés et les hooks de l'utilisateur sont
-    /// gardés tels quels.
+    /// Merges the block into `settings` (pure function). Other keys and the user's hooks are
+    /// kept as they are.
     public static func merge(_ settings: [String: Any], agco: String) -> (settings: [String: Any], changes: [Change]) {
         var o = settings
         var hooks = (o["hooks"] as? [String: Any]) ?? [:]
@@ -133,8 +133,8 @@ public enum HookInstaller {
         return (o, changes)
     }
 
-    /// Hooks d'Agent Companion qui manquent dans ce profil, par leur nom montré (`Spec.label`, l'événement pour
-    /// les hooks ordinaires). Vide : tout est installé.
+    /// Agent Companion hooks missing from this profile, by displayed name (`Spec.label`, the event for
+    /// ordinary hooks). Empty: everything is installed.
     public static func missing(configDir: String) -> [String] {
         let url = URL(fileURLWithPath: configDir).appendingPathComponent("settings.json")
         let hooks = (ToolsReader.json(url)?["hooks"] as? [String: Any]) ?? [:]
@@ -148,9 +148,9 @@ public enum HookInstaller {
     public struct Preview: Codable, Sendable {
         public var configDir: String
         public var changes: [Change]
-        /// Bloc à fusionner, en JSON lisible (ce que `--dry-run` affiche).
+        /// Block to merge, as readable JSON (what `--dry-run` prints).
         public var block: String
-        /// Empreinte du `settings.json` lu : l'écriture est refusée s'il a changé entre-temps.
+        /// Fingerprint of the `settings.json` read: writing is refused if it changed in the meantime.
         public var fingerprint: String?
         public var upToDate: Bool { changes.allSatisfy { $0.status == .present } }
     }
@@ -167,7 +167,7 @@ public enum HookInstaller {
         return Preview(configDir: configDir, changes: changes, block: pretty(block(agco: agco)), fingerprint: fp)
     }
 
-    /// Écrit la fusion. `expected` : l'empreinte rendue par l'aperçu.
+    /// Writes the merge. `expected`: the fingerprint returned by the preview.
     @discardableResult
     public static func install(configDir: String, agco: String, expected: String?) throws -> [Change] {
         let (url, current) = try HookEditor.load(configDir, expected: expected)

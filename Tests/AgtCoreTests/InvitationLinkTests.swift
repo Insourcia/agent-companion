@@ -14,6 +14,15 @@ import Testing
         #expect(!l.url.contains("+"))
     }
 
+    /// Links keep the French path so earlier versions open them; the English `join` path is read as well.
+    @Test func bothPathsAreAccepted() throws {
+        let l = InvitationLink(server: "https://equipe.acme.ts.net", invitation: "i_a1", code: code, email: "v@acme.fr")
+        #expect(l.url.hasPrefix("agentcompanion://rejoindre?"))
+        let english = l.url.replacingOccurrences(of: "agentcompanion://rejoindre?", with: "agentcompanion://join?")
+        #expect(InvitationLink(text: english) == l)
+        #expect(InvitationLink(text: l.url.replacingOccurrences(of: "://rejoindre?", with: "://JOIN?")) == l)
+    }
+
     @Test func foundInsideAMessage() throws {
         let l = InvitationLink(server: "https://equipe.acme.ts.net", invitation: "i_a1", code: code, email: "v@acme.fr")
         let msg = "Salut ! Voici le lien : \(l.url)\nÀ tout'"
@@ -26,7 +35,7 @@ import Testing
         #expect(InvitationLink(text: "agentcompanion://rejoindre?serveur=https://x.ts.net&invitation=i_1&email=a@b.fr") == nil)
         #expect(InvitationLink(text: "agentcompanion://rejoindre?serveur=https://x.ts.net&invitation=i_1&code=ABC&email=a@b.fr") == nil)
         #expect(InvitationLink(text: "agentcompanion://autre?serveur=https://x.ts.net&invitation=i_1&code=\(code)&email=a@b.fr") == nil)
-        // http:// n'est admis que pour cette machine
+        // http:// is allowed only for this machine
         #expect(InvitationLink(text: "agentcompanion://rejoindre?serveur=http://evil.example&invitation=i_1&code=\(code)&email=a@b.fr") == nil)
         #expect(InvitationLink(text: "agentcompanion://rejoindre?serveur=https://x.ts.net&invitation=i/../1&code=\(code)&email=a@b.fr") == nil)
     }

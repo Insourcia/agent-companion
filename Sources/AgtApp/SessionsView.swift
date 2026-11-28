@@ -1,22 +1,22 @@
 import AgtCore
 import SwiftUI
 
-/// Sessions › liste (document UX §4.1) : tableau dense et triable, sous-agents repliés sous leur mère.
+/// Sessions › list (UX document §4.1): dense, sortable table, subagents collapsed under their parent.
 struct SessionsList: View {
     @Environment(\.theme) private var theme
     @EnvironmentObject var model: AppModel
     @AppStorage("density") private var density = "compacte"
     @SceneStorage("sessionColumns") private var columns = TableColumnCustomization<ListRow>()
     @State private var sortOrder = [KeyPathComparator(\ListRow.lastActivity, order: .reverse)]
-    /// Tri choisi pendant la recherche : il s'applique aussi aux sessions trouvées par leur contenu, qui sinon
-    /// restent dans l'ordre de pertinence.
+    /// Sort chosen during the search: it also applies to sessions found by content, which otherwise
+    /// stay in relevance order.
     @State private var searchSorted = false
     @FocusState private var filterFocused: Bool
 
     var rowHeight: CGFloat { density == "confortable" ? 44 : 28 }
 
-    /// Recherche : celles trouvées par leur nom d'abord, triées comme la liste ; celles trouvées par leur contenu
-    /// ensuite, par pertinence tant qu'aucun tri n'a été choisi pendant la recherche.
+    /// Search: those found by name first, sorted like the list; those found by content
+    /// next, by relevance as long as no sort has been chosen during the search.
     var sortedRows: [ListRow] {
         let rows = model.rows
         guard model.isSearching else { return rows.sorted(using: sortOrder) }
@@ -31,9 +31,9 @@ struct SessionsList: View {
             filterBar(rows)
             if model.sessions.isEmpty {
                 emptyList
-            } else if model.isSearching && model.searchLayout == .modele && model.searchKind.includesContent {
+            } else if model.isSearching && model.searchLayout == .model && model.searchKind.includesContent {
                 ModelSearchList()
-            } else if model.isSearching && model.searchLayout == .extraits && model.searchKind.includesContent {
+            } else if model.isSearching && model.searchLayout == .excerpts && model.searchKind.includesContent {
                 ExcerptsList(rows: rows)
             } else if model.isSearching && rows.isEmpty {
                 SearchEmptyState()
@@ -56,9 +56,9 @@ struct SessionsList: View {
         .onChange(of: model.searchIncludeArchived) { _, _ in model.runSearch() }
         .onChange(of: model.searchLayout) { _, _ in model.runSearch() }
         .onChange(of: model.scopedProfile) { _, _ in if model.isSearching { model.runSearch() } }
-        // Les sessions trouvées par leur contenu arrivent après la frappe : sans session choisie, la première.
+        // Sessions found by content arrive after typing: with no session selected, the first one.
         .onChange(of: model.contentMatches?.query) { _, _ in if model.isSearching { followFilter() } }
-        // Filtre d'état changé, ou session passée dans un autre état : la fiche ne montre pas une ligne absente.
+        // State filter changed, or session moved to another state: the detail pane does not show a missing row.
         .onChange(of: Set(model.rows.map(\.id))) { _, visible in dropHidden(visible) }
         .onChange(of: sortOrder) { _, _ in if model.isSearching { searchSorted = true } }
         .task { try? await Task.sleep(for: .milliseconds(120)); filterFocused = true }
@@ -70,35 +70,35 @@ struct SessionsList: View {
             HStack(spacing: 8) {
                 HStack(spacing: 8) {
                     Image(systemName: "magnifyingglass").foregroundStyle(theme.muted).accessibilityHidden(true)
-                    TextField("Chercher dans les noms, projets et contenus…", text: $model.filterText)
+                    TextField("Search names, projects and content…", text: $model.filterText)
                         .textFieldStyle(.plain)
                         .font(Typo.body)
                         .foregroundStyle(theme.text)
                         .focused($filterFocused)
-                        .accessibilityLabel("Chercher dans les sessions")
-                        // Échap arrête d'abord une recherche par le modèle en cours, puis efface le champ.
+                        .accessibilityLabel("Search sessions")
+                        // Escape first stops a running model search, then clears the field.
                         .onExitCommand { if model.modelRunning { model.stopModelSearch() } else { model.filterText = "" } }
                         .onKeyPress(.downArrow) { moveSelection(1); return .handled }
                         .onKeyPress(.upArrow) { moveSelection(-1); return .handled }
                         .onSubmit {
-                            // Présentation Modèle : Entrée pose la question, au lieu d'ouvrir la session choisie.
-                            if model.searchLayout == .modele && model.searchKind.includesContent { model.runModelSearch(); return }
+                            // Model presentation: Return asks the question, instead of opening the selected session.
+                            if model.searchLayout == .model && model.searchKind.includesContent { model.runModelSearch(); return }
                             followFilter()
                             model.primaryAction(model.selection)
                         }
                         .onChange(of: model.filterText) { _, t in if !t.isEmpty { followFilter() } }
                     if !model.filterText.isEmpty {
                         Button { model.filterText = "" } label: { Image(systemName: "xmark.circle.fill") }
-                            .buttonStyle(.plain).foregroundStyle(theme.muted).accessibilityLabel("Effacer la recherche")
-                            .help("Effacer la recherche (Échap)")
+                            .buttonStyle(.plain).foregroundStyle(theme.muted).accessibilityLabel("Clear search")
+                            .help("Clear search (Esc)")
                     }
                 }
                 .padding(.horizontal, 8).padding(.vertical, 5)
                 .background(RoundedRectangle(cornerRadius: 6).fill(theme.panel))
-                // Portée par profil : à côté du champ, parce qu'elle vaut pour la liste comme pour la recherche.
+                // Per-profile scope: next to the field, because it applies to the list as well as to the search.
                 if model.multiProfile { ProfileScopePicker() }
             }
-            // Zones repliées : le bouton qui les rouvre se met au bord de la liste, qui ne se replie jamais.
+            // Collapsed panes: the button that reopens them sits at the edge of the list, which never collapses.
             .modifier(ReopenPaneButtons())
             if model.isSearching {
                 SearchFilterBar(rows: rows)
@@ -109,8 +109,8 @@ struct SessionsList: View {
         .padding(10)
     }
 
-    /// État, épingle et actions sur la liste. Liste étroite (voir `SearchFilterBar`) : les actions passent sous l'état,
-    /// puis l'état devient un menu, au lieu de déborder de la liste des deux côtés.
+    /// State, pin and list actions. Narrow list (see `SearchFilterBar`): the actions move below the state,
+    /// then the state becomes a menu, instead of overflowing the list on both sides.
     var stateBar: some View {
         ViewThatFits(in: .horizontal) {
             HStack(spacing: 8) { scopePicker.pickerStyle(.segmented); pinnedToggle; Spacer(minLength: 8); listActions }
@@ -127,63 +127,63 @@ struct SessionsList: View {
     }
 
     var scopePicker: some View {
-        Picker("État", selection: $model.scope) {
-            Text("Vivantes \(model.count(.live))").tag(SessionFilter.Scope.live)
-            Text("Endormies \(model.count(.asleep))").tag(SessionFilter.Scope.asleep)
-            Text("Archivées \(model.count(.archived))").tag(SessionFilter.Scope.archived)
-            Text("Toutes \(model.count(.all))").tag(SessionFilter.Scope.all)
+        Picker("State", selection: $model.scope) {
+            Text("Live \(model.count(.live))").tag(SessionFilter.Scope.live)
+            Text("Asleep \(model.count(.asleep))").tag(SessionFilter.Scope.asleep)
+            Text("Archived \(model.count(.archived))").tag(SessionFilter.Scope.archived)
+            Text("All \(model.count(.all))").tag(SessionFilter.Scope.all)
         }
         .labelsHidden()
         .fixedSize()
-        .help("État des sessions affichées. Un texte tapé cherche dans tous les états.")
+        .help("State of the sessions shown. Typed text searches every state.")
     }
 
     var pinnedToggle: some View {
-        Toggle(isOn: $model.pinnedOnly) { Label("Épinglées", systemImage: "pin") }
+        Toggle(isOn: $model.pinnedOnly) { Label("Pinned", systemImage: "pin") }
             .toggleStyle(.button)
-            .accessibilityLabel("Épinglées seulement")
+            .accessibilityLabel("Pinned only")
     }
 
-    /// Actions sur la liste : ici plutôt que dans la barre d'outils, au milieu des boutons de zones.
+    /// List actions: here rather than in the toolbar, among the pane buttons.
     @ViewBuilder var listActions: some View {
         Button { model.duplicatesScope = []; model.showDuplicates = true } label: {
-            Label("Doublons", systemImage: "square.on.square")
+            Label("Duplicates", systemImage: "square.on.square")
         }
         .themedButton()
-        .help(model.llmConfigured ? "Chercher les sujets éclatés sur plusieurs sessions" : "Chercher les doublons : aucun fournisseur LLM réglé")
+        .help(model.llmConfigured ? "Find topics split across several sessions" : "Find duplicates: no LLM provider set up")
         .disabled(!model.daemonConnected)
         let idle = model.liveIdleCandidates.count
         if idle > 0 {
-            Button("Endormir les inactives (\(idle))") { model.sleepIdle() }
+            Button("Sleep idle ones (\(idle))") { model.sleepIdle() }
                 .themedButton()
-                .help("Sessions vivantes au repos depuis plus que le seuil d'hibernation, hors épinglées")
+                .help("Live sessions idle for longer than the hibernation threshold, except pinned ones")
         }
     }
 
     @ViewBuilder var emptyList: some View {
         if let i = model.status?.ingest, i.running {
-            EmptyState(symbol: "tray.and.arrow.down", title: "Indexation en cours",
-                       message: "\(i.files_done) transcripts sur \(i.files_total) lus. La liste se remplit au fil de l'eau.") {
+            EmptyState(symbol: "tray.and.arrow.down", title: "Indexing",
+                       message: "\(i.files_done) of \(i.files_total) transcripts read. The list fills in as it goes.") {
                 ProgressView(value: Double(i.files_done), total: Double(max(i.files_total, 1))).frame(width: 240)
             }
         } else if !model.daemonConnected && model.openDB() == nil {
-            EmptyState(symbol: "bolt.horizontal.circle", title: "Le démon ne répond pas",
-                       message: "Aucune donnée indexée pour l'instant. Le démon lit les transcripts de Claude Code dès qu'il tourne.") {
-                Button("Relancer le démon") { model.restartDaemon() }.themedButton(primary: true)
+            EmptyState(symbol: "bolt.horizontal.circle", title: "The daemon is not responding",
+                       message: "No indexed data yet. The daemon reads Claude Code transcripts as soon as it runs.") {
+                Button("Restart the daemon") { model.restartDaemon() }.themedButton(primary: true)
             }
         } else {
-            EmptyState(symbol: "rectangle.stack", title: "Aucune session",
-                       message: "Aucun transcript de Claude Code trouvé dans les profils activés. Réglages › Profils pour en activer d'autres.") {
-                SettingsLink { Text("Ouvrir les réglages") }.themedButton()
+            EmptyState(symbol: "rectangle.stack", title: "No sessions",
+                       message: "No Claude Code transcript found in the enabled profiles. Settings › Profiles to enable others.") {
+                SettingsLink { Text("Open settings") }.themedButton()
             }
         }
     }
 
     func table(_ rows: [ListRow]) -> some View {
         Table(of: ListRow.self, selection: $model.selection, sortOrder: $sortOrder, columnCustomization: $columns) {
-            TableColumn("État") { (r: ListRow) in
+            TableColumn("State") { (r: ListRow) in
                 if r.isSubagent {
-                    Image(systemName: "arrow.turn.down.right").cellForeground().accessibilityLabel("Sous-agent")
+                    Image(systemName: "arrow.turn.down.right").cellForeground().accessibilityLabel("Subagent")
                 } else {
                     SessionStateIcon(state: r.session.state, lastMessageAt: r.session.lastMessageAt, waitingFor: r.session.waitingFor, statusSince: r.session.statusSince)
                 }
@@ -192,19 +192,19 @@ struct SessionsList: View {
             .customizationID("etat")
             .disabledCustomizationBehavior(.visibility)
 
-            TableColumn("Titre", value: \ListRow.title) { (r: ListRow) in
+            TableColumn("Title", value: \ListRow.title) { (r: ListRow) in
                 titleCell(r)
             }
             .width(min: 200, ideal: 280)
             .customizationID("titre")
             .disabledCustomizationBehavior(.visibility)
 
-            TableColumn("Modèle", value: \ListRow.model) { (r: ListRow) in ModelChip(model: r.model) }
+            TableColumn("Model", value: \ListRow.model) { (r: ListRow) in ModelChip(model: r.model) }
                 .width(min: 50, ideal: 70)
                 .customizationID("modele")
 
-            TableColumn("Dernière activité", value: \ListRow.lastActivity) { (r: ListRow) in
-                // Une session qui attend dit depuis quand : c'est ce temps-là qui compte, pas celui du dernier message.
+            TableColumn("Last activity", value: \ListRow.lastActivity) { (r: ListRow) in
+                // A waiting session says since when: that is the time that matters, not that of the last message.
                 if !r.isSubagent, r.session.state.isLive, r.session.isWaiting {
                     Text(Waiting.short(since: r.session.statusSince)).font(Typo.numbers.weight(.medium)).cellForeground(tone: .warn).lineLimit(1)
                         .help(Waiting.label(r.session.waitingFor ?? "", since: r.session.statusSince))
@@ -215,7 +215,7 @@ struct SessionsList: View {
             .width(min: 90, ideal: 120)
             .customizationID("activite")
 
-            TableColumn("Projet", value: \ListRow.project) { (r: ListRow) in
+            TableColumn("Project", value: \ListRow.project) { (r: ListRow) in
                 Text(r.project).font(Typo.secondary).cellForeground().lineLimit(1)
                     .help(r.session.project ?? "")
             }
@@ -228,14 +228,14 @@ struct SessionsList: View {
             .width(min: 50, ideal: 70)
             .customizationID("messages")
 
-            TableColumn("Mémoire", value: \ListRow.ram) { (r: ListRow) in
+            TableColumn("Memory", value: \ListRow.ram) { (r: ListRow) in
                 Text(r.ram > 0 ? Format.bytes(r.ram) : "").font(Typo.mono).cellForeground()
                     .frame(maxWidth: .infinity, alignment: .trailing)
             }
             .width(min: 60, ideal: 80)
             .customizationID("ram")
 
-            TableColumn("Profils") { (r: ListRow) in
+            TableColumn("Profiles") { (r: ListRow) in
                 if !r.isSubagent { ProfileBadges(profiles: r.session.profiles) }
             }
             .width(min: 60, ideal: 120)
@@ -259,7 +259,7 @@ struct SessionsList: View {
             model.primaryAction(ids)
         }
         .onKeyPress(.return) { model.primaryAction(model.selection); return .handled }
-        // ⌘C sur la liste : commande de reprise (dans les champs de texte, ⌘C reste le copier habituel).
+        // ⌘C on the list: resume command (in text fields, ⌘C stays the usual copy).
         .onCopyCommand {
             if let s = model.selectedSessions.first, model.selectedSessions.count == 1, s.state.isResumable { model.copyResumeCommand(s) }
             return []
@@ -267,8 +267,8 @@ struct SessionsList: View {
         .accessibilityLabel("Sessions")
     }
 
-    /// La sélection suit le filtre : une session masquée par le texte tapé ne reste pas affichée dans la fiche
-    /// (ni visée par Entrée) ; la première ligne visible la remplace.
+    /// The selection follows the filter: a session hidden by the typed text does not stay shown in the detail pane
+    /// (nor targeted by Return); the first visible row replaces it.
     func followFilter() {
         let visible = Set(sortedRows.map(\.id))
         let kept = model.selection.filter { visible.contains(String($0.split(separator: "/").first ?? "")) }
@@ -276,9 +276,9 @@ struct SessionsList: View {
         else if kept.count != model.selection.count { model.selection = kept }
     }
 
-    /// Hors recherche, une session sortie de la liste quitte la sélection sans qu'une autre la remplace : la fiche
-    /// d'une session qu'aucune ligne ne montre en surbrillance laissait croire qu'elle était choisie (capture du 25/11,
-    /// filtre « Live » et fiche d'une session arrêtée). Liste encore vide au chargement : rien n'est retiré.
+    /// Outside a search, a session that leaves the list leaves the selection without another one replacing it: the
+    /// detail pane of a session no row highlights suggested it was selected (25/11 screenshot,
+    /// "Live" filter and detail pane of a stopped session). List still empty while loading: nothing is removed.
     func dropHidden(_ visible: Set<String>) {
         guard !model.sessions.isEmpty, !model.selection.isEmpty else { return }
         if model.isSearching { followFilter(); return }
@@ -289,7 +289,7 @@ struct SessionsList: View {
     func titleCell(_ r: ListRow) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             titleLine(r)
-            // Recherche : le meilleur message trouvé, termes en gras, et combien d'autres.
+            // Search: the best message found, terms in bold, and how many others.
             if !r.isSubagent, let m = r.match {
                 HStack(alignment: .firstTextBaseline, spacing: 6) {
                     SearchText.bolded(m.snippet).font(Typo.secondary).cellForeground().lineLimit(1)
@@ -307,7 +307,7 @@ struct SessionsList: View {
         HStack(spacing: 6) {
             if r.isSubagent {
                 Chip(text: r.subagent?.type ?? "agent")
-                // Description donnée au lancement quand elle est connue, sinon l'identifiant de l'agent.
+                // Description given at launch when known, otherwise the agent identifier.
                 if let d = r.subagent?.description {
                     Text(d).font(Typo.body).cellForeground(primary: true).lineLimit(1)
                 } else {
@@ -315,7 +315,7 @@ struct SessionsList: View {
                 }
             } else {
                 if let p = OwnerPrefix.split(r.title) {
-                    // Le préfixe de propriétaire reste dans le nom, en retrait : les noms se lisent par leur sujet.
+                    // The owner prefix stays in the name, dimmed: names read by their subject.
                     HStack(spacing: 0) {
                         Text(p.prefix).font(Typo.body).cellForeground(faint: true).fixedSize()
                         Text(p.rest).font(Typo.body).cellForeground(primary: true)
@@ -325,39 +325,39 @@ struct SessionsList: View {
                     Text(r.title).font(Typo.body).cellForeground(primary: true).lineLimit(1)
                 }
                 if let n = r.children?.count, n > 0 {
-                    Text("(\(n))").font(Typo.mono).cellForeground(faint: true).help(n > 1 ? "\(n) sous-agents" : "1 sous-agent")
+                    Text("(\(n))").font(Typo.mono).cellForeground(faint: true).help(n > 1 ? "\(n) subagents" : "1 subagent")
                 }
-                if r.session.pinned { Image(systemName: "pin.fill").font(.system(size: 9)).cellForeground().accessibilityLabel("épinglée") }
-                // Hooks de Claude Code : tour fini pas encore vu.
+                if r.session.pinned { Image(systemName: "pin.fill").font(.system(size: 9)).cellForeground().accessibilityLabel("pinned") }
+                // Claude Code hooks: finished turn not yet seen.
                 if r.session.isUnread {
                     Circle().fill(Color.accentColor).frame(width: 7, height: 7)
-                        .help("Tour fini, onglet pas encore revu").accessibilityLabel("non lue")
+                        .help("Turn finished, tab not seen yet").accessibilityLabel("unread")
                 }
             }
         }
     }
 
-    /// Lecture VoiceOver d'une ligne : titre, état, projet, dernière activité, RAM.
+    /// VoiceOver reading of a row: title, state, project, last activity, RAM.
     func rowLabel(_ r: ListRow) -> String {
         if let a = r.subagent {
-            return "Sous-agent \(a.type ?? "")\(a.description.map { ", \($0)" } ?? ""), \(a.messageCount) messages, modèle \(a.model ?? "inconnu")"
+            return L(format: "Subagent %@%@, %lld messages, model %@", a.type ?? "", a.description.map { ", \($0)" } ?? "", a.messageCount, a.model ?? L("unknown"))
         }
         let s = r.session
         var parts = [s.title, SessionStateIcon.label(s.state, lastMessageAt: s.lastMessageAt)]
-        if let p = s.project { parts.append(L(format: "projet %@", (p as NSString).lastPathComponent)) }
-        parts.append(L(format: "dernière activité %@", Format.ago(s.lastMessageAt)))
-        if let ram = s.rssBytes, ram > 0 { parts.append(L(format: "mémoire %@", Format.bytes(ram))) }
-        if s.pinned { parts.append(L("épinglée")) }
-        if s.isUnread { parts.append(L("non lue")) }
-        if let n = r.children?.count, n > 0 { parts.append(n > 1 ? L(format: "%lld sous-agents", n) : L("1 sous-agent")) }
+        if let p = s.project { parts.append(L(format: "project %@", (p as NSString).lastPathComponent)) }
+        parts.append(L(format: "last activity %@", Format.ago(s.lastMessageAt)))
+        if let ram = s.rssBytes, ram > 0 { parts.append(L(format: "memory %@", Format.bytes(ram))) }
+        if s.pinned { parts.append(L("pinned")) }
+        if s.isUnread { parts.append(L("unread")) }
+        if let n = r.children?.count, n > 0 { parts.append(n > 1 ? L(format: "%lld subagents", n) : L("1 subagent")) }
         if let m = r.match {
-            parts.append(m.count == 1 ? L("1 message trouvé") : L(format: "%lld messages trouvés", m.count))
+            parts.append(m.count == 1 ? L("1 message found") : L(format: "%lld messages found", m.count))
             parts.append(SearchText.plain(m.snippet))
         }
         return parts.joined(separator: ", ")
     }
 
-    /// ↑↓ depuis le champ de filtre : déplace la sélection sans quitter le champ (P1).
+    /// ↑↓ from the filter field: moves the selection without leaving the field (P1).
     func moveSelection(_ delta: Int) {
         let ids = sortedRows.map(\.id)
         guard !ids.isEmpty else { return }
@@ -367,9 +367,9 @@ struct SessionsList: View {
     }
 }
 
-/// Sessions bloquées sur toi (permission, question), au-dessus du filtre : le geste qui débloque une session passe
-/// avant la liste. Une ligne par session, la plus ancienne attente d'abord ; un clic montre sa fiche, le bouton
-/// amène son onglet.
+/// Sessions blocked on you (permission, question), above the filter: the action that unblocks a session comes
+/// before the list. One row per session, longest wait first; a click shows its detail pane, the button
+/// brings up its tab.
 struct WaitingStrip: View {
     @Environment(\.theme) private var theme
     @EnvironmentObject var model: AppModel
@@ -380,16 +380,16 @@ struct WaitingStrip: View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: 6) {
                 Image(systemName: "hand.raised.fill").foregroundStyle(theme.warn).accessibilityHidden(true)
-                Text(sessions.count == 1 ? "1 session attend ta réponse" : "\(sessions.count) sessions attendent ta réponse")
+                Text(sessions.count == 1 ? "1 session is waiting for your reply" : "\(sessions.count) sessions are waiting for your reply")
                     .font(Typo.body.weight(.semibold)).foregroundStyle(theme.text)
                     .accessibilityAddTraits(.isHeader)
                 Spacer()
-                Text("⇧⌘J : la suivante").font(Typo.secondary).foregroundStyle(theme.muted)
-                    .help("Session › Session suivante qui attend")
+                Text("⇧⌘J: next one").font(Typo.secondary).foregroundStyle(theme.muted)
+                    .help("Session › Next waiting session")
             }
             ForEach(sessions.prefix(Self.shown)) { s in
                 HStack(spacing: 10) {
-                    Button { model.selection = [s.id]; model.detailTab = .fiche } label: {
+                    Button { model.selection = [s.id]; model.detailTab = .card } label: {
                         HStack(spacing: 8) {
                             Text(s.title).font(Typo.body).foregroundStyle(theme.text).lineLimit(1)
                             Text(Waiting.label(s.waitingFor ?? "", since: s.statusSince)).font(Typo.secondary)
@@ -399,15 +399,15 @@ struct WaitingStrip: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .help("Montrer sa fiche")
-                    Button { model.open(s) } label: { ActionLabel(title: "Aller à l'onglet", symbol: "arrow.up.forward.app") }
+                    .help("Show its overview")
+                    Button { model.open(s) } label: { ActionLabel(title: "Go to tab", symbol: "arrow.up.forward.app") }
                         .themedButton(primary: s.id == sessions.first?.id)
                         .disabled(!model.daemonConnected)
                 }
                 .accessibilityElement(children: .combine)
             }
             if sessions.count > Self.shown {
-                Text("et \(sessions.count - Self.shown) autres, signalées par une main dans la liste")
+                Text("and \(sessions.count - Self.shown) more, marked with a hand in the list")
                     .font(Typo.secondary).foregroundStyle(theme.muted)
             }
         }
@@ -419,7 +419,7 @@ struct WaitingStrip: View {
     }
 }
 
-/// Menu contextuel d'une ou plusieurs lignes : les actions de la fiche (§4.2), plus Copier l'ID et le Finder.
+/// Context menu for one or more rows: the detail pane actions (§4.2), plus Copy ID and Finder.
 struct SessionMenu: View {
     @EnvironmentObject var model: AppModel
     let ids: Set<String>
@@ -432,66 +432,66 @@ struct SessionMenu: View {
     var body: some View {
         let l = list
         if l.count == 1, let s = l.first {
-            if s.state.isLive { Button("Aller à l'onglet") { model.open(s) } }
-            if s.state == .endormie { Button("Réveiller") { model.wake([s]) } }
-            if s.state == .arretee { Button("Reprendre dans un nouvel onglet") { model.open(s) } }
-            if s.state.isLive { Button("Endormir") { model.sleep([s]) } }
-            Button(s.pinned ? "Retirer l'épingle" : "Épingler") { model.setPinned([s], !s.pinned) }
-            if s.state.isResumable { Button("Copier la commande de reprise") { model.copyResumeCommand(s) } }
-            Button("Demander à cette session…") { model.askSession(s) }.disabled(s.state == .archivee)
+            if s.state.isLive { Button("Go to tab") { model.open(s) } }
+            if s.state == .asleep { Button("Wake") { model.wake([s]) } }
+            if s.state == .stopped { Button("Resume in a new tab") { model.open(s) } }
+            if s.state.isLive { Button("Sleep") { model.sleep([s]) } }
+            Button(s.pinned ? "Unpin" : "Pin") { model.setPinned([s], !s.pinned) }
+            if s.state.isResumable { Button("Copy resume command") { model.copyResumeCommand(s) } }
+            Button("Ask this session…") { model.askSession(s) }.disabled(s.state == .archived)
             autoReplyMenu(s)
             if model.teamEnabled {
                 let discreet = model.teamDiscreet.contains(s.id)
                 Button { model.setDiscreet(s, !discreet) } label: {
-                    if discreet { Label("Discrète pour l'équipe", systemImage: "checkmark") } else { Text("Discrète pour l'équipe") }
+                    if discreet { Label("Hidden from the team", systemImage: "checkmark") } else { Text("Hidden from the team") }
                 }
-                .disabled(s.state == .archivee)
+                .disabled(s.state == .archived)
             }
             Divider()
             moveMenu(l)
-            Button("Copier l'ID") {
+            Button("Copy ID") {
                 NSPasteboard.general.clearContents(); NSPasteboard.general.setString(s.id, forType: .string)
             }
-            if s.state != .archivee { Button("Afficher le transcript dans le Finder") { model.revealTranscript(s) } }
+            if s.state != .archived { Button("Show transcript in Finder") { model.revealTranscript(s) } }
             Divider()
-            Button("Supprimer…", role: .destructive) { model.confirmDelete = [s.id] }.disabled(s.state.isLive)
+            Button("Delete…", role: .destructive) { model.confirmDelete = [s.id] }.disabled(s.state.isLive)
         } else if !l.isEmpty {
-            Button("Endormir (\(l.filter { $0.state.isLive }.count))") { model.sleep(l) }
-            Button("Réveiller (\(l.filter { $0.state == .endormie }.count))") { model.wake(l) }
-            Button("Épingler") { model.setPinned(l, true) }
-            Button("Retirer l'épingle") { model.setPinned(l, false) }
+            Button("Sleep (\(l.filter { $0.state.isLive }.count))") { model.sleep(l) }
+            Button("Wake (\(l.filter { $0.state == .asleep }.count))") { model.wake(l) }
+            Button("Pin") { model.setPinned(l, true) }
+            Button("Unpin") { model.setPinned(l, false) }
             Divider()
-            Button("Ouvrir une salle…") { model.proposeRoom(l) }
+            Button("Open a room…") { model.proposeRoom(l) }
                 .disabled(l.filter { $0.state.isLive || $0.state.isResumable }.count < 2)
             Divider()
             moveMenu(l)
         }
     }
 
-    /// Réponses automatiques aux messages du bus reçus sur les fils de cette session.
+    /// Automatic replies to bus messages received on this session's threads.
     @ViewBuilder func autoReplyMenu(_ s: SessionSummary) -> some View {
         let current = model.busAutoModes[s.id] ?? .off
-        Menu("Réponses du bus") {
+        Menu("Bus replies") {
             ForEach(BusAutoReply.Mode.allCases, id: \.self) { m in
                 Button { model.setAutoReply(s, m) } label: {
                     if m == current { Label(Self.autoReplyLabel(m), systemImage: "checkmark") } else { Text(Self.autoReplyLabel(m)) }
                 }
             }
         }
-        .disabled(s.state == .archivee)
+        .disabled(s.state == .archived)
     }
 
     static func autoReplyLabel(_ m: BusAutoReply.Mode) -> String {
         switch m {
-        case .off: return "Désactivées"
-        case .draft: return "En brouillon, à relire"
-        case .direct: return "Directes (session de garde)…"
+        case .off: return L("Auto replies off")
+        case .draft: return L("As drafts, to review")
+        case .direct: return L("Direct (guard session)…")
         }
     }
 
     @ViewBuilder func moveMenu(_ l: [SessionSummary]) -> some View {
         if model.multiProfile {
-            Menu("Déplacer vers…") {
+            Menu("Move to…") {
                 ForEach(model.enabledProfiles, id: \.id) { p in
                     Button(p.displayLabel) { model.move(l, to: p) }
                 }
@@ -501,27 +501,27 @@ struct SessionMenu: View {
     }
 }
 
-/// Portée par profil de la liste des sessions : tous, ou un seul. Un choix unique plutôt qu'une bascule par profil :
-/// on clique le profil qu'on veut voir, et l'état se lit d'un coup d'œil. Au-delà de trois profils, un menu.
+/// Per-profile scope of the session list: all, or a single one. A single choice rather than a toggle per profile:
+/// you click the profile you want to see, and the state reads at a glance. Beyond three profiles, a menu.
 struct ProfileScopePicker: View {
     @EnvironmentObject var model: AppModel
 
     var body: some View {
         let labels = model.enabledProfiles.map(\.displayLabel)
         let compact = labels.count <= 3
-        let picker = Picker("Profil", selection: Binding(get: { model.scopedProfile }, set: { model.profileScope = $0 })) {
-            Text(compact ? "Tous" : "Tous les profils").tag(String?.none)
+        let picker = Picker("Profile", selection: Binding(get: { model.scopedProfile }, set: { model.profileScope = $0 })) {
+            Text(compact ? "All" : "All profiles").tag(String?.none)
             ForEach(labels, id: \.self) { Text(verbatim: $0).tag(String?.some($0)) }
         }
         .labelsHidden()
         .fixedSize()
-        .help("Profil dont les sessions sont affichées, recherche comprise")
+        .help("Profile whose sessions are shown, search included")
         if compact { picker.pickerStyle(.segmented) } else { picker.pickerStyle(.menu) }
     }
 }
 
-/// À droite du champ de recherche : rouvre la fiche repliée, et les infos session quand la fiche, qui porterait
-/// sinon leur bouton, est repliée aussi.
+/// Right of the search field: reopens the collapsed detail pane, and the session info when the detail pane, which
+/// would otherwise hold their button, is collapsed too.
 struct ReopenPaneButtons: ViewModifier {
     @EnvironmentObject var model: AppModel
 

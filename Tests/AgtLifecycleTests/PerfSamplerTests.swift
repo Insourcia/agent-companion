@@ -4,7 +4,7 @@ import Foundation
 import GRDB
 import Testing
 
-/// Relevé de la vue Performance : une ligne par minute, CPU tiré des écarts de temps cumulé.
+/// Performance view sampling: one row per minute, CPU derived from cumulative time deltas.
 @Suite struct PerfSamplerTests {
     let pool: DatabasePool
 
@@ -26,7 +26,7 @@ import Testing
     @Test func firstSampleHasNoCpuThenDeltaGivesPercentOfOneCore() throws {
         let p = PerfSampler()
         p.sample([session("a", cpu: 10_000)], skip: [], db: pool, now: 1_000_000)
-        // 30 s de CPU en 60 s : 50 % d'un cœur ; sous-processus 120 s en 60 s : 200 %.
+        // 30 s of CPU in 60 s: 50 % of one core; child processes 120 s in 60 s: 200 %.
         p.sample([session("a", cpu: 40_000, kidsCpu: 120_000)], skip: [], db: pool, now: 1_060_000)
         let r = try rows()
         #expect(r.count == 2)
@@ -50,7 +50,7 @@ import Testing
     @Test func aDropInChildrenTimeCountsAsZero() throws {
         let p = PerfSampler()
         p.sample([session("a", cpu: 0, kidsCpu: 90_000)], skip: [], db: pool, now: 1_000_000)
-        // Un sous-processus s'est terminé : le cumul baisse.
+        // A child process exited: the cumulative total goes down.
         p.sample([session("a", cpu: 6_000, kidsCpu: 20_000)], skip: [], db: pool, now: 1_060_000)
         let r = try rows()
         #expect((r[1]["children_cpu_pct"] as Double) == 0)

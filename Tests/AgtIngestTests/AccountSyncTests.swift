@@ -4,7 +4,7 @@ import Foundation
 import GRDB
 import Testing
 
-/// Compte Claude de chaque profil (schéma v8) : lu dans le fichier de compte, suivi quand un dossier en change.
+/// Claude account of each profile (schema v8): read from the account file, followed when a folder changes it.
 @Suite struct AccountSyncTests {
     func pool() throws -> DatabasePool {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("agco-account-\(UUID().uuidString)")
@@ -35,14 +35,14 @@ import Testing
         #expect(rows.map(\.accountUUID) == ["A", "A", "B"], "~/.claude et ~/.claude-1 : même compte")
         #expect(try db.read { try String.fetchOne($0, sql: "SELECT account_uuid FROM quota_readings") } == "A", "relevé antérieur rattaché au compte")
 
-        // `/login` sur un autre compte dans ~/.claude-1 : le profil suit, les anciens relevés gardent leur compte.
+        // `/login` on another account in ~/.claude-1: the profile follows, older readings keep their account.
         accounts["/p/.claude-1"] = .init(uuid: "C", email: "c@x")
         try db.write { try Ingester.syncAccounts($0, read: { accounts[$0] }) }
         let after = try db.read { try ProfileRow.fetchAll($0) }
         #expect(after[1].accountUUID == "C" && after[1].accountEmail == "c@x")
         #expect(try db.read { try String.fetchOne($0, sql: "SELECT account_uuid FROM quota_readings") } == "A")
 
-        // Fichier de compte illisible : rien ne change.
+        // Unreadable account file: nothing changes.
         accounts["/p/.claude-2"] = nil
         try db.write { try Ingester.syncAccounts($0, read: { accounts[$0] }) }
         #expect(try db.read { try ProfileRow.fetchAll($0) }[2].accountUUID == "B")

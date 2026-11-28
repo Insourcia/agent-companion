@@ -1,10 +1,10 @@
 import Foundation
 import GRDB
 
-/// Un dossier de configuration qui a vu plusieurs comptes Claude : l'utilisateur se déconnecte et se reconnecte
-/// au lieu de garder un dossier par compte. Il n'existe pas de connexion Anthropic qu'une app tierce puisse
-/// proposer ; la voie propre est un dossier par compte, connecté une fois par le `/login` de Claude Code
-/// (`profiles.add`). Chaque compte y garde sa connexion dans le trousseau.
+/// A configuration folder that has seen several Claude accounts: the user logs out and back in
+/// instead of keeping one folder per account. There is no Anthropic login a third-party app can
+/// offer; the clean way is one folder per account, logged in once through Claude Code's `/login`
+/// (`profiles.add`). Each account keeps its login in the keychain there.
 public struct AccountSwitch: Sendable, Hashable, Identifiable {
     public var profileID: Int64
     public var configDir: String
@@ -24,10 +24,10 @@ public struct AccountSwitch: Sendable, Hashable, Identifiable {
         self.otherUUID = otherUUID; self.otherEmail = otherEmail; self.otherLastSeen = otherLastSeen
     }
 
-    public var currentName: String { currentEmail ?? "compte \(currentUUID.prefix(8))" }
-    public var otherName: String { otherEmail ?? "un autre compte" }
+    public var currentName: String { currentEmail ?? L(format: "account %@", String(currentUUID.prefix(8))) }
+    public var otherName: String { otherEmail ?? L("another account") }
 
-    /// Note qu'un compte est connecté dans ce dossier. `last_seen` n'est réécrit qu'une fois par heure.
+    /// Records that an account is logged in in this folder. `last_seen` is only rewritten once an hour.
     public static func record(_ db: Database, profileID: Int64, account: ClaudeAccount, at: Int64) throws {
         try db.execute(sql: """
             INSERT INTO profile_accounts(profile_id, account_uuid, email, first_seen, last_seen) VALUES(?, ?, ?, ?, ?)
@@ -36,8 +36,8 @@ public struct AccountSwitch: Sendable, Hashable, Identifiable {
             """, arguments: [profileID, account.uuid, account.email, at, at])
     }
 
-    /// Dossiers suivis qui ont vu un autre compte que l'actuel, quand cet autre compte n'a pas déjà son propre
-    /// dossier et qu'au moins un compte du dossier n'a pas été écarté par « Ignorer ». Le plus récent par dossier.
+    /// Tracked folders that have seen an account other than the current one, when that other account does not already
+    /// have its own folder and at least one account of the folder was not dismissed with « Ignorer ». Most recent per folder.
     public static func detect(_ db: Database) throws -> [AccountSwitch] {
         let rows = try Row.fetchAll(db, sql: """
             SELECT p.id, p.config_dir, p.label, p.account_uuid AS cur, p.account_email AS cur_email,
@@ -61,7 +61,7 @@ public struct AccountSwitch: Sendable, Hashable, Identifiable {
         }
     }
 
-    /// Autres comptes vus dans un dossier (pour `agco profiles`), le plus récent d'abord.
+    /// Other accounts seen in a folder (for `agco profiles`), most recent first.
     public static func others(_ db: Database, profileID: Int64) throws -> [(uuid: String, email: String?)] {
         try Row.fetchAll(db, sql: """
             SELECT a.account_uuid, a.email FROM profile_accounts a JOIN profiles p ON p.id = a.profile_id
@@ -69,12 +69,12 @@ public struct AccountSwitch: Sendable, Hashable, Identifiable {
             """, arguments: [profileID]).map { ($0["account_uuid"], $0["email"]) }
     }
 
-    /// « Ignorer » : les comptes déjà vus dans ce dossier ne déclenchent plus la question ; un troisième, si.
+    /// « Ignorer »: accounts already seen in this folder no longer trigger the question; a third one does.
     public static func ignore(_ db: Database, profileID: Int64) throws {
         try db.execute(sql: "UPDATE profile_accounts SET ignored = 1 WHERE profile_id = ?", arguments: [profileID])
     }
 
-    /// Nom proposé pour le dossier du second compte : la partie locale de l'e-mail, sinon « travail ».
+    /// Name suggested for the second account's folder: the local part of the e-mail, otherwise « travail ».
     public static func suggestedName(email: String?, taken: Set<String> = []) -> String {
         var base = "travail"
         if let local = email?.split(separator: "@").first {

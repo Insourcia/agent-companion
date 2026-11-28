@@ -3,11 +3,11 @@ import AgtCore
 import Foundation
 import GRDB
 
-/// Réponses automatiques du bus (`BusAutoReply`) : un message reçu sur un fil fait rédiger une réponse par la
-/// session du fil, sans la réveiller. En brouillon, la réponse attend dans la vue Fils ; pour une session de
-/// garde, elle part toute seule.
+/// Bus auto-replies (`BusAutoReply`): a message received on a thread gets a reply drafted by the thread's session,
+/// without waking it. In draft mode, the reply waits in the Threads view; for an on-call session, it is sent on its
+/// own.
 extension Services {
-    /// Une question à la fois : deux messages coup sur coup ne lancent pas deux copies de la même session.
+    /// One question at a time: two messages in quick succession do not start two copies of the same session.
     static let autoReplyQueue = DispatchQueue(label: "agcod.bus.autoreply", qos: .utility)
 
     static func notify(_ d: Daemon, title: String, body: String, bus: String, thread: String) {
@@ -17,7 +17,7 @@ extension Services {
                 "bus": .string(bus), "thread": .string(thread),
             ]))
         } else {
-            // « -- » : sans lui, un titre ou un corps qui commence par « -e » est lu par osascript comme une ligne de script.
+            // "--": without it, a title or body starting with "-e" is read by osascript as a script line.
             let p = Process()
             p.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
             p.arguments = ["-e", "on run argv", "-e", "display notification (item 2 of argv) with title (item 1 of argv)", "-e", "end run",
@@ -26,20 +26,20 @@ extension Services {
         }
     }
 
-    /// Coût au plus de la prochaine question à cette session : presque rien si sa copie est en cache.
+    /// Upper bound on the cost of the next question to this session: almost nothing if its copy is cached.
     static func nextAskUSD(_ d: Daemon, id: String) -> Double {
         let warm = (try? d.db.read { try Bool.fetchOne($0, sql: "SELECT EXISTS(SELECT 1 FROM ask_forks WHERE session_id=? AND last_used_at > ?)",
                                                         arguments: [id, nowMs() - SessionAsk.forkReuseMs]) }) ?? false
         return warm ? 0.05 : (estimateUSD(d, id: id) ?? SessionAsk.defaultMaxUSD)
     }
 
-    /// Appelé pour chaque message adressé à ce poste. Ne fait rien si la session du fil n'a pas de mode.
+    /// Called for each message addressed to this machine. Does nothing if the thread's session has no mode.
     static func autoReply(_ d: Daemon, _ svc: BusService, _ c: BusConfig, _ thread: String, _ env: BusEnvelope) {
         guard let id = try? resolveThreadSession(d, c, thread),
               var mode = try? d.db.read({ try BusAutoReply.mode($0, session: id) }), mode != .off else { return }
-        // Hors de l'espace d'équipe, l'expéditeur n'est que du texte dans le message : n'importe qui sur le bus peut
-        // l'écrire. Une session de garde n'y envoie rien d'elle-même, elle prépare un brouillon.
-        if c.espace == nil, mode == .direct { mode = .draft }
+        // Outside the team space, the sender is just text in the message: anyone on the bus can write it. An
+        // on-call session sends nothing there on its own, it prepares a draft.
+        if c.space == nil, mode == .direct { mode = .draft }
         autoReplyQueue.async { runAutoReply(d, svc, c, thread, env, session: id, mode: mode) }
     }
 
@@ -64,7 +64,7 @@ extension Services {
         func skip(_ why: String, tell: Bool) {
             _ = insert(BusAutoReply.Status.skipped, failure: why)
             AgtLog.shared.info("bus \(c.name) #\(thread) : pas de réponse automatique (\(why))")
-            if tell { notify(d, title: L(format: "Réponse automatique suspendue : %@", sender), body: why, bus: c.name, thread: thread) }
+            if tell { notify(d, title: L(format: "Auto-reply paused: %@", sender), body: why, bus: c.name, thread: thread) }
             d.server.notifyChanged(["bus_autoreplies"])
         }
 
@@ -73,13 +73,13 @@ extension Services {
         }
         let recent = (try? d.db.read { try BusAutoReply.recentOnThread($0, bus: c.name, thread: thread) }) ?? 0
         if recent >= BusAutoReply.maxPerThreadPerHour {
-            return skip(L(format: "%lld réponses automatiques sur ce fil dans l'heure : la suite attend que tu reprennes la main", recent), tell: true)
+            return skip(L(format: "%lld auto-replies on this thread within the hour: the rest waits until you take over", recent), tell: true)
         }
         let cap = (try? d.db.read { try BusAutoReply.dailyCap($0) }) ?? BusAutoReply.defaultDailyUSD
         let spent = (try? d.db.read { try BusAutoReply.spentToday($0, sender: sender) }) ?? 0
         let next = nextAskUSD(d, id: id)
         if spent + next > cap {
-            return skip(L(format: "plafond du jour pour %@ : %.2f $ dépensés, %.2f $ de plus au plus, plafond %.2f $", sender, spent, next, cap), tell: true)
+            return skip(L(format: "daily cap for %@: $%.2f spent, up to $%.2f more, cap $%.2f", sender, spent, next, cap), tell: true)
         }
 
         guard let row = insert(BusAutoReply.Status.running) else { return }
@@ -101,13 +101,13 @@ extension Services {
             answer = try askSession(d, id: id, question: question, maxUSD: nil)
         } catch {
             finish(BusAutoReply.Status.failed, failure: "\(error)")
-            notify(d, title: L(format: "Réponse automatique impossible : %@", sender), body: "\(error)", bus: c.name, thread: thread)
+            notify(d, title: L(format: "Auto-reply failed: %@", sender), body: "\(error)", bus: c.name, thread: thread)
             return
         }
         let draft = Outbound.clean(answer["answer"]?.stringValue ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let cost = answer["cost_usd"]?.doubleValue
         guard !draft.isEmpty else {
-            finish(BusAutoReply.Status.failed, failure: "réponse vide", cost: cost)
+            finish(BusAutoReply.Status.failed, failure: L("empty answer"), cost: cost)
             return
         }
         let name = (try? d.db.read { try String.fetchOne($0, sql: "SELECT coalesce(nullif(cc_custom_title, ''), nullif(cc_ai_title, ''), id) FROM sessions WHERE id=?", arguments: [id]) }) ?? id
@@ -117,8 +117,8 @@ extension Services {
             return
         case .draft:
             finish(BusAutoReply.Status.draft, draft: draft, cost: cost)
-            let title = c.espace == nil ? L(format: "Brouillon prêt (expéditeur non vérifié) : réponse à %@", sender)
-                                        : L(format: "Brouillon prêt : réponse à %@", sender)
+            let title = c.space == nil ? L(format: "Draft ready (unverified sender): reply to %@", sender)
+                                        : L(format: "Draft ready: reply to %@", sender)
             notify(d, title: title, body: draft, bus: c.name, thread: thread)
         case .direct:
             let text = BusAutoReply.header(session: String(name.prefix(60))) + "\n\n" + draft
@@ -126,20 +126,20 @@ extension Services {
                 let where_ = try sessionCwd(d, id).map { (id: id, cwd: $0) }
                 _ = try svc.send(bus: c.name, to: sender, text: text, scope: env.scope, thread: thread, file: nil, session: where_)
                 finish(BusAutoReply.Status.sent, draft: draft, cost: cost)
-                notify(d, title: L(format: "Réponse automatique envoyée à %@", sender), body: draft, bus: c.name, thread: thread)
+                notify(d, title: L(format: "Auto-reply sent to %@", sender), body: draft, bus: c.name, thread: thread)
             } catch {
-                // L'envoi a échoué : la réponse reste en brouillon, à envoyer à la main.
-                finish(BusAutoReply.Status.draft, draft: draft, failure: "envoi : \(error)", cost: cost)
-                notify(d, title: L(format: "Envoi automatique refusé : brouillon pour %@", sender), body: "\(error)", bus: c.name, thread: thread)
+                // Sending failed: the reply stays as a draft, to be sent by hand.
+                finish(BusAutoReply.Status.draft, draft: draft, failure: L(format: "send: %@", "\(error)"), cost: cost)
+                notify(d, title: L(format: "Auto-send refused: draft for %@", sender), body: "\(error)", bus: c.name, thread: thread)
             }
         }
     }
 
     static func registerAutoReplyMethods(_ d: Daemon, _ svc: BusService) {
         let s = d.server
-        // Une réponse en cours quand le démon s'est arrêté ne se terminera jamais.
-        _ = try? d.db.write { try $0.execute(sql: "UPDATE bus_autoreplies SET status=?, failure='démon arrêté pendant la rédaction' WHERE status=?",
-                                             arguments: [BusAutoReply.Status.failed, BusAutoReply.Status.running]) }
+        // A reply in progress when the daemon stopped will never finish.
+        _ = try? d.db.write { try $0.execute(sql: "UPDATE bus_autoreplies SET status=?, failure=? WHERE status=?",
+                                             arguments: [BusAutoReply.Status.failed, L("daemon stopped while drafting"), BusAutoReply.Status.running]) }
         s.register("bus.autoreply.status") { _ in
             try d.db.read { db in
                 let modes = try BusAutoReply.modes(db)
@@ -175,7 +175,7 @@ extension Services {
         s.register("bus.autoreply.set") { p in
             let id = try d.resolveSession(p?["id"]?.stringValue ?? "")
             guard let raw = p?["mode"]?.stringValue, let mode = BusAutoReply.Mode(rawValue: raw) else {
-                throw AgtError.invalid("mode attendu : off, draft ou direct")
+                throw AgtError.invalid(L("mode expected: off, draft or direct"))
             }
             try d.db.write { try BusAutoReply.setMode($0, session: id, mode) }
             d.server.notifyChanged(["settings"])
@@ -184,15 +184,15 @@ extension Services {
         }
         s.register("bus.autoreply.cap") { p in
             guard let usd = p?["usd"]?.doubleValue, BusAutoReply.capRange.contains(usd) else {
-                throw AgtError.invalid("plafond attendu entre \(BusAutoReply.capRange.lowerBound) et \(BusAutoReply.capRange.upperBound) $")
+                throw AgtError.invalid(L(format: "cap expected between $%@ and $%@", "\(BusAutoReply.capRange.lowerBound)", "\(BusAutoReply.capRange.upperBound)"))
             }
             try setSetting(d, BusAutoReply.capKey, .double(usd))
             return ["ok": true, "daily_usd": .double(usd)]
         }
-        /// Brouillon repris dans la zone de réponse, ou écarté.
+        /// Draft taken into the reply field, or dismissed.
         s.register("bus.autoreply.mark") { p in
             guard let row = p?["id"]?.intValue, let st = p?["status"]?.stringValue,
-                  [BusAutoReply.Status.used, BusAutoReply.Status.dismissed].contains(st) else { throw AgtError.invalid("id et status (repris, ecarte) attendus") }
+                  [BusAutoReply.Status.used, BusAutoReply.Status.dismissed].contains(st) else { throw AgtError.invalid(L("id and status (used, dismissed) expected")) }
             try d.db.write { try $0.execute(sql: "UPDATE bus_autoreplies SET status=? WHERE id=? AND status=?",
                                             arguments: [st, row, BusAutoReply.Status.draft]) }
             d.server.notifyChanged(["bus_autoreplies"])

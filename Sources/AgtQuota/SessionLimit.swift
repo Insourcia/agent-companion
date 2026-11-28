@@ -1,23 +1,23 @@
 import AgtCore
 import Foundation
 
-/// Session bloquée par une limite (idée de Nimbalyst `usageLimit.ts`, MIT) : la fiche
-/// propose de la déplacer vers un compte qui a de la marge, ou de la réveiller à la réinitialisation. Rien ne
-/// part sans un clic.
+/// Session blocked by a limit (idea from Nimbalyst's `usageLimit.ts`, MIT): the card
+/// offers to move it to an account with headroom, or to wake it up at the reset. Nothing
+/// happens without a click.
 public enum SessionLimit {
-    /// Message de limite écrit par Claude Code dans le transcript : une réponse `<synthetic>` (« You've hit your
-    /// session limit · resets 3:50pm ») qui porte `quotaLimits` (et, depuis novembre 2026, `apiErrorParams`).
+    /// Limit message written by Claude Code into the transcript: a `<synthetic>` response ("You've hit your
+    /// session limit · resets 3:50pm") that carries `quotaLimits` (and, since November 2026, `apiErrorParams`).
     public struct Hit: Sendable, Equatable {
-        /// Horodatage de la ligne (ms).
+        /// Line timestamp (ms).
         public var at: Int64
-        /// Réinitialisation annoncée (ms).
+        /// Announced reset (ms).
         public var resetsAt: Int64
-        /// `five_hour`, `seven_day`… ; nil si la ligne ne le dit pas.
+        /// `five_hour`, `seven_day`…; nil if the line does not say.
         public var window: String?
         public init(at: Int64, resetsAt: Int64, window: String?) { self.at = at; self.resetsAt = resetsAt; self.window = window }
     }
 
-    /// Lit une ligne de transcript. Nil si ce n'est pas un refus pour limite atteinte.
+    /// Reads a transcript line. Nil if it is not a refusal for a reached limit.
     public static func parse(_ line: some StringProtocol) -> Hit? {
         guard line.contains("resetsAt"),
               let o = (try? JSONSerialization.jsonObject(with: Data(line.utf8))) as? [String: Any] else { return nil }
@@ -25,7 +25,7 @@ public enum SessionLimit {
         guard let info, (info["status"] as? String) == "rejected" || (o["apiError"] as? String) == "usage_limit_reached",
               let r = (info["resetsAt"] as? NSNumber)?.doubleValue, r > 0 else { return nil }
         let at = (o["timestamp"] as? String).flatMap { QuotaParse.isoMs($0) } ?? 0
-        // Secondes epoch ; une valeur déjà en millisecondes (au-delà de l'an 5000 en secondes) est gardée telle quelle.
+        // Epoch seconds; a value already in milliseconds (beyond year 5000 in seconds) is kept as is.
         let ms = r > 100_000_000_000 ? Int64(r) : Int64(r * 1000)
         return Hit(at: at, resetsAt: ms, window: info["rateLimitType"] as? String)
     }
@@ -38,13 +38,13 @@ public enum SessionLimit {
         public var source: Source
     }
 
-    /// Un relevé de compte de plus d'une heure ne prouve plus rien (même règle que `ProfilePicker`).
+    /// An account reading older than one hour no longer proves anything (same rule as `ProfilePicker`).
     public static let freshMs: Int64 = 3_600_000
 
-    /// La session est-elle bloquée à `now` ? Par le dernier message de limite, tant qu'aucun tour de l'utilisateur
-    /// ne l'a suivi et que sa réinitialisation n'est pas passée ; sinon par une fenêtre générale du compte relevée
-    /// épuisée. Un relevé postérieur au message qui montre la fenêtre revenue (réinitialisation anticipée) lève
-    /// le blocage.
+    /// Is the session blocked at `now`? By the latest limit message, as long as no user turn has followed it
+    /// and its reset has not passed; otherwise by a general window of the account read as exhausted.
+    /// A reading later than the message showing the window back (early reset) lifts
+    /// the block.
     public static func block(hit: Hit?, lastPromptAt: Int64?, windows: [QuotaWindow], readAt: Int64?, now: Int64) -> Block? {
         let general = ["five_hour", "seven_day"]
         let fresh = readAt.map { now - $0 < freshMs } ?? false
@@ -55,17 +55,17 @@ public enum SessionLimit {
             if !recovered { return Block(window: h.window, resetsAt: h.resetsAt, source: .event) }
         }
         guard fresh else { return nil }
-        // La fenêtre qui bloque le plus longtemps : c'est elle qui dit quand la session pourra repartir.
+        // The window that blocks the longest: it is the one that says when the session can resume.
         return windows.filter { general.contains($0.window) && $0.utilization >= QuotaRecovery.exhaustedAt && ($0.resetsAt ?? 0) > now }
             .max { ($0.resetsAt ?? 0) < ($1.resetsAt ?? 0) }
             .map { Block(window: $0.window, resetsAt: $0.resetsAt ?? 0, source: .account) }
     }
 
-    /// Marge minimale d'un compte cible, en points : en dessous, le déplacement ne vaut pas le geste.
+    /// Minimum headroom of a target account, in points: below it, the move is not worth the action.
     public static let minHeadroom = 10.0
 
-    /// Profil vers lequel déplacer une session bloquée sur `from` : un autre compte (jamais le même : mêmes
-    /// quotas), relevé depuis moins d'une heure, celui qui garde le plus de marge. Rend le profil et sa marge.
+    /// Profile to move a session blocked on `from` to: another account (never the same one: same
+    /// quotas), read less than an hour ago, the one with the most headroom. Returns the profile and its headroom.
     public static func moveTarget(from: Int64, candidates: [Int64], current: [QuotaQueries.Current],
                                   accounts: [Int64: String], now: Int64) -> (profileID: Int64, headroom: Double)? {
         let mine = accounts[from]
@@ -80,23 +80,23 @@ public enum SessionLimit {
     }
 }
 
-/// Réveil programmé d'une session bloquée, à la réinitialisation de sa limite. Gardé dans le réglage
-/// `quota.limit.wakeups` (liste JSON) ; un nouveau tour de l'utilisateur dans la session l'annule.
+/// Scheduled wake-up of a blocked session, at its limit's reset. Kept in the
+/// `quota.limit.wakeups` setting (JSON list); a new user turn in the session cancels it.
 public enum LimitWake {
     public struct Plan: Codable, Sendable, Equatable {
         public var session: String
-        /// Heure du réveil (ms) : la réinitialisation, plus une minute pour laisser le compteur repartir.
+        /// Wake-up time (ms): the reset, plus one minute to let the counter restart.
         public var at: Int64
-        /// Demandé à (ms) : un prompt de l'utilisateur postérieur annule le réveil.
+        /// Requested at (ms): a later user prompt cancels the wake-up.
         public var createdAt: Int64
         public init(session: String, at: Int64, createdAt: Int64) { self.session = session; self.at = at; self.createdAt = createdAt }
     }
 
     public static let key = "quota.limit.wakeups"
-    /// Marge après la réinitialisation annoncée.
+    /// Margin after the announced reset.
     public static let delayMs: Int64 = 60_000
-    /// Un réveil manqué de plus de 6 h (Mac éteint, démon arrêté) est oublié : rouvrir une session au hasard du
-    /// démarrage surprendrait plus qu'il n'aide.
+    /// A wake-up missed by more than 6 h (Mac off, daemon stopped) is forgotten: reopening a session at random on
+    /// startup would surprise more than it helps.
     public static let staleMs: Int64 = 6 * 3_600_000
 
     public enum Decision: Sendable, Equatable { case wait, fire, cancel }

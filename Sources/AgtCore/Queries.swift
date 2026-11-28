@@ -1,67 +1,67 @@
 import Foundation
 import GRDB
 
-/// État d'une session tel que l'affichent la liste, la fiche et le CLI.
+/// Status of a session as shown by the list, the detail page and the CLI.
 public enum SessionState: String, Codable, Sendable, CaseIterable {
-    /// Processus vivant, actif récemment.
-    case vivante
-    /// Processus vivant, sans message depuis plus d'une heure.
+    /// Live process, recently active.
+    case live = "vivante"
+    /// Live process, no message for more than an hour.
     case inactive
-    /// Endormie par l'app (commande de reprise mémorisée).
-    case endormie
-    /// Aucun processus ; transcript présent, donc reprenable.
-    case arretee = "arretee"
-    /// Tous les transcripts ont disparu : consultable, plus reprenable.
-    case archivee
+    /// Put to sleep by the app (resume command stored).
+    case asleep = "endormie"
+    /// No process; transcript present, so resumable.
+    case stopped = "arretee"
+    /// All transcripts are gone: viewable, no longer resumable.
+    case archived = "archivee"
 
     public var label: String {
         switch self {
-        case .vivante: return L("Vivante")
-        case .inactive: return L("Inactive")
-        case .endormie: return L("Endormie")
-        case .arretee: return L("Arrêtée")
-        case .archivee: return L("Archivée")
+        case .live: return L("Live")
+        case .inactive: return L("Idle")
+        case .asleep: return L("Asleep")
+        case .stopped: return L("Stopped")
+        case .archived: return L("Archived")
         }
     }
-    public var isLive: Bool { self == .vivante || self == .inactive }
-    public var isResumable: Bool { self != .archivee }
+    public var isLive: Bool { self == .live || self == .inactive }
+    public var isResumable: Bool { self != .archived }
 }
 
-/// Libellés de l'attente d'une session (valeurs de `waitingFor` écrites par Claude Code dans son registre).
+/// Labels for what a session is waiting for (`waitingFor` values written by Claude Code in its registry).
 public enum Waiting {
     public static func label(_ waitingFor: String) -> String {
         switch waitingFor {
-        case "permission prompt": return L("Attend une permission")
-        case "dialog open": return L("Boîte de dialogue ouverte")
-        case "sandbox request": return L("Attend une autorisation du bac à sable")
-        case "worker request": return L("Attend une validation")
-        default: return L("Attend ta réponse")
+        case "permission prompt": return L("Waiting for permission")
+        case "dialog open": return L("Dialog open")
+        case "sandbox request": return L("Waiting for a sandbox approval")
+        case "worker request": return L("Waiting for approval")
+        default: return L("Waiting for your reply")
         }
     }
 
-    /// « Attend une permission depuis 3 min » : la durée vient de `statusUpdatedAt`.
+    /// "Attend une permission depuis 3 min" (waiting for a permission for 3 min): the duration comes from `statusUpdatedAt`.
     public static func label(_ waitingFor: String, since: Int64?, now: Int64 = nowMs()) -> String {
         let base = label(waitingFor)
         guard let since, now > since else { return base }
         let min = Int((now - since) / 60_000)
         if min < 1 { return base }
-        if min < 60 { return L(format: "%@ depuis %lld min", base, min) }
-        return L(format: "%@ depuis %lld h", base, min / 60)
+        if min < 60 { return L(format: "%@ for %lld min", base, min) }
+        return L(format: "%@ for %lld h", base, min / 60)
     }
 
-    /// « attend · 7 min » : la colonne d'activité de la liste, étroite, où le motif ne tient pas (il reste dans la
-    /// bulle d'aide).
+    /// "attend · 7 min": the narrow activity column of the list, where the reason does not fit (it stays in the
+    /// tooltip).
     public static func short(since: Int64?, now: Int64 = nowMs()) -> String {
-        guard let since, now > since else { return L("attend") }
+        guard let since, now > since else { return L("waiting") }
         let min = Int((now - since) / 60_000)
-        if min < 1 { return L("attend") }
-        if min < 60 { return L(format: "attend · %lld min", min) }
-        return L(format: "attend · %lld h", min / 60)
+        if min < 1 { return L("waiting") }
+        if min < 60 { return L(format: "waiting · %lld min", min) }
+        return L(format: "waiting · %lld h", min / 60)
     }
 }
 
 public enum TextOrigin: String, Codable, Sendable {
-    case utilisateur, genere, claude, premierPrompt = "premier_prompt", aucun
+    case user = "utilisateur", generated = "genere", claude, firstPrompt = "premier_prompt", missing = "aucun"
 }
 
 public struct SessionSummary: Codable, Sendable, Identifiable, Hashable {
@@ -91,28 +91,28 @@ public struct SessionSummary: Codable, Sendable, Identifiable, Hashable {
     public var sleptAt: Int64?
     public var cwd: String?
 
-    /// Les autres noms de la session (titre généré par l'app, titre de Claude Code, premier prompt) : le filtre
-    /// les trouve aussi, pour qu'un nom vu ailleurs retrouve la session.
+    /// The session's other names (title generated by the app, Claude Code title, first prompt): the filter
+    /// finds them too, so that a name seen elsewhere leads back to the session.
     public var otherNames: [String]? = nil
-    /// Ce que la session vivante attend de l'utilisateur (`permission prompt`, `input needed`…), sinon nil.
+    /// What the live session is waiting for from the user (`permission prompt`, `input needed`…), otherwise nil.
     public var waitingFor: String? = nil
-    /// Depuis quand l'état du registre (`busy`, `idle`, `waiting`) n'a pas changé (ms).
+    /// How long the registry status (`busy`, `idle`, `waiting`) has been unchanged (ms).
     public var statusSince: Int64? = nil
     public var isWaiting: Bool { waitingFor != nil }
-    /// Ce que les hooks de Claude Code (`agco hook`) ajoutent au registre, pour une session vivante.
+    /// What Claude Code's hooks (`agco hook`) add to the registry, for a live session.
     public struct HookFlags: Codable, Sendable, Hashable {
-        /// Un tour s'est fini depuis le dernier passage de l'onglet au premier plan.
+        /// A turn has finished since the tab was last brought to the front.
         public var unread: Bool
-        /// Le dernier tour a échoué sur la limite d'usage (`rate_limit`).
+        /// The last turn failed on the usage limit (`rate_limit`).
         public var blockedByQuota: Bool
-        /// Le dernier tour a laissé des tâches de fond en cours.
+        /// The last turn left background tasks running.
         public var backgroundWork: Bool
     }
     public var hook: HookFlags? = nil
     public var isUnread: Bool { hook?.unread == true }
     public var projectName: String { project.map { ($0 as NSString).lastPathComponent } ?? "—" }
 
-    /// Filtre tapé : nom affiché, autres noms, projet, début de l'identifiant ; sans casse ni accents.
+    /// Typed filter: display name, other names, project, identifier prefix; ignoring case and accents.
     public func matches(_ text: String) -> Bool {
         let t = text.trimmingCharacters(in: .whitespaces)
         guard !t.isEmpty else { return true }
@@ -150,7 +150,7 @@ public struct SubagentInfo: Codable, Sendable, Hashable, Identifiable {
     public var messageCount: Int
     public var firstAt: Int64?
     public var lastAt: Int64?
-    /// Description donnée au lancement (« Market size and structure »), et l'appel d'outil qui l'a lancé.
+    /// Description given at launch ("Market size and structure"), and the tool call that launched it.
     public var description: String? = nil
     public var toolUseID: String? = nil
 }
@@ -197,12 +197,12 @@ public struct SessionDetail: Codable, Sendable {
     public var resumeCommand: String?
     public var sleepNote: String?
     public var children: Int64?
-    /// Liste de tâches native (`TaskCreate`, `TaskUpdate`, `TodoWrite`), reconstituée sans modèle.
+    /// Native task list (`TaskCreate`, `TaskUpdate`, `TodoWrite`), rebuilt without a model.
     public var tasks: TaskListSummary? = nil
 }
 
 public struct SearchHit: Codable, Sendable, Hashable, Identifiable {
-    public var id: Int64          // rowid du document
+    public var id: Int64          // rowid of the document
     public var sessionID: String
     public var messageUUID: String
     public var kind: String
@@ -223,40 +223,40 @@ public struct SearchGroup: Codable, Sendable, Identifiable {
     public var hits: [SearchHit]
 }
 
-/// Une session trouvée par son contenu : nombre de messages trouvés et le meilleur d'entre eux.
+/// A session found by its content: number of messages found and the best of them.
 public struct SessionMatch: Codable, Sendable, Hashable {
     public var sessionID: String
     public var count: Int
-    /// Score FTS du meilleur message (bm25 : plus petit = plus pertinent).
+    /// FTS score of the best message (bm25: smaller = more relevant).
     public var rank: Double
     public var messageUUID: String
     public var kind: String
     public var ts: Int64?
-    /// Extrait du meilleur message, termes trouvés entre crochets.
+    /// Excerpt of the best message, found terms in brackets.
     public var snippet: String
 }
 
 public struct SessionMatches: Codable, Sendable {
     public var query: String
     public var elapsedMs: Double
-    /// Messages trouvés, toutes sessions confondues.
+    /// Messages found, across all sessions.
     public var total: Int
-    /// Par pertinence du meilleur message.
+    /// By relevance of the best message.
     public var matches: [SessionMatch]
 }
 
-/// Requêtes en lecture, partagées par l'app et le CLI (spec §2 : lecture seule, sans passer par le démon).
+/// Read queries, shared by the app and the CLI (spec §2: read-only, without going through the daemon).
 public enum Queries {
-    /// Seuil au-delà duquel une session vivante sans message est « inactive ».
+    /// Threshold beyond which a live session without messages is "inactive".
     public static let inactiveAfterMs: Int64 = 3_600_000
 
     static let summarySelect = """
         SELECT s.*, p.cwd AS project_cwd,
-          (SELECT user_value FROM text_fields WHERE session_id=s.id AND field='titre') AS t_user,
-          (SELECT generated_value FROM text_fields WHERE session_id=s.id AND field='titre') AS t_gen,
+          (SELECT user_value FROM text_fields WHERE session_id=s.id AND field='title') AS t_user,
+          (SELECT generated_value FROM text_fields WHERE session_id=s.id AND field='title') AS t_gen,
           (SELECT group_concat(DISTINCT COALESCE(pr.label, pr.config_dir)) FROM session_copies c JOIN profiles pr ON pr.id=c.profile_id
              WHERE c.session_id=s.id AND c.is_subagent=0) AS profile_labels,
-          (SELECT count(*) FROM session_copies c WHERE c.session_id=s.id AND c.is_subagent=0 AND c.state IS NOT 'disparu') AS alive_copies,
+          (SELECT count(*) FROM session_copies c WHERE c.session_id=s.id AND c.is_subagent=0 AND c.state IS NOT 'gone') AS alive_copies,
           lp.pid AS lp_pid, lp.tty AS lp_tty, lp.status AS lp_status, lp.iterm_session_id AS lp_iterm,
           lp.iterm_window AS lp_iwin, lp.iterm_tab AS lp_itab, lp.waiting_for AS lp_waiting, lp.status_since AS lp_since,
           (lp.rss_bytes + COALESCE(lp.children_rss_bytes, 0)) AS lp_rss,
@@ -273,12 +273,12 @@ public enum Queries {
     static func summary(_ r: Row, now: Int64 = nowMs()) -> SessionSummary {
         let tUser: String? = r["t_user"], tGen: String? = r["t_gen"]
         let custom: String? = r["cc_custom_title"], ai: String? = r["cc_ai_title"], first: String? = r["first_prompt"]
-        // Un seul nom partout : celui de Claude Code (`/rename`, `-n`, un hook, sinon le titre qu'il génère).
-        // Le titre généré par l'app ne sert que si Claude Code n'en a aucun. Un renommage fait dans l'app est
-        // écrit dans Claude Code (`ClaudeName`) ; `t_user` ne reste que le temps d'y arriver (session ouverte).
+        // A single name everywhere: Claude Code's (`/rename`, `-n`, a hook, otherwise the title it generates).
+        // The title generated by the app is only used if Claude Code has none. A rename done in the app is
+        // written to Claude Code (`ClaudeName`); `t_user` only lasts until it gets there (open session).
         let prompt = first.flatMap { $0.isEmpty ? nil : oneLine(cleanPrompt($0), max: 120) }
-        let candidates: [(String?, TextOrigin)] = [(tUser, .utilisateur), (custom, .claude), (ai, .claude), (tGen, .genere), (prompt, .premierPrompt)]
-        var title = "Session sans titre", origin = TextOrigin.aucun
+        let candidates: [(String?, TextOrigin)] = [(tUser, .user), (custom, .claude), (ai, .claude), (tGen, .generated), (prompt, .firstPrompt)]
+        var title = L("Untitled session"), origin = TextOrigin.missing
         if let hit = candidates.first(where: { !($0.0 ?? "").isEmpty }) { title = hit.0!; origin = hit.1 }
         var names: [String] = []
         for case let (n?, _) in candidates where !n.isEmpty && n != title && !names.contains(n) { names.append(n) }
@@ -287,13 +287,13 @@ public enum Queries {
         let alive: Int = r["alive_copies"] ?? 0
         let state: SessionState
         if pid != nil {
-            state = (last.map { now - $0 > inactiveAfterMs } ?? false) ? .inactive : .vivante
+            state = (last.map { now - $0 > inactiveAfterMs } ?? false) ? .inactive : .live
         } else if (r["ss_slept_at"] as Int64?) != nil {
-            state = .endormie
+            state = .asleep
         } else if alive == 0 {
-            state = .archivee
+            state = .archived
         } else {
-            state = .arretee
+            state = .stopped
         }
         let labels: String? = r["profile_labels"]
         return SessionSummary(
@@ -309,7 +309,7 @@ public enum Queries {
             hook: pid == nil ? nil : hookFlags(r))
     }
 
-    /// Ce que les hooks disent d'une session vivante (non lue, bloquée par le quota, tâches de fond).
+    /// What the hooks say about a live session (unread, blocked by quota, background tasks).
     static func hookFlags(_ r: Row) -> SessionSummary.HookFlags? {
         var h = HookState(sessionID: "")
         h.stopAt = r["sh_stop"]; h.focusedAt = r["sh_focus"]; h.promptAt = r["sh_prompt"]; h.failure = r["sh_failure"]
@@ -336,8 +336,8 @@ public enum Queries {
         switch f.scope {
         case .all: break
         case .live: out = out.filter { $0.state.isLive }
-        case .asleep: out = out.filter { $0.state == .endormie }
-        case .archived: out = out.filter { $0.state == .arretee || $0.state == .archivee }
+        case .asleep: out = out.filter { $0.state == .asleep }
+        case .archived: out = out.filter { $0.state == .stopped || $0.state == .archived }
         }
         if let t = f.text?.lowercased(), !t.isEmpty {
             out = out.filter { $0.matches(t) }
@@ -354,13 +354,13 @@ public enum Queries {
         case notFound(String), ambiguous(String, [String])
         public var description: String {
             switch self {
-            case .notFound(let s): return "session \(s) introuvable"
-            case .ambiguous(let s, let ids): return "préfixe \(s) ambigu : \(ids.prefix(5).joined(separator: ", "))"
+            case .notFound(let s): return L(format: "session %@ not found", s)
+            case .ambiguous(let s, let ids): return L(format: "ambiguous prefix %@: %@", s, ids.prefix(5).joined(separator: ", "))
             }
         }
     }
 
-    /// Identifiant complet ou préfixe unique.
+    /// Full identifier or unique prefix.
     public static func resolveSession(_ db: Database, _ s: String) throws -> String {
         let ids = try String.fetchAll(db, sql: "SELECT id FROM sessions WHERE id LIKE ? || '%' AND deleted_at IS NULL LIMIT 6", arguments: [s.lowercased()])
         if ids.count == 1 { return ids[0] }
@@ -376,7 +376,7 @@ public enum Queries {
             WHERE c.session_id=? ORDER BY c.is_subagent, c.uuid_count DESC
             """, arguments: [id]).map {
             CopyInfo(profile: ($0["label"] as String?) ?? $0["config_dir"], configDir: $0["config_dir"], path: $0["transcript_path"],
-                     state: ($0["state"] as String?) ?? "identique", size: $0["size"] ?? 0,
+                     state: ($0["state"] as String?) ?? "identical", size: $0["size"] ?? 0,
                      isSubagent: ($0["is_subagent"] as Int?) == 1, ccVersion: $0["cc_version"])
         }
         let subs = try Row.fetchAll(db, sql: """
@@ -394,7 +394,7 @@ public enum Queries {
             SELECT t.*, r.model AS run_model FROM text_fields t LEFT JOIN llm_runs r ON r.id=t.generated_run_id WHERE t.session_id=?
             """, arguments: [id]).map { r -> TextFieldValue in
             let u: String? = r["user_value"], g: String? = r["generated_value"]
-            return TextFieldValue(field: r["field"], value: u ?? g, origin: u != nil ? .utilisateur : (g != nil ? .genere : .aucun),
+            return TextFieldValue(field: r["field"], value: u ?? g, origin: u != nil ? .user : (g != nil ? .generated : .missing),
                                   generatedValue: g, generatedAt: r["generated_at"], generatedModel: r["run_model"],
                                   userValue: u, userAt: r["user_at"])
         }
@@ -407,7 +407,7 @@ public enum Queries {
         let tools = try Int.fetchOne(db, sql: "SELECT count(*) FROM tool_calls t JOIN messages m ON m.uuid=t.message_uuid WHERE m.session_id=? AND m.subagent_id IS NULL", arguments: [id]) ?? 0
         let sleep = try Row.fetchOne(db, sql: "SELECT resume_command, note FROM sleep_states WHERE session_id=?", arguments: [id])
         var resume: String? = sleep?["resume_command"]
-        if resume == nil, s.state.isResumable, let c = copies.first(where: { !$0.isSubagent && $0.state != "disparu" }) {
+        if resume == nil, s.state.isResumable, let c = copies.first(where: { !$0.isSubagent && $0.state != "gone" }) {
             resume = resumeCommand(sessionID: id, configDir: c.configDir, cwd: s.cwd ?? s.project)
         }
         return SessionDetail(summary: s, copies: copies, subagents: subs, texts: texts, openPoints: points, files: files,
@@ -415,18 +415,18 @@ public enum Queries {
                              tasks: try tasks(db, session: id))
     }
 
-    /// Commande de reprise d'une session, sans charger toute sa fiche : celle de l'endormissement, sinon celle de la
-    /// première copie encore présente (même règle que `detail`).
+    /// Resume command of a session, without loading its whole detail: the one from falling asleep, otherwise that of the
+    /// first copy still present (same rule as `detail`).
     public static func resumeCommand(_ db: Database, summary s: SessionSummary) throws -> String? {
         if let r = try String.fetchOne(db, sql: "SELECT resume_command FROM sleep_states WHERE session_id=?", arguments: [s.id]) { return r }
         guard s.state.isResumable, let dir = try String.fetchOne(db, sql: """
             SELECT pr.config_dir FROM session_copies c JOIN profiles pr ON pr.id=c.profile_id
-            WHERE c.session_id=? AND c.is_subagent=0 AND c.state IS NOT 'disparu' ORDER BY c.uuid_count DESC LIMIT 1
+            WHERE c.session_id=? AND c.is_subagent=0 AND c.state IS NOT 'gone' ORDER BY c.uuid_count DESC LIMIT 1
             """, arguments: [s.id]) else { return nil }
         return resumeCommand(sessionID: s.id, configDir: dir, cwd: s.cwd ?? s.project)
     }
 
-    /// Commande de reprise Claude Code (la source d'agent du démon produit la même).
+    /// Claude Code resume command (the daemon's agent source produces the same one).
     public static func resumeCommand(sessionID: String, configDir: String, cwd: String?) -> String {
         var cmd = ""
         if let cwd { cmd += "cd \(shellQuoted(cwd)) && " }
@@ -435,10 +435,10 @@ public enum Queries {
 
     // MARK: Recherche
 
-    /// Transforme une saisie libre en requête FTS5 : chaque terme est cité (les « - . / » des chemins sont
-    /// des caractères de mot), les phrases entre guillemets et les opérateurs AND/OR/NOT sont gardés.
-    /// Un terme libre cherche les mots qui commencent par lui (« soutenan » trouve « soutenance ») : la recherche
-    /// suit la frappe. Le mot exact s'écrit entre guillemets. Un terme d'un seul caractère reste exact.
+    /// Turns free input into an FTS5 query: each term is quoted (the "- . /" of paths are
+    /// word characters), quoted phrases and the AND/OR/NOT operators are kept.
+    /// A free term matches the words that start with it ("soutenan" finds "soutenance"): search
+    /// follows typing. The exact word is written in quotes. A single-character term stays exact.
     public static func ftsQuery(_ input: String) -> String {
         var out: [String] = []
         var i = input.startIndex
@@ -463,13 +463,13 @@ public enum Queries {
             word = word.replacingOccurrences(of: "\"", with: "")
             guard !word.isEmpty else { continue }
             if prefix || word.count > 1 {
-                // Le préfixe couvre aussi le mot indexé avec son point final (`.` est un caractère de mot, spec §3).
+                // The prefix also covers the indexed word with its trailing period (`.` is a word character, spec §3).
                 out.append("\"\(word)\"*")
             } else {
                 out.append("\"\(word)\"")
             }
         }
-        // Un opérateur en tête ou en queue rend la requête invalide.
+        // A leading or trailing operator makes the query invalid.
         while let f = out.first, ["AND", "OR", "NOT"].contains(f) { out.removeFirst() }
         while let l = out.last, ["AND", "OR", "NOT"].contains(l) { out.removeLast() }
         return out.joined(separator: " ")
@@ -480,16 +480,16 @@ public enum Queries {
         public var profile: String?
         public var project: String?
         public var since: Int64?
-        /// Borne de fin (exclue), en millisecondes : la recherche par le modèle la tire d'une date dite dans la question.
+        /// End bound (excluded), in milliseconds: model-driven search derives it from a date stated in the question.
         public var until: Int64?
         public var limit = 200
         public var includeArchived = true
-        /// Correspondances d'une seule session (onglet Correspondances de la fiche).
+        /// Matches of a single session (Matches tab of the detail page).
         public var sessionID: String?
         public init() {}
     }
 
-    /// Filtres communs aux deux recherches, sur `search_docs d` : type, date, projet, profil, session.
+    /// Filters shared by both searches, on `search_docs d`: kind, date, project, profile, session.
     static func searchFilters(_ o: SearchOptions) -> (sql: String, args: [DatabaseValueConvertible?]) {
         var sql = ""
         var args: [DatabaseValueConvertible?] = []
@@ -511,20 +511,20 @@ public enum Queries {
         return (sql, args)
     }
 
-    /// Recherche plein texte regroupée par session, sans plafond de correspondances : combien de messages trouvés,
-    /// et le meilleur, avec un extrait. Sert la liste des sessions, qui compte toutes les sessions trouvées (la
-    /// recherche par messages s'arrête aux 200 premiers). Les sessions supprimées sont écartées ; l'état (archivée)
-    /// est laissé à l'appelant, qui l'a déjà.
+    /// Full-text search grouped by session, with no cap on matches: how many messages were found,
+    /// and the best one, with an excerpt. Serves the session list, which counts every session found (the
+    /// per-message search stops at the first 200). Deleted sessions are excluded; the status (archived)
+    /// is left to the caller, which already has it.
     ///
-    /// L'extrait est fait ici depuis le texte indexé (`SearchTerms.snippet`) : `snippet()` de FTS5 coûtait près
-    /// d'une seconde pour 241 sessions sur un préfixe courant, contre 40 ms pour tout le reste de la requête.
+    /// The excerpt is built here from the indexed text (`SearchTerms.snippet`): FTS5's `snippet()` cost nearly
+    /// a second for 241 sessions on a common prefix, versus 40 ms for all the rest of the query.
     public static func searchSessions(_ db: Database, query: String, options o: SearchOptions = SearchOptions()) throws -> SessionMatches {
         let q = ftsQuery(query)
         let t0 = DispatchTime.now()
         guard !q.isEmpty else { return SessionMatches(query: query, elapsedMs: 0, total: 0, matches: []) }
         let f = searchFilters(o)
-        // `rank` se lit dans la sous-requête, au contact de la table FTS ; un agrégat ne peut pas l'appeler lui-même.
-        // Avec `min()`, SQLite prend les autres colonnes dans la ligne du minimum : le meilleur message de la session.
+        // `rank` is read in the subquery, next to the FTS table; an aggregate cannot call it itself.
+        // With `min()`, SQLite takes the other columns from the minimum's row: the session's best message.
         let sql = """
             SELECT sid, count(*) AS n, min(r) AS best, rid, uuid, kind, ts FROM (
               SELECT d.session_id AS sid, d.rowid AS rid, d.message_uuid AS uuid, d.kind AS kind, d.ts AS ts, search_fts.rank AS r
@@ -586,7 +586,7 @@ public enum Queries {
         var groups: [SearchGroup] = []
         for sid in order {
             guard let s = try summary(db, id: sid) else { continue }
-            if !o.includeArchived && s.state == .archivee { continue }
+            if !o.includeArchived && s.state == .archived { continue }
             groups.append(SearchGroup(session: s, hits: bySession[sid] ?? []))
         }
         let ms = Double(DispatchTime.now().uptimeNanoseconds - t0.uptimeNanoseconds) / 1e6
@@ -618,7 +618,7 @@ public enum Queries {
         public var summary: String
     }
 
-    /// Messages d'une session (ou d'un sous-agent), dans l'ordre, par pages.
+    /// Messages of a session (or a subagent), in order, by pages.
     public static func transcript(_ db: Database, sessionID: String, subagentID: String? = nil,
                                   offset: Int = 0, limit: Int = 400) throws -> [TranscriptItem] {
         let rows = try Row.fetchAll(db, sql: """
@@ -645,7 +645,7 @@ public enum Queries {
 
     public static func profiles(_ db: Database) throws -> [ProfileRow] { try ProfileRow.fetchAll(db) }
 
-    /// Sous-agents de toutes les sessions, groupés par session mère (index partiel `messages_subagent`).
+    /// Subagents of all sessions, grouped by parent session (partial index `messages_subagent`).
     public static func subagentsBySession(_ db: Database) throws -> [String: [SubagentInfo]] {
         let rows = try Row.fetchAll(db, sql: """
             SELECT session_id, subagent_id, max(subagent_type) AS t, max(model) AS model, count(*) AS n, min(ts) AS a, max(ts) AS b
@@ -667,7 +667,7 @@ public enum Queries {
         return out
     }
 
-    /// Filtres de rôle de la visionneuse (document UX §4.3).
+    /// Role filters of the viewer (UX document §4.3).
     public enum RoleFilter: String, CaseIterable, Sendable {
         case all, user, agent, tools, errors
         var predicate: String {
@@ -681,7 +681,7 @@ public enum Queries {
         }
     }
 
-    /// Comptes par rôle pour les puces du transcript.
+    /// Counts per role for the transcript chips.
     public struct RoleCounts: Codable, Sendable, Equatable {
         public var all = 0, user = 0, agent = 0, tools = 0, errors = 0, meta = 0
         public init() {}
@@ -702,7 +702,7 @@ public enum Queries {
         return c
     }
 
-    /// Page de transcript filtrée par rôle ; les messages injectés par le harnais restent masqués sauf `showMeta`.
+    /// Transcript page filtered by role; messages injected by the harness stay hidden unless `showMeta`.
     public static func transcriptPage(_ db: Database, sessionID: String, filter: RoleFilter, showMeta: Bool,
                                       offset: Int, limit: Int) throws -> [TranscriptItem] {
         let rows = try Row.fetchAll(db, sql: """
@@ -714,7 +714,7 @@ public enum Queries {
         return try items(db, rows)
     }
 
-    /// Rang d'un message dans la liste filtrée « Tout » (pour ouvrir la page qui le contient).
+    /// Rank of a message in the "Tout" (all) filtered list (to open the page that contains it).
     public static func pageOffset(_ db: Database, sessionID: String, uuid: String, showMeta: Bool) throws -> Int? {
         guard let r = try Row.fetchOne(db, sql: "SELECT ts, byte_offset FROM messages WHERE uuid=? AND session_id=?", arguments: [uuid, sessionID]) else { return nil }
         return try Int.fetchOne(db, sql: """
@@ -741,7 +741,7 @@ public enum Queries {
         }
     }
 
-    /// Ligne brute du transcript à un décalage donné (sorties d'outils, jamais stockées dans la base).
+    /// Raw transcript line at a given offset (tool outputs, never stored in the database).
     public static func rawLine(path: String, offset: Int64) -> Data? {
         guard let h = FileHandle(forReadingAtPath: path) else { return nil }
         defer { try? h.close() }
@@ -756,7 +756,7 @@ public enum Queries {
         return out
     }
 
-    /// Texte des sorties d'outils d'une ligne `tool_result`, et indicateur d'erreur.
+    /// Text of the tool outputs of a `tool_result` line, and an error flag.
     public static func toolOutputs(path: String, offset: Int64) -> [(toolUseID: String?, text: String, isError: Bool)] {
         guard let d = rawLine(path: path, offset: offset),
               let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any],
@@ -774,8 +774,8 @@ public enum Queries {
     }
 }
 
-/// Rend lisible un premier prompt : une commande slash brute (`<command-name>/goal</command-name>
-/// <command-args>…</command-args>`) devient « /goal … ».
+/// Makes a first prompt readable: a raw slash command (`<command-name>/goal</command-name>
+/// <command-args>…</command-args>`) becomes "/goal …".
 public func cleanPrompt(_ s: String) -> String {
     func tag(_ name: String) -> String? {
         guard let a = s.range(of: "<\(name)>"), let b = s.range(of: "</\(name)>", range: a.upperBound..<s.endIndex) else { return nil }
@@ -796,14 +796,14 @@ public func oneLine(_ s: String, max: Int) -> String {
     return t
 }
 
-/// Texte pris au pied de la lettre dans un motif LIKE (`ESCAPE '\\'`) : « % » et « _ » n'y sont plus des jokers.
+/// Text taken literally in a LIKE pattern (`ESCAPE '\\'`): "%" and "_" are no longer wildcards there.
 public func likeLiteral(_ s: String) -> String {
     s.replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "%", with: "\\%").replacingOccurrences(of: "_", with: "\\_")
 }
 
-/// Cite une valeur pour un shell. Le résultat ne contient que de l'imprimable : ces commandes sont aussi tapées dans
-/// un terminal (`write text`, `do script`), où l'éditeur de ligne obéit à ^U, ^C ou Entrée avant toute analyse des
-/// apostrophes. Une valeur qui porte un caractère de contrôle passe donc en `$'…'`, octets en `\xNN`.
+/// Quotes a value for a shell. The result contains only printable characters: these commands are also typed into
+/// a terminal (`write text`, `do script`), where the line editor obeys ^U, ^C or Return before any parsing of
+/// quotes. A value that carries a control character therefore goes into `$'…'`, with bytes as `\xNN`.
 public func shellQuoted(_ s: String) -> String {
     let safe = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_./:@%+=")
     if !s.isEmpty, s.unicodeScalars.allSatisfy({ safe.contains($0) }) { return s }

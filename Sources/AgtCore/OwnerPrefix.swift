@@ -1,10 +1,10 @@
 import Foundation
 
-/// Préfixe de propriétaire posé devant un nom de session (« RJ · Reprise du skill job-search ») pour qu'une liste
-/// Remote Control partagée dise à qui est chaque session. Il reste dans le nom ; la liste de l'app l'atténue.
+/// Owner prefix placed in front of a session name (« RJ · Reprise du skill job-search ») so that a shared Remote
+/// Control list says whose each session is. It stays in the name; the app's list dims it.
 public enum OwnerPrefix {
-    /// Sépare « RJ · » du reste du nom : des initiales (1 à 4 lettres majuscules), le point médian, puis un nom
-    /// non vide. Rend nil quand le nom n'a pas cette forme.
+    /// Splits « RJ · » from the rest of the name: initials (1 to 4 uppercase letters), the middle dot, then a
+    /// non-empty name. Returns nil when the name does not have this shape.
     public static func split(_ name: String) -> (prefix: String, rest: String)? {
         guard let r = name.range(of: #"^\p{Lu}{1,4} · (?=\S)"#, options: .regularExpression) else { return nil }
         return (String(name[r]), String(name[r.upperBound...]))

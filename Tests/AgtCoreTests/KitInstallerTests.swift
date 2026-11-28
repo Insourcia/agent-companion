@@ -2,8 +2,8 @@
 import Foundation
 import Testing
 
-/// Installation à la carte du kit, sur des profils jetables : deux profils qui partagent leur settings.json et
-/// leur CLAUDE.md par des liens (comme `~/.claude-1` et `~/.claude-2`), les commandes `claude` et `npx` simulées.
+/// Pick-and-choose kit installation on throwaway profiles: two profiles sharing their settings.json and
+/// CLAUDE.md through links (like `~/.claude-1` and `~/.claude-2`), with simulated `claude` and `npx` commands.
 @Suite struct KitInstallerTests {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent("agco-kit-inst-\(UUID().uuidString)", isDirectory: true)
 
@@ -54,7 +54,7 @@ import Testing
 
     func kit(_ version: Int, env: String, script: String) -> KitBundle {
         var b = KitBundle(note: nil, claudeMd: "Répondre en français (\(version)).", settings: ["env": ["EQUIPE": .string(env)], "permissions": ["allow": ["Read", "Bash(git status)"]]],
-                          skills: [KitSkillSource(depot: "gitlab.com/equipe/skills", skills: ["s1", "s2"])],
+                          skills: [KitSkillSource(repo: "gitlab.com/equipe/skills", skills: ["s1", "s2"])],
                           plugins: [KitPlugin(name: "outils", version: "1.0.0", files: [
                             KitFile(path: ".claude-plugin/plugin.json", executable: false, data: Data(#"{"name":"outils"}"#.utf8)),
                             KitFile(path: "scripts/x.sh", executable: true, data: Data(script.utf8)),
@@ -70,7 +70,7 @@ import Testing
         let originalMd = try String(contentsOf: s.sharedClaudeMd, encoding: .utf8)
         let all = KitChoice(settings: true, claudeMd: true, plugins: ["outils"], skills: ["s1", "s2"], profiles: [s.p1, s.p2])
 
-        // Installation : un seul settings.json et un seul CLAUDE.md réels, deux profils Claude Code distincts.
+        // Installation: a single real settings.json and a single real CLAUDE.md, two distinct Claude Code profiles.
         let v1 = kit(1, env: "un", script: "echo 1")
         let (st1, r1) = inst.apply(v1, choice: all, now: 10)
         #expect(st1.version == 1 && st1.settingsLayers.count == 1 && st1.claudeMdFiles.count == 1)
@@ -87,15 +87,15 @@ import Testing
             "[.claude-2] plugin marketplace add \(inst.marketplaceDir.path)", "[.claude-2] plugin install outils@\(market)",
             "-y skills add gitlab.com/equipe/skills -s s1 -g -a claude-code -y",
         ])
-        // s2 est déjà là, posé par autre chose : il n'est pas remplacé.
+        // s2 is already there, put in place by something else: it is not replaced.
         #expect(r1.errors.count == 1 && r1.errors[0].contains("s2") && st1.skills == ["s1": "gitlab.com/equipe/skills"])
         #expect(r1.restartNeeded && st1.choice.skills == ["s1", "s2"])
 
-        // Même kit : rien ne se relance côté plugins et skills.
+        // Same kit: nothing is rerun on the plugins and skills side.
         _ = inst.apply(v1, choice: all, now: 11)
         #expect(s.recorder.take() == ["[.claude-1] plugin marketplace update \(market)", "[.claude-2] plugin marketplace update \(market)"])
 
-        // Nouvelle version : réglages remplacés, plugin mis à jour (ses fichiers ont changé), skills de branche rafraîchis.
+        // New version: settings replaced, plugin updated (its files changed), branch skills refreshed.
         let (st2, _) = inst.apply(kit(2, env: "deux", script: "echo 2"), choice: all, now: 20)
         let s2 = try KitSettings.load(s.sharedSettings)
         #expect(st2.version == 2 && s2["env"] == ["EQUIPE": "deux"])
@@ -106,7 +106,7 @@ import Testing
             "-y skills update s1 -g -y",
         ])
 
-        // Un profil décoché : ses plugins partent, la couche commune reste (fichier partagé avec l'autre profil).
+        // A profile unchecked: its plugins go, the common layer stays (file shared with the other profile).
         var one = all
         one.profiles = [s.p1]
         let (st3, _) = inst.apply(kit(2, env: "deux", script: "echo 2"), choice: one, now: 30)
@@ -114,7 +114,7 @@ import Testing
         #expect(s.recorder.take() == ["[.claude-1] plugin marketplace update \(market)",
                                       "[.claude-2] plugin uninstall outils@\(market)", "[.claude-2] plugin marketplace remove \(market)"])
 
-        // Tout retirer : le profil revient à l'identique, et le kit ne laisse rien.
+        // Remove everything: the profile is back to exactly what it was, and the kit leaves nothing behind.
         let (st4, r4) = inst.apply(nil, choice: .none, now: 40)
         #expect(r4.errors.isEmpty && st4 == {
             var e = KitInstallState(); e.notifiedVersion = nil; return e
@@ -133,8 +133,8 @@ import Testing
         #expect(!KitInstaller.sameRepo("gitlab.com/a/b", "gitlab.com/a/c"))
     }
 
-    /// Le vrai `claude plugin` sur un profil jetable (`AGCO_KIT_CLAUDE=1`) : marketplace locale, installation,
-    /// mise à jour quand les fichiers changent, retrait.
+    /// The real `claude plugin` on a throwaway profile (`AGCO_KIT_CLAUDE=1`): local marketplace, installation,
+    /// update when the files change, removal.
     @Test(.enabled(if: ProcessInfo.processInfo.environment["AGCO_KIT_CLAUDE"] != nil && KitTools.detect().claude != nil))
     func realClaudeInstallsTheLocalMarketplace() throws {
         let profile = root.appendingPathComponent("profil")

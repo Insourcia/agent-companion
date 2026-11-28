@@ -4,22 +4,22 @@ import Darwin
 import Foundation
 import GRDB
 
-/// Capture de la disposition iTerm (toutes les 60 s, portée de `cc-tabs-snapshot`) et restauration après
-/// un redémarrage (portée de `ccrestore`). Les instantanés ont la forme de `layout.json`.
+/// Capture of the iTerm layout (every 60 s, ported from `cc-tabs-snapshot`) and restore after
+/// a reboot (ported from `ccrestore`). Snapshots have the shape of `layout.json`.
 public final class Snapshots: @unchecked Sendable {
     public let lifecycle: Lifecycle
     let queue = DispatchQueue(label: "agcod.snapshots", qos: .utility)
     var timer: DispatchSourceTimer?
     public static let keepDays = 7
-    /// Dérive de `kern.boottime` d'environ une seconde : deux instants à moins de 60 s sont le même démarrage.
+    /// `kern.boottime` drifts by about a second: two instants less than 60 s apart are the same boot.
     public static let bootDrift = 60
 
     public init(lifecycle: Lifecycle) { self.lifecycle = lifecycle }
 
-    /// Appelé après chaque capture, même sans changement (miroir Notion de la disposition).
+    /// Called after each capture, even with no change (Notion mirror of the layout).
     public var onCaptured: ((Layout) -> Void)?
 
-    // MARK: Forme de layout.json
+    // MARK: Shape of layout.json
 
     public struct Layout: Codable, Sendable {
         public var boot_epoch: Int
@@ -63,10 +63,10 @@ public final class Snapshots: @unchecked Sendable {
         spinner.stringByReplacingMatches(in: s, range: NSRange(s.startIndex..., in: s), withTemplate: "")
     }
 
-    /// Script de lecture complète (fenêtres, positions, onglets, panneaux). `tab` est un mot réservé
-    /// d'AppleScript : le séparateur passe par une variable.
-    /// Lecture en bloc, comme `Scripts.listSessions` : propriété par propriété et onglet par onglet, la capture
-    /// prenait jusqu'à 15 s avec une soixantaine d'onglets et retenait la file AppleScript d'iTerm (réveil bloqué).
+    /// Script for a full read (windows, positions, tabs, panes). `tab` is an AppleScript reserved
+    /// word: the separator goes through a variable.
+    /// Bulk read, like `Scripts.listSessions`: property by property and tab by tab, the capture
+    /// took up to 15 s with about sixty tabs and held up iTerm's AppleScript queue (wake blocked).
     public static let layoutScript = """
     set sep to ASCII character 9
     tell application "iTerm2"
@@ -98,7 +98,7 @@ public final class Snapshots: @unchecked Sendable {
     end tell
     """
 
-    /// Construit l'instantané à partir de la sortie du script et des sessions vivantes (jointure par tty).
+    /// Builds the snapshot from the script output and the live sessions (joined by tty).
     public static func layout(from out: String, live: [LiveSession], boot: Int, now: Int) -> Layout {
         let byTTY = Dictionary(live.compactMap { l in l.tty.map { ($0, l) } }, uniquingKeysWith: { a, b in
             (a.entry.updatedAt ?? 0) >= (b.entry.updatedAt ?? 0) ? a : b
@@ -119,7 +119,7 @@ public final class Snapshots: @unchecked Sendable {
                               tty: tty, iterm_session: f[6], title: cleanTitle(f[7...].joined(separator: "\t")),
                               window_slot: nil, claude: claude))
         }
-        // Rang de fenêtre par position à l'écran : l'ordre AppleScript suit le premier plan, qui change à chaque clic.
+        // Window rank by on-screen position: the AppleScript order follows the front-to-back order, which changes on every click.
         let windows = Dictionary(panes.map { ($0.window_id, $0.bounds ?? [0, 0, 0, 0]) }, uniquingKeysWith: { a, _ in a })
         let order = windows.keys.sorted { a, b in
             let x = windows[a]!, y = windows[b]!
@@ -143,7 +143,7 @@ public final class Snapshots: @unchecked Sendable {
         timer = t
     }
 
-    /// Une capture ; n'écrit rien si la disposition n'a pas changé. iTerm fermé : rien n'est écrit.
+    /// One capture; writes nothing if the layout has not changed. iTerm closed: nothing is written.
     @discardableResult
     public func capture() throws -> Int64? {
         guard lifecycle.iterm.isRunning else { return nil }
@@ -153,7 +153,7 @@ public final class Snapshots: @unchecked Sendable {
         return try store(layout)
     }
 
-    /// Enregistre un instantané s'il diffère du précédent du même démarrage, et purge au-delà de 7 jours.
+    /// Records a snapshot if it differs from the previous one of the same boot, and purges beyond 7 days.
     @discardableResult
     public func store(_ layout: Layout) throws -> Int64? {
         let enc = JSONEncoder.sorted
@@ -176,8 +176,8 @@ public final class Snapshots: @unchecked Sendable {
         }
     }
 
-    /// Reprend les instantanés de `cc-tabs-snapshot` (layout.json, boots/, history/) des 7 derniers jours,
-    /// tant que le démon n'a pas l'autorisation de lire iTerm lui-même.
+    /// Takes over the `cc-tabs-snapshot` snapshots (layout.json, boots/, history/) of the last 7 days,
+    /// as long as the daemon is not allowed to read iTerm itself.
     public func importLegacyLayouts() {
         let base = lifecycle.legacy.dir
         var files = [base.appendingPathComponent("layout.json")]
@@ -196,7 +196,7 @@ public final class Snapshots: @unchecked Sendable {
                                   arguments: [l.captured_at, l.boot_epoch, Self.bootDrift])
             }) ?? nil
             if exists == true { continue }
-            // Même déduplication qu'une capture : une disposition identique à la précédente n'est pas gardée.
+            // Same deduplication as a capture: a layout identical to the previous one is not kept.
             if (try? store(l)) ?? nil != nil { n += 1 }
         }
         if n > 0 { AgtLog.shared.info("instantanés iTerm : \(n) repris de cc-tabs") }
@@ -214,7 +214,7 @@ public final class Snapshots: @unchecked Sendable {
         public var asleepOverHours = 24.0
         public var keepRecent = 10
         public var localOK = false
-        /// Restreint la restauration à ces sessions (cases décochées dans le bandeau de l'app).
+        /// Restricts the restore to these sessions (boxes unchecked in the app's banner).
         public var only: Set<String>?
         public init() {}
     }
@@ -223,7 +223,7 @@ public final class Snapshots: @unchecked Sendable {
         public var snapshot_id: Int64
         public var boot_epoch: Int
         public var captured_at: Int
-        public var windows: [[String]]          // identifiants de session par fenêtre
+        public var windows: [[String]]          // session ids per window
         public var opened: [String]
         public var left_asleep: [String]
         public var already_live: [String]
@@ -231,7 +231,7 @@ public final class Snapshots: @unchecked Sendable {
         public var handoffs: [String]?
     }
 
-    /// Instantané à restaurer : le plus récent pris avant le démarrage courant qui contient une session Claude.
+    /// Snapshot to restore: the most recent one taken before the current boot that contains a Claude session.
     func pick(_ o: RestoreOptions) throws -> (Int64, Layout) {
         let boot = Self.bootEpoch()
         let rows = try lifecycle.db.read { db in
@@ -246,13 +246,13 @@ public final class Snapshots: @unchecked Sendable {
                   l.panes.contains(where: { $0.claude != nil }) else { continue }
             return (id, l)
         }
-        throw AgtError.notFound(o.snapshotID != nil ? "instantané \(o.snapshotID!) introuvable" : "aucun instantané pris avant le redémarrage courant")
+        throw AgtError.notFound(o.snapshotID != nil ? L(format: "snapshot %@ not found", "\(o.snapshotID!)") : L("no snapshot taken before the current restart"))
     }
 
     public func restore(_ o: RestoreOptions) throws -> RestorePlan {
         let (sid, layout) = try pick(o)
         if !o.dryRun, let polluted = Self.itermPolluted() {
-            throw AgtError.refused("iTerm2 (pid \(polluted)) a hérité de CLAUDE_CODE_CHILD_SESSION : ses sessions se croiraient sous-agents. Quitter iTerm et le relancer depuis le Dock.")
+            throw AgtError.refused(L(format: "iTerm2 (pid %@) inherited CLAUDE_CODE_CHILD_SESSION: its sessions would think they are subagents. Quit iTerm and relaunch it from the Dock.", "\(polluted)"))
         }
         let liveIDs = Set(lifecycle.live.refreshNow().map(\.entry.sessionId))
         var seen = Set<String>()
@@ -264,7 +264,7 @@ public final class Snapshots: @unchecked Sendable {
             if let only = o.only, !only.contains(c.session_id) { continue }
             panes.append(p)
         }
-        // Sessions inactives depuis longtemps : laissées endormies (hors des plus récentes, des épinglées et des occupées).
+        // Sessions idle for a long time: left asleep (except the most recent, pinned and busy ones).
         var asleep: [String] = []
         if !o.all {
             let ids = panes.compactMap { $0.claude?.session_id }
@@ -307,20 +307,20 @@ public final class Snapshots: @unchecked Sendable {
                 } else if let dir = c.config_dir {
                     cmd = Queries.resumeCommand(sessionID: c.session_id, configDir: dir, cwd: c.cwd)
                 } else {
-                    throw AgtError.notFound("session \(c.session_id) inconnue")
+                    throw AgtError.notFound(L(format: "unknown session %@", c.session_id))
                 }
                 return (p.tab, !o.typeOnly, cmd)
             }
             scripts.append(Scripts.restoreWindow(bounds: g.first?.bounds, stagger: o.stagger, items: items))
-            // Le script attend `stagger` secondes entre deux onglets : le délai de 15 s par défaut coupait toute
-            // fenêtre de plus de cinq onglets. Large marge en plus pour un iTerm qui démarre après un redémarrage.
+            // The script waits `stagger` seconds between two tabs: the default 15 s timeout cut off any
+            // window with more than five tabs. Plus a wide margin for an iTerm starting up after a reboot.
             timeouts.append(30 + Double(items.count * (o.stagger + 3)))
         }
         var plan = RestorePlan(snapshot_id: sid, boot_epoch: layout.boot_epoch, captured_at: layout.captured_at,
                                windows: groups.map { $0.map { $0.claude!.session_id } }, opened: open.map { $0.claude!.session_id },
                                left_asleep: asleep, already_live: alreadyLive, scripts: o.dryRun ? scripts : nil, handoffs: nil)
         if o.dryRun { return plan }
-        // Les endormies d'abord, puis une fenêtre par appel.
+        // Sleeping ones first, then one window per call.
         if !asleep.isEmpty {
             let now = nowMs()
             try lifecycle.db.write { db in
@@ -332,7 +332,7 @@ public final class Snapshots: @unchecked Sendable {
                         INSERT INTO sleep_states(session_id, slept_at, resume_command, cwd, profile_id, note, reason, freed_bytes, tty, name)
                         VALUES(?,?,?,?,?,?,?,?,?,?) ON CONFLICT(session_id) DO NOTHING
                         """, arguments: [c.session_id, now, dir.map { Queries.resumeCommand(sessionID: c.session_id, configDir: $0, cwd: c.cwd) },
-                                         c.cwd, profileID, "laissée endormie après le redémarrage", "auto", nil, nil, c.name])
+                                         c.cwd, profileID, L("left asleep after the restart"), "auto", nil, nil, c.name])
                 }
             }
             lifecycle.onChange(["sleep_states"])
@@ -346,7 +346,7 @@ public final class Snapshots: @unchecked Sendable {
         return plan
     }
 
-    /// PID d'iTerm s'il a hérité de l'environnement d'une session Claude Code.
+    /// PID of iTerm if it inherited the environment of a Claude Code session.
     static func itermPolluted() -> pid_t? {
         for p in Processes.all() where p.comm == "iTerm2" {
             if Processes.environment(p.pid)["CLAUDE_CODE_CHILD_SESSION"] != nil { return p.pid }
@@ -356,8 +356,8 @@ public final class Snapshots: @unchecked Sendable {
 }
 
 extension Scripts {
-    /// Recrée une fenêtre : un onglet par numéro d'onglet, un split vertical par panneau supplémentaire,
-    /// puis lance (ou tape sans Entrée) chaque commande ; la position de la fenêtre est appliquée à la fin.
+    /// Recreates a window: one tab per tab number, one vertical split per extra pane,
+    /// then runs (or types without Enter) each command; the window position is applied at the end.
     public static func restoreWindow(bounds: [Int]?, stagger: Int, items: [(tab: Int, run: Bool, command: String)]) -> String {
         let list = items.map { "{\($0.tab), \($0.run ? "true" : "false"), \(q($0.command))}" }.joined(separator: ", ")
         let b = bounds.flatMap { $0.count == 4 ? "{\($0[0]), \($0[1]), \($0[2]), \($0[3])}" : nil }

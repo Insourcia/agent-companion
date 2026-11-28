@@ -2,8 +2,8 @@ import AgtCore
 import CryptoKit
 import Foundation
 
-/// Serveur MCP stdio que le pont lance pour toutes les sessions. Les valeurs d'`env` ne sortent jamais du
-/// processus lancé : ni journal, ni base, ni statut (seuls leurs noms sont exposés).
+/// Stdio MCP server that the bridge launches for all sessions. `env` values never leave the launched process:
+/// not in logs, the database or status (only their names are exposed).
 public struct MCPServerSpec: Sendable, Equatable {
     public var name: String
     public var command: String
@@ -15,14 +15,14 @@ public struct MCPServerSpec: Sendable, Equatable {
         self.name = name; self.command = command; self.args = args; self.env = env; self.cwd = cwd
     }
 
-    /// Nom utilisable dans le chemin `/<serveur>/mcp` : lettres, chiffres, `-`, `_`, `.`.
+    /// Name usable in the `/<server>/mcp` path: letters, digits, `-`, `_`, `.`.
     public static func validName(_ n: String) -> Bool {
         !n.isEmpty && n.count <= 100 && n.unicodeScalars.allSatisfy { CharacterSet.alphanumerics.contains($0) || "-_.".unicodeScalars.contains($0) }
     }
 }
 
 extension MCPServerSpec {
-    /// Commande, arguments et variables déclarées, `${VAR}` développés comme au lancement par le pont.
+    /// Command, arguments and declared variables, with `${VAR}` expanded as the bridge does at launch.
     public struct Resolved: Equatable {
         public var command: String
         public var args: [String]
@@ -37,9 +37,9 @@ extension MCPServerSpec {
         return Resolved(command: command, args: args, env: env, missing: x.missing)
     }
 
-    /// Empreinte d'une déclaration développée : le relais d'une session et le pont la calculent chacun de leur côté,
-    /// et la session ne passe par la copie partagée que si elles sont égales (même commande, mêmes valeurs).
-    /// Seule l'empreinte circule, jamais les valeurs.
+    /// Fingerprint of an expanded declaration: a session's relay and the bridge each compute it on their own side,
+    /// and the session only goes through the shared copy if they match (same command, same values).
+    /// Only the fingerprint travels, never the values.
     public static func fingerprint(command: String, args: [String], env: [String: String]) -> String {
         var h = SHA256()
         for part in [command] + args + ["\u{1}"] + env.keys.sorted().map({ "\($0)=\(env[$0]!)" }) {
@@ -59,12 +59,12 @@ public struct MCPBridgeFailure: Error, CustomStringConvertible, Sendable {
 }
 
 public enum MCPSpecReader {
-    /// Lit un fichier au format `{"mcpServers": {...}}` (celui de `mcp-shared.json` ou d'un `.mcp.json`), ou
-    /// directement `{nom: déclaration}`. Ne rend que les serveurs stdio ; les autres sont déjà partageables tels quels.
+    /// Reads a file in the `{"mcpServers": {...}}` format (that of `mcp-shared.json` or a `.mcp.json`), or
+    /// `{name: declaration}` directly. Returns only stdio servers; the others can already be shared as they are.
     public static func read(_ url: URL) throws -> [MCPServerSpec] {
-        guard let data = try? Data(contentsOf: url) else { throw MCPBridgeFailure("fichier \(url.path) illisible") }
+        guard let data = try? Data(contentsOf: url) else { throw MCPBridgeFailure(L(format: "file %@ unreadable", url.path)) }
         guard let o = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else {
-            throw MCPBridgeFailure("fichier \(url.path) : JSON attendu")
+            throw MCPBridgeFailure(L(format: "file %@: JSON expected", url.path))
         }
         let servers = (o["mcpServers"] as? [String: Any]) ?? o
         var out: [MCPServerSpec] = []
@@ -72,7 +72,7 @@ public enum MCPSpecReader {
             guard let v = raw as? [String: Any], let command = v["command"] as? String, !command.isEmpty else { continue }
             let type = (v["type"] as? String) ?? "stdio"
             guard type == "stdio", MCPServerSpec.validName(name) else { continue }
-            // Déclaration relayée (`agco mcp-relais <nom> -- …`) : le pont lance la commande d'origine, jamais le relais.
+            // Relayed declaration (`agco mcp-relay <name> -- …`): the bridge launches the original command, never the relay.
             var cmd = command, args = (v["args"] as? [String]) ?? []
             if let u = MCPRelayDecl.unwrap(command: cmd, args: args) { (cmd, args) = u }
             out.append(MCPServerSpec(name: name, command: cmd, args: args,
@@ -81,8 +81,8 @@ public enum MCPSpecReader {
         return out.sorted { $0.name < $1.name }
     }
 
-    /// PATH d'une session complété des dossiers usuels, ajoutés à la fin : l'ordre choisi par l'utilisateur
-    /// (quel `node`, quel `npx`) reste le sien.
+    /// A session's PATH with the usual directories appended: the order chosen by the user
+    /// (which `node`, which `npx`) stays theirs.
     public static func appendedPath(home: String = NSHomeDirectory(), current: String? = ProcessInfo.processInfo.environment["PATH"]) -> String {
         var dirs = (current ?? "").split(separator: ":").map(String.init)
         var seen = Set(dirs)
@@ -90,8 +90,8 @@ public enum MCPSpecReader {
         return dirs.filter { !$0.isEmpty }.joined(separator: ":")
     }
 
-    /// PATH des serveurs lancés : celui du démon (lancé par launchd, donc court) complété des dossiers usuels,
-    /// dont la version de node la plus récente sous nvm, pour que `npx` et `uvx` se trouvent comme dans un shell.
+    /// PATH for launched servers: the daemon's (started by launchd, hence short) plus the usual directories,
+    /// including the newest node version under nvm, so that `npx` and `uvx` resolve as they would in a shell.
     public static func defaultPath(home: String = NSHomeDirectory(), current: String? = ProcessInfo.processInfo.environment["PATH"]) -> String {
         var dirs = ["\(home)/.local/bin", "/opt/homebrew/bin", "/usr/local/bin"]
         let nvm = "\(home)/.nvm/versions/node"
@@ -108,10 +108,10 @@ public enum MCPSpecReader {
     }
 }
 
-/// Développe `${VAR}` et `${VAR:-défaut}` dans une déclaration de serveur, comme Claude Code. La valeur vient de
-/// l'environnement du démon, sinon de `launchctl getenv` (une variable posée par `launchctl setenv` après le
-/// démarrage du démon n'est pas dans son environnement). Les noms introuvables sont relevés dans `missing` ;
-/// les valeurs ne sont jamais journalisées.
+/// Expands `${VAR}` and `${VAR:-default}` in a server declaration, like Claude Code. The value comes from the
+/// daemon's environment, otherwise from `launchctl getenv` (a variable set with `launchctl setenv` after the
+/// daemon started is not in its environment). Names that cannot be found are collected in `missing`;
+/// values are never logged.
 public final class MCPEnvExpander {
     let base: [String: String]
     let lookup: (String) -> String?

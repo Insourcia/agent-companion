@@ -4,8 +4,8 @@ import Foundation
 import GRDB
 import Testing
 
-/// Comptes vus par dossier (schéma v9) : un dossier où l'on se reconnecte d'un compte à l'autre est signalé,
-/// pour lui proposer un dossier par compte.
+/// Accounts seen per folder (schema v9): a folder where the user signs in to one account after another is flagged,
+/// to offer it one folder per account.
 @Suite struct AccountSwitchTests {
     func pool() throws -> DatabasePool {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("agco-switch-\(UUID().uuidString)")
@@ -25,13 +25,13 @@ import Testing
         try sync(db, ["/p/.claude": .init(uuid: "A", email: "a@x")], at: 1_000)
         #expect(try db.read { try AccountSwitch.detect($0) }.isEmpty, "un seul compte vu")
 
-        // `/logout` puis `/login` sur B dans le même dossier.
+        // `/logout` then `/login` on B in the same folder.
         try sync(db, ["/p/.claude": .init(uuid: "B", email: "b@x")], at: 2_000)
         let w = try #require(try db.read { try AccountSwitch.detect($0) }.first)
         #expect(w.profileID == 1 && w.currentEmail == "b@x" && w.otherUUID == "A" && w.otherEmail == "a@x")
         #expect(w.otherName == "a@x" && w.currentName == "b@x")
 
-        // A reçoit son propre dossier : plus rien à proposer.
+        // A gets its own folder: nothing left to offer.
         try sync(db, ["/p/.claude": .init(uuid: "B", email: "b@x"), "/p/.claude-2": .init(uuid: "A", email: "a@x")], at: 3_000)
         #expect(try db.read { try AccountSwitch.detect($0) }.isEmpty)
     }
@@ -42,10 +42,10 @@ import Testing
         try sync(db, ["/p/.claude": .init(uuid: "B", email: "b@x")], at: 2_000)
         try db.write { try AccountSwitch.ignore($0, profileID: 1) }
         #expect(try db.read { try AccountSwitch.detect($0) }.isEmpty)
-        // Retour sur A : même couple, toujours ignoré.
+        // Back on A: same pair, still ignored.
         try sync(db, ["/p/.claude": .init(uuid: "A", email: "a@x")], at: 3_000)
         #expect(try db.read { try AccountSwitch.detect($0) }.isEmpty)
-        // Un troisième compte : la question revient.
+        // A third account: the question comes back.
         try sync(db, ["/p/.claude": .init(uuid: "C", email: "c@x")], at: 4_000)
         let w = try #require(try db.read { try AccountSwitch.detect($0) }.first)
         #expect(w.currentUUID == "C" && ["A", "B"].contains(w.otherUUID))

@@ -1,15 +1,15 @@
 import Foundation
 
-/// Langue de l'interface. Le code est écrit en français et ses textes
-/// français servent de clés : en français, un texte est rendu tel quel ; en anglais, il est cherché dans
-/// `en.lproj/Localizable.strings` du paquet de l'app, et rendu en français s'il n'y est pas encore.
+/// Interface language. The code is written in English and its English strings serve as keys: in English, a
+/// string is returned as is; in French, it is looked up in the app bundle's `fr.lproj/Localizable.strings`, and
+/// returned in English if it is not there.
 ///
-/// SwiftUI traduit seul les littéraux de `Text("…")` (clés au format `%lld`, `%@` pour les interpolations) ;
-/// `L()` sert aux textes portés par une variable (`Text(p.label)`), au démon et au CLI, qui tournent depuis
-/// `Contents/MacOS` et `Contents/Helpers` : la table est cherchée dans le paquet `.app` qui les contient.
+/// SwiftUI translates `Text("…")` literals on its own (keys in `%lld`, `%@` format for interpolations);
+/// `L()` is for strings held in a variable (`Text(p.label)`), and for the daemon and the CLI, which run from
+/// `Contents/MacOS` and `Contents/Helpers`: the table is looked up in the `.app` bundle that contains them.
 public enum Lang {
-    /// `fr` ou `en`. `AGT_LANG` force la langue (essais, captures) ; sinon la première langue de macOS que
-    /// l'app connaît, le français par défaut.
+    /// `fr` or `en`. `AGT_LANG` forces the language (tests, screenshots); otherwise the first macOS language the
+    /// app knows, English by default.
     public static let current: String = resolve(env: ProcessInfo.processInfo.environment["AGT_LANG"],
                                                  preferred: Locale.preferredLanguages)
 
@@ -19,12 +19,13 @@ public enum Lang {
             if p.hasPrefix("fr") { return "fr" }
             if p.hasPrefix("en") { return "en" }
         }
-        return "fr"
+        return "en"
     }
 
-    nonisolated(unsafe) static var table: [String: String] = current == "fr" ? [:] : load(current)
+    /// Translation table of the chosen language: empty in English, the source language.
+    nonisolated(unsafe) static var table: [String: String] = current == "en" ? [:] : load(current)
 
-    /// Paquet `.app` qui contient l'exécutable (l'app, le démon ou le CLI), sinon `Bundle.main`.
+    /// `.app` bundle containing the executable (the app, the daemon or the CLI), otherwise `Bundle.main`.
     static func appResources() -> URL? {
         if Bundle.main.bundleURL.pathExtension == "app" { return Bundle.main.resourceURL }
         var url = URL(fileURLWithPath: Bundle.main.executablePath ?? CommandLine.arguments[0]).resolvingSymlinksInPath()
@@ -40,25 +41,25 @@ public enum Lang {
         return parse(dir.appendingPathComponent("\(lang).lproj/Localizable.strings"))
     }
 
-    /// Lit un `.strings` (format texte des tables de traduction, UTF-8 ou UTF-16).
+    /// Reads a `.strings` file (text format of translation tables, UTF-8 or UTF-16).
     static func parse(_ url: URL) -> [String: String] {
         (NSDictionary(contentsOf: url) as? [String: String]) ?? [:]
     }
 
     public static func text(_ key: String) -> String { table[key] ?? key }
 
-    /// Langue des textes vraiment rendus : le français tant que la table de la langue choisie manque
-    /// (tests, exécutable de `.build` hors du paquet `.app`), pour que nombres et dates suivent le texte.
-    public static var rendered: String { table.isEmpty ? "fr" : current }
+    /// Language of the strings actually rendered: English as long as the chosen language's table is missing
+    /// (tests, `.build` executable outside the `.app` bundle), so that numbers and dates follow the text.
+    public static var rendered: String { table.isEmpty ? "en" : current }
 
-    /// Nombres et dates dans la langue des textes, pas dans la région du système.
+    /// Numbers and dates in the language of the strings, not in the system region.
     public static var locale: Locale { Locale(identifier: rendered == "en" ? "en_US" : "fr_FR") }
 }
 
-/// Texte d'interface dans la langue choisie (voir `Lang`).
+/// Interface string in the chosen language (see `Lang`).
 public func L(_ key: String) -> String { Lang.text(key) }
 
-/// Texte à trous (`%@`, `%lld`, `%d`) dans la langue choisie.
+/// Format string (`%@`, `%lld`, `%d`) in the chosen language.
 public func L(format key: String, _ args: CVarArg...) -> String {
     String(format: Lang.text(key), locale: Lang.locale, arguments: args)
 }

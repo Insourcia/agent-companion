@@ -4,7 +4,7 @@ import Foundation
 import GRDB
 import Testing
 
-/// Jeux d'essai synthétiques (jamais de vrais transcripts, spec §1).
+/// Synthetic test data (never real transcripts, spec §1).
 enum Fx {
     static func line(_ o: [String: Any]) -> String {
         String(data: try! JSONSerialization.data(withJSONObject: o, options: [.sortedKeys]), encoding: .utf8)! + "\n"
@@ -83,23 +83,23 @@ let S2 = "22222222-2222-4222-8222-222222222222"
         #expect(try sb.count("SELECT count(*) FROM ingest_errors") == 1)
         #expect(sb.ingester.ignoredTypeCounts()["nouveau-type-inconnu"] == 1)
         #expect(try sb.count("SELECT count(*) FROM tool_calls") == 2)
-        #expect(try sb.count("SELECT count(*) FROM files_touched WHERE op='lecture'") == 1)
-        // Index : 1 prompt, 2 réponses, 2 appels d'outils ; la sortie d'outil n'est pas indexée.
+        #expect(try sb.count("SELECT count(*) FROM files_touched WHERE op='read'") == 1)
+        // Index: 1 prompt, 2 responses, 2 tool calls; tool output is not indexed.
         #expect(try sb.count("SELECT count(*) FROM search_docs") == 5)
         let r = try sb.pool.read { try Queries.search($0, query: "notion-summarizer.py") }
         #expect(r.total == 2)
         let r2 = try sb.pool.read { try Queries.search($0, query: "contenu") }
         #expect(r2.total == 0)
-        // Par session : les deux messages trouvés comptent pour la session, avec un extrait fait hors de FTS5.
+        // Per session: both matched messages count for the session, with a snippet built outside FTS5.
         let m = try sb.pool.read { try Queries.searchSessions($0, query: "notion-summ") }
         #expect(m.total == 2)
         #expect(m.matches.count == 1)
         #expect(m.matches.first?.count == 2)
         #expect(m.matches.first?.snippet.contains("[notion-summarizer.py]") == true)
-        var outils = Queries.SearchOptions(); outils.kinds = ["outil"]
-        #expect(try sb.pool.read { try Queries.searchSessions($0, query: "notion-summ", options: outils) }.total == 1)
-        var ailleurs = Queries.SearchOptions(); ailleurs.sessionID = S2
-        #expect(try sb.pool.read { try Queries.search($0, query: "notion-summ", options: ailleurs) }.total == 0)
+        var tools = Queries.SearchOptions(); tools.kinds = ["tool"]
+        #expect(try sb.pool.read { try Queries.searchSessions($0, query: "notion-summ", options: tools) }.total == 1)
+        var elsewhere = Queries.SearchOptions(); elsewhere.sessionID = S2
+        #expect(try sb.pool.read { try Queries.search($0, query: "notion-summ", options: elsewhere) }.total == 0)
         let s = try #require(try sb.pool.read { try Queries.summary($0, id: S1) })
         #expect(s.title == "Réparer le summarizer")
         #expect(s.messageCount == 4)
@@ -108,7 +108,7 @@ let S2 = "22222222-2222-4222-8222-222222222222"
         #expect(s.tokensIn == 220)
     }
 
-    /// Une session qui change de modèle en cours de route montre celui de sa dernière réponse, pas le plus fréquent.
+    /// A session that switches model midway shows the model of its last response, not the most frequent one.
     @Test func theSessionShowsTheModelOfItsLatestAnswer() throws {
         let sb = try Sandbox()
         try sb.write("p1", S1, [
@@ -145,7 +145,7 @@ let S2 = "22222222-2222-4222-8222-222222222222"
         let sb = try Sandbox()
         try sb.write("p1", S1, [Fx.user("u1", S1, "un"), Fx.assistant("a1", S1, "deux"), Fx.user("u2", S1, "trois")])
         try sb.scan()
-        // Compaction : le fichier est réécrit, plus court, avec un nouveau message.
+        // Compaction: the file is rewritten, shorter, with a new message.
         try sb.write("p1", S1, [Fx.user("c1", S1, "résumé de compaction", meta: true), Fx.user("u3", S1, "quatre")])
         let c = try sb.scan()
         #expect(c.rewritten == 1)
@@ -161,25 +161,25 @@ let S2 = "22222222-2222-4222-8222-222222222222"
         try sb.write("p2", S1, base)
         try sb.scan()
         #expect(try sb.count("SELECT count(*) FROM sessions") == 1)
-        #expect(try sb.count("SELECT count(*) FROM session_copies WHERE state='identique'") == 2)
+        #expect(try sb.count("SELECT count(*) FROM session_copies WHERE state='identical'") == 2)
         #expect(try sb.count("SELECT count(*) FROM messages") == 3)
         #expect(try sb.pool.read { try Queries.search($0, query: "trois") }.groups.count == 1)
         // p1 avance : p2 devient en retard.
         try sb.append("p1", S1, Fx.assistant("a2", S1, "quatre"))
         try sb.scan()
         let states = try sb.pool.read { try Row.fetchAll($0, sql: "SELECT p.label, c.state FROM session_copies c JOIN profiles p ON p.id=c.profile_id ORDER BY p.label") }
-        #expect(states.map { $0["state"] as String } == ["identique", "en_retard"])
-        // p2 écrit de son côté : divergence.
+        #expect(states.map { $0["state"] as String } == ["identical", "behind"])
+        // p2 writes on its own side: divergence.
         try sb.append("p2", S1, Fx.user("x1", S1, "branche p2"))
         try sb.scan()
-        #expect(try sb.count("SELECT count(*) FROM session_copies WHERE state='divergente'") == 1)
-        // Transcript supprimé : la copie disparaît, la session reste cherchable.
+        #expect(try sb.count("SELECT count(*) FROM session_copies WHERE state='diverged'") == 1)
+        // Transcript deleted: the copy disappears, the session stays searchable.
         try FileManager.default.removeItem(at: sb.file("p2", S1))
         try FileManager.default.removeItem(at: sb.file("p1", S1))
         let c = try sb.scan()
         #expect(c.disappeared == 2)
         let s = try #require(try sb.pool.read { try Queries.summary($0, id: S1) })
-        #expect(s.state == .archivee)
+        #expect(s.state == .archived)
         #expect(try sb.pool.read { try Queries.search($0, query: "quatre") }.total == 1)
     }
 
@@ -228,7 +228,7 @@ let S2 = "22222222-2222-4222-8222-222222222222"
         #expect(Queries.ftsQuery("OR") == "")
     }
 
-    /// `.` est un caractère de mot : « flamant. » en fin de phrase doit se trouver par « flamant ».
+    /// `.` is a word character: "flamant." at the end of a sentence must be found by "flamant".
     @Test func searchFindsWordBeforeFinalPeriod() throws {
         let sb = try Sandbox()
         try sb.write("p1", S1, [Fx.user("u1", S1, "question"), Fx.assistant("a1", S1, "Je regarde le dossier flamant.")])

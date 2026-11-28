@@ -6,36 +6,36 @@ import GRDB
 
 struct QuotasCommand: ParsableCommand {
     static let configuration = CommandConfiguration(commandName: "quotas",
-        abstract: "Quotas Claude Code par profil (fenêtre 5 h, semaine, par modèle) et conseil de bascule.",
+        abstract: L("Claude Code quotas per profile (5 h window, week, per model) and switch advice."),
         subcommands: [QuotasShowCommand.self, QuotasCompareCommand.self, QuotasStatuslineCommand.self, QuotasDirectCommand.self], defaultSubcommand: QuotasShowCommand.self)
 }
 
 struct QuotasShowCommand: ParsableCommand {
-    static let configuration = CommandConfiguration(commandName: "show", abstract: "Derniers relevés.")
-    @Flag(name: .long, help: "Relever maintenant (endpoint d'usage).") var refresh = false
+    static let configuration = CommandConfiguration(commandName: "show", abstract: L("Latest readings."))
+    @Flag(name: .long, help: ArgumentHelp(L("Read now (usage endpoint)."))) var refresh = false
     @OptionGroup var opts: JSONOption
     func run() throws {
         let r = daemonCall(refresh ? "quota.refresh" : "quota.status", .object([:]))
         if opts.json { printJSON(r); return }
-        // Comme la vue Quotas (philosophie d'Agent Burn) : ce qui reste, l'écart au rythme régulier, le verdict.
+        // Like the Quotas view (Agent Burn's philosophy): what remains, the gap to the steady pace, the verdict.
         let now = Date()
         for p in r.arrayValue ?? [] {
-            let at = p["read_at"]?.intValue.map { "relevé \(formatAgo($0)) (\(p["source"]?.stringValue == "statusline" ? "statusline" : "endpoint"))" } ?? "aucun relevé"
+            let at = p["read_at"]?.intValue.map { L(format: "read %@ (%@)", formatAgo($0), p["source"]?.stringValue == "statusline" ? "statusline" : "endpoint") } ?? L("never read")
             let plan = p["plan"]?.stringValue.map { " · \($0)" } ?? ""
             print("\(p["label"]?.stringValue ?? "?")\(plan)  \(at)")
             var forecasts: [String: QuotaForecast] = [:]
             for w in p["windows"]?.arrayValue ?? [] {
                 let name = w["window"]?.stringValue ?? ""
-                let label = name == "five_hour" ? "5 h" : name == "seven_day" ? "semaine" : "semaine " + name.replacingOccurrences(of: "seven_day:", with: "")
+                let label = name == "five_hour" ? "5 h" : name == "seven_day" ? L("week") : L(format: "week %@", name.replacingOccurrences(of: "seven_day:", with: ""))
                 let used = w["utilization"]?.doubleValue ?? 0
                 let fc = QuotaForecast(window: name, utilization: used, resetsAt: w["resets_at"]?.intValue, readAt: p["read_at"]?.intValue ?? nowMs(),
                                        cycleStart: w["cycle_start"]?.intValue, rhythm: w["rhythm"]?.arrayValue?.compactMap(\.doubleValue))
                 forecasts[name] = fc
                 let rest = QuotaText.percent(max(0, 100 - used)).padding(toLength: 7, withPad: " ", startingAt: 0)
                 let detail = fc.map { f in
-                    let r = f.reset > now ? "réinitialisation dans \(QuotaText.duration(f.reset.timeIntervalSince(now)))" : "réinitialisée"
-                    return " restants · \(QuotaText.pace(f.paceDelta)) · \(r)"
-                } ?? " restants"
+                    let r = f.reset > now ? L(format: "resets in %@", QuotaText.duration(f.reset.timeIntervalSince(now))) : L("already reset")
+                    return " " + L(format: "left · %@ · %@", QuotaText.pace(f.paceDelta), r)
+                } ?? " " + L("left")
                 print("  \(label.padding(toLength: 16, withPad: " ", startingAt: 0)) \(rest)\(detail)")
             }
             let session = forecasts["five_hour"].flatMap { $0.reset > now ? $0 : nil }
@@ -44,7 +44,7 @@ struct QuotasShowCommand: ParsableCommand {
             }
             if let e = p["error"]?.stringValue { print("  ! \(e)") }
             if let a = p["advice"]?.stringValue { print("  → \(a)") }
-            if p["statusline_installed"]?.boolValue == true { print("  statusline de repli installée") }
+            if p["statusline_installed"]?.boolValue == true { print("  " + L("fallback statusline installed")) }
         }
     }
 }
@@ -57,52 +57,52 @@ func profileID(_ label: String) -> Int64 {
         let l: String? = r["label"]
         if l == label || (dir as NSString).lastPathComponent.replacingOccurrences(of: ".", with: "") == label || dir == label { return r["id"] }
     }
-    fail("profil \(label) inconnu", code: Exit.notFound)
+    fail(L(format: "unknown profile %@", label), code: Exit.notFound)
 }
 
 struct QuotasStatuslineCommand: ParsableCommand {
     static let configuration = CommandConfiguration(commandName: "statusline",
-        abstract: "Installe ou retire la statusline de repli d'un profil (elle s'enchaîne à la statusline existante).",
-        discussion: "Modifie settings.json du profil (sauvegardé une fois en settings.json.agt-bak).")
-    @Option(name: .long, help: "Profil (claude-2, ou chemin).") var profile: String
-    @Flag(name: .long, help: "Installer.") var install = false
-    @Flag(name: .long, help: "Retirer.") var uninstall = false
+        abstract: L("Installs or removes a profile's fallback statusline (it chains to the existing statusline)."),
+        discussion: L("Changes the profile's settings.json (backed up once as settings.json.agt-bak)."))
+    @Option(name: .long, help: ArgumentHelp(L("Profile (claude-2, or path)."))) var profile: String
+    @Flag(name: .long, help: ArgumentHelp(L("Install."))) var install = false
+    @Flag(name: .long, help: ArgumentHelp(L("Uninstall."))) var uninstall = false
     func run() throws {
-        guard install != uninstall else { fail("--install ou --uninstall", code: ExitCode.validationFailure.rawValue) }
+        guard install != uninstall else { fail(L("--install or --uninstall"), code: ExitCode.validationFailure.rawValue) }
         let r = daemonCall("quota.statusline.install", ["profile": .int(profileID(profile)), "enabled": .bool(install)])
         if install {
-            print("statusline de repli installée pour \(profile)" + (r["chained"]?.stringValue.map { ", enchaînée à : \($0)" } ?? ""))
+            print(L(format: "fallback statusline installed for %@", profile) + (r["chained"]?.stringValue.map { L(format: ", chained to: %@", $0) } ?? ""))
         } else {
-            print("statusline de repli retirée pour \(profile)")
+            print(L(format: "fallback statusline removed for %@", profile))
         }
     }
 }
 
-/// Relevé direct (jeton de Claude Code + endpoint d'usage) : allumé par défaut, coupé dans Réglages ou ici.
+/// Direct reading (Claude Code token + usage endpoint): on by default, turned off in Settings or here.
 struct QuotasDirectCommand: ParsableCommand {
     static let configuration = CommandConfiguration(commandName: "direct",
-        abstract: "Relevé direct des quotas : état, on ou off.",
-        discussion: """
-        Le relevé direct lit le jeton OAuth de Claude Code dans le trousseau et appelle un endpoint d'usage non documenté \
-        d'Anthropic. Allumé par défaut. La page légale de Claude Code interdit aux outils tiers de collecter les jetons de \
-        session : le risque porte sur le compte Claude. Coupé, les quotas viennent de la statusline (agco quotas statusline).
-        """)
-    @Argument(help: "on ou off ; sans argument, affiche l'état.") var state: String?
+        abstract: L("Direct quota reading: status, on or off."),
+        discussion: L("""
+        Direct reading reads Claude Code's OAuth token from the keychain and calls an undocumented Anthropic usage \
+        endpoint. On by default. Claude Code's legal page forbids third-party tools from collecting session tokens: \
+        the risk is on the Claude account. When off, quotas come from the statusline (agco quotas statusline).
+        """))
+    @Argument(help: ArgumentHelp(L("on or off; with no argument, shows the status."))) var state: String?
     func run() throws {
         var params: [String: JSONValue] = [:]
         if let st = state {
-            guard st == "on" || st == "off" else { fail("on ou off attendu", code: ExitCode.validationFailure.rawValue) }
+            guard st == "on" || st == "off" else { fail(L("on or off expected"), code: ExitCode.validationFailure.rawValue) }
             params["enabled"] = .bool(st == "on")
         }
         let r = daemonCall("quota.direct", .object(params))
-        print(r["enabled"]?.boolValue == true ? "relevé direct : activé (jeton de Claude Code, endpoint d'usage)"
-                                               : "relevé direct : coupé (quotas par la statusline)")
+        print(r["enabled"]?.boolValue == true ? L("direct reading: on (Claude Code token, usage endpoint)")
+                                               : L("direct reading: off (quotas from the statusline)"))
     }
 }
 
-/// Appelé par le script de statusline : transmet l'entrée de Claude Code au démon, sans jamais échouer bruyamment.
+/// Called by the statusline script: forwards Claude Code's input to the daemon, never failing loudly.
 struct StatuslineReportCommand: ParsableCommand {
-    static let configuration = CommandConfiguration(commandName: "statusline-report", abstract: "Usage interne (statusline de repli).",
+    static let configuration = CommandConfiguration(commandName: "statusline-report", abstract: L("Internal use (fallback statusline)."),
                                                     shouldDisplay: false)
     @Option(name: .long) var configDir: String
     func run() throws {
@@ -112,17 +112,17 @@ struct StatuslineReportCommand: ParsableCommand {
     }
 }
 
-/// Critère de retrait d'Agent Burn (§9, écart 44) : pendant 7 jours, mêmes valeurs qu'Agent Burn à 1 point près,
-/// pour les deux profils. Par défaut, croise l'historique d'Agent Burn (`quota-readings.csv`, lu sans y écrire)
-/// avec le nôtre, jour par jour ; `--live` compare seulement les deux derniers relevés.
+/// Agent Burn removal criterion (§9, gap 44): for 7 days, the same values as Agent Burn within 1 point,
+/// for both profiles. By default, matches Agent Burn's history (`quota-readings.csv`, read without writing to it)
+/// against ours, day by day; `--live` only compares the two latest readings.
 struct QuotasCompareCommand: ParsableCommand {
-    static let configuration = CommandConfiguration(commandName: "compare", abstract: "Compare les relevés avec ceux d'Agent Burn (critère de retrait, §9).",
+    static let configuration = CommandConfiguration(commandName: "compare", abstract: L("Compares the readings with Agent Burn's (removal criterion, §9)."),
                                                     shouldDisplay: false)
-    @Option(name: .long, help: "Écart toléré, en points.") var tolerance = 1.0
-    @Option(name: .long, help: "Jours examinés.") var days = 7
-    @Option(name: .long, help: "Écart d'heure maximal entre deux relevés comparés, en minutes (10 avec --live).") var window: Int?
-    @Option(name: .long, help: "Historique d'Agent Burn (quota-readings.csv).") var file: String?
-    @Flag(name: .long, help: "Comparer seulement le dernier relevé de chacun (cache d'Agent Burn).") var live = false
+    @Option(name: .long, help: ArgumentHelp(L("Tolerated gap, in points."))) var tolerance = 1.0
+    @Option(name: .long, help: ArgumentHelp(L("Days examined."))) var days = 7
+    @Option(name: .long, help: ArgumentHelp(L("Maximum time gap between two compared readings, in minutes (10 with --live)."))) var window: Int?
+    @Option(name: .long, help: ArgumentHelp(L("Agent Burn history (quota-readings.csv)."))) var file: String?
+    @Flag(name: .long, help: ArgumentHelp(L("Compare only the latest reading of each (Agent Burn cache)."))) var live = false
     @OptionGroup var opts: JSONOption
 
     func run() throws {
@@ -139,7 +139,7 @@ struct QuotasCompareCommand: ParsableCommand {
         let sinceMs = Int64(since.timeIntervalSince1970 * 1000)
         let url = file.map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) } ?? AgentBurnHistory.defaultFile
         guard let text = try? String(contentsOf: url, encoding: .utf8) else {
-            fail("historique d'Agent Burn illisible (\(url.path))", code: Exit.error)
+            fail(L(format: "Agent Burn history unreadable (%@)", url.path), code: Exit.error)
         }
         let theirs = AgentBurnHistory.parse(text, since: sinceMs - 600_000)
         let tracked = Set(AgentBurnHistory.trackedDirs(text))
@@ -194,34 +194,34 @@ struct QuotasCompareCommand: ParsableCommand {
             if anyMismatch { throw ExitCode(1) }
             return
         }
-        print("Critère de retrait d'Agent Burn : 7 jours de suite aux mêmes valeurs, à \(QuotaText.number(tolerance)) point près, pour chaque profil.")
+        print(L(format: "Agent Burn removal criterion: 7 days in a row with the same values, within %@ point, for each profile.", QuotaText.number(tolerance)))
         let pct: (Double?) -> String = { $0.map(QuotaText.percent) ?? "absent" }
         for p in out {
             let label = p["profile"]?.stringValue ?? "?"
             guard p["tracked"]?.boolValue == true else {
-                print("\n\(label) : hors de la liste d'Agent Burn, non concerné par le critère")
+                print("\n" + L(format: "%@: not in Agent Burn's list, not covered by the criterion", label))
                 continue
             }
             let streak = p["streak"]?.intValue ?? 0
-            let last = p["agent_burn_last"]?.intValue.map { "dernier relevé d'Agent Burn \(formatAgo($0))" } ?? "aucun relevé d'Agent Burn sur la période"
-            print("\n\(label) : \(streak)/7 jours conformes d'affilée · \(last)")
+            let last = p["agent_burn_last"]?.intValue.map { L(format: "last Agent Burn reading %@", formatAgo($0)) } ?? L("no Agent Burn reading in the period")
+            print("\n" + L(format: "%@: %lld/7 matching days in a row · %@", label, streak, last))
             let byDay = Dictionary(uniqueKeysWithValues: (p["days"]?.arrayValue ?? []).compactMap { d in d["day"]?.stringValue.map { ($0, d) } })
             for day in dayList {
-                guard let d = byDay[day] else { print("  \(day)  ·  pas de relevé commun"); continue }
+                guard let d = byDay[day] else { print("  " + L(format: "%@  ·  no common reading", day)); continue }
                 let n = d["pairs"]?.intValue ?? 0
                 if d["ok"]?.boolValue == true {
-                    print("  \(day)  ✓  \(n) comparaisons, écart max \(QuotaText.number(d["max_diff"]?.doubleValue ?? 0)) pt")
+                    print("  " + L(format: "%@  ✓  %lld comparisons, max gap %@ pt", day, n, QuotaText.number(d["max_diff"]?.doubleValue ?? 0)))
                 } else {
                     let w = d["worst"]
                     let worst = w.map { w in
-                        let name = w["window"]?.stringValue == "five_hour" ? "5 h" : "semaine"
-                        return " (pire : \(name) à \(formatAgo(w["at"]?.intValue ?? 0)), app \(pct(w["app"]?.doubleValue)), Agent Burn \(pct(w["agent_burn"]?.doubleValue)))"
+                        let name = w["window"]?.stringValue == "five_hour" ? "5 h" : L("week")
+                        return L(format: " (worst: %@ at %@, app %@, Agent Burn %@)", name, formatAgo(w["at"]?.intValue ?? 0), pct(w["app"]?.doubleValue), pct(w["agent_burn"]?.doubleValue))
                     } ?? ""
-                    print("  \(day)  ✗  \(d["mismatches"]?.intValue ?? 0) écarts sur \(n)\(worst)")
+                    print("  " + L(format: "%@  ✗  %lld gaps out of %lld%@", day, d["mismatches"]?.intValue ?? 0, n, worst))
                 }
             }
         }
-        print(reached ? "\nCritère atteint : Agent Burn peut être retiré." : "\nCritère non atteint.")
+        print("\n" + (reached ? L("Criterion met: Agent Burn can be removed.") : L("Criterion not met.")))
         if anyMismatch { throw ExitCode(1) }
     }
 
@@ -229,14 +229,16 @@ struct QuotasCompareCommand: ParsableCommand {
         let window = self.window ?? 10
         let status = daemonCall("quota.status", .object([:]))
         let cache = URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Caches/agent-burn")
+        // JSON verdicts stay in English whatever the Mac's language (a script reads them), `shown` is translated.
         var verdicts: [JSONValue] = []
+        var shown: [String] = []
         var allOK = true
         for p in status.arrayValue ?? [] {
             let label = p["label"]?.stringValue ?? "?"
             let dir = p["config_dir"]?.stringValue ?? ""
             let file = cache.appendingPathComponent("claude-usage-\(ClaudeKeychain.suffix(dir)).json")
             guard let d = try? Data(contentsOf: file), let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else {
-                verdicts.append(["profile": .string(label), "verdict": "pas de relevé Agent Burn"]); continue
+                verdicts.append(["profile": .string(label), "verdict": "no Agent Burn reading"]); shown.append(L("no Agent Burn reading")); continue
             }
             var body = o["body"]
             if let s = body as? String { body = try? JSONSerialization.jsonObject(with: Data(s.utf8)) }
@@ -245,11 +247,12 @@ struct QuotasCompareCommand: ParsableCommand {
             let ourAt = p["read_at"]?.intValue ?? 0
             guard let b = body as? [String: Any], let bodyData = try? JSONSerialization.data(withJSONObject: b),
                   let theirs = QuotaParse.endpoint(bodyData) else {
-                verdicts.append(["profile": .string(label), "verdict": "cache Agent Burn illisible"]); continue
+                verdicts.append(["profile": .string(label), "verdict": "Agent Burn cache unreadable"]); shown.append(L("Agent Burn cache unreadable")); continue
             }
             let gapMin = abs(ourAt - burnAt) / 60_000
             if gapMin > Int64(window) {
-                verdicts.append(["profile": .string(label), "verdict": .string("relevés trop éloignés (\(gapMin) min) : non comparables")]); continue
+                verdicts.append(["profile": .string(label), "verdict": .string("readings too far apart (\(gapMin) min): not comparable")])
+                shown.append(L(format: "readings too far apart (%lld min): not comparable", gapMin)); continue
             }
             var diffs: [JSONValue] = []
             var ok = true
@@ -262,11 +265,12 @@ struct QuotasCompareCommand: ParsableCommand {
                 diffs.append(["window": .string(n), "app": a.map { .double($0) } ?? .null, "agent_burn": t.map { .double($0) } ?? .null, "ok": .bool(same)])
             }
             allOK = allOK && ok
-            verdicts.append(["profile": .string(label), "verdict": .string(ok ? "conforme" : "écart"), "gap_min": .int(gapMin), "windows": .array(diffs)])
+            verdicts.append(["profile": .string(label), "verdict": .string(ok ? "match" : "mismatch"), "gap_min": .int(gapMin), "windows": .array(diffs)])
+            shown.append(ok ? L("match") : L("mismatch"))
         }
         if opts.json { printJSON(.array(verdicts)); return }
-        for v in verdicts {
-            print("\(v["profile"]?.stringValue ?? "?") : \(v["verdict"]?.stringValue ?? "")" + (v["gap_min"]?.intValue.map { " (relevés à \($0) min d'écart)" } ?? ""))
+        for (v, text) in zip(verdicts, shown) {
+            print(L(format: "%@: %@", v["profile"]?.stringValue ?? "?", text) + (v["gap_min"]?.intValue.map { L(format: " (readings %lld min apart)", $0) } ?? ""))
             for w in v["windows"]?.arrayValue ?? [] {
                 let f: (JSONValue?) -> String = { $0?.doubleValue.map { String(format: "%.0f %%", $0) } ?? "—" }
                 print("  \(w["ok"]?.boolValue == true ? "✓" : "✗") \(w["window"]?.stringValue ?? "")  app \(f(w["app"]))  Agent Burn \(f(w["agent_burn"]))")

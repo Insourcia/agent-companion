@@ -1,14 +1,14 @@
 import AgtCore
 import SwiftUI
 
-/// Formulaire « un dossier par compte » : crée `~/.claude-<nom>` pour l'autre compte, partage la configuration
-/// du dossier d'origine, et ouvre le `/login` de Claude Code une dernière fois (`profiles.add`). Le compte actif
-/// reste dans son dossier ; aucune session n'est déplacée. Sert au bandeau, à sa feuille et à l'assistant.
+/// "One folder per account" form: creates `~/.claude-<name>` for the other account, shares the configuration of
+/// the original folder, and opens Claude Code's `/login` one last time (`profiles.add`). The active account stays
+/// in its folder; no session is moved. Used by the banner, its sheet and the setup assistant.
 struct AccountSplitForm: View {
     @EnvironmentObject var model: AppModel
-    /// Changement de compte détecté, s'il y en a un ; sinon ajout d'un second compte.
+    /// Detected account switch, if any; otherwise, adding a second account.
     let sw: AccountSwitch?
-    /// Dossier dont la configuration est partagée.
+    /// Folder whose configuration is shared.
     let source: ProfileRow?
     @State private var name = ""
     @State private var share = true
@@ -24,40 +24,40 @@ struct AccountSplitForm: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             if let created {
-                Label("\(created) créé. Connecte-toi avec \(sw?.otherName ?? "l'autre compte") dans le terminal quand Claude Code le propose : ce sera la dernière fois. Ensuite, les deux comptes restent connectés, chacun dans son dossier.",
+                Label("\(created) created. Sign in with \(sw?.otherName ?? L("the other account")) in the terminal when Claude Code asks: it will be the last time. After that, both accounts stay signed in, each in its own folder.",
                       systemImage: "checkmark.circle")
                     .fixedSize(horizontal: false, vertical: true)
                 if !shellInstalled && shellConflict == nil && model.profiles.filter({ $0.agent == "claude-code" && $0.enabled }).count > 1 {
                     HStack {
-                        Text("Fonction claude du shell : claude part sur le compte qui garde le plus de marge, ou sur celui que tu épingles.")
+                        Text("Shell claude function: claude starts on the account with the most headroom, or on the one you pin.")
                             .font(Typo.secondary).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                         Spacer()
-                        Button("Installer") {
+                        Button("Install") {
                             do {
                                 try ShellHook.install(rc: ShellHook.rcFile(home: NSHomeDirectory()), agco: AgcoLink.helper)
                                 shellInstalled = true
-                            } catch { self.error = "Échec : \(error)" }
+                            } catch { self.error = L(format: "Failed: %@", "\(error)") }
                         }
                     }
                 } else if shellInstalled {
-                    Text("La fonction claude du shell est installée : elle choisit le compte à chaque lancement.")
+                    Text("The shell claude function is installed: it picks the account at each launch.")
                         .font(Typo.secondary).foregroundStyle(.secondary)
                 }
             } else {
                 HStack {
-                    Text("Dossier du second compte")
+                    Text("Second account folder")
                     Spacer()
                     Text("~/.claude-").foregroundStyle(.secondary)
                     TextField("", text: $name).frame(width: 140)
                 }
                 if let source {
-                    Toggle("Partager la configuration de \(AccountSwitch.shorten(source.configDir))", isOn: $share)
-                    Text("Skills, agents, commandes, CLAUDE.md et mémoire des projets par lien ; settings.json copié ; serveurs MCP ajoutés. Rien n'est écrasé.")
+                    Toggle("Share the configuration of \(AccountSwitch.shorten(source.configDir))", isOn: $share)
+                    Text("Skills, agents, commands, CLAUDE.md and project memory by link; settings.json copied; MCP servers added. Nothing is overwritten.")
                         .font(Typo.secondary).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
                 HStack {
                     Spacer()
-                    Button("Créer le dossier et se connecter") { create() }
+                    Button("Create the folder and sign in") { create() }
                         .keyboardShortcut(.defaultAction)
                         .disabled(ProfileSetup.sanitize(name) == nil)
                 }
@@ -82,7 +82,7 @@ struct AccountSplitForm: View {
     }
 }
 
-/// Feuille ouverte par « Séparer… » du bandeau de changement de compte.
+/// Sheet opened by "Séparer…" in the account switch banner.
 struct AccountSplitSheet: View {
     @EnvironmentObject var model: AppModel
     @Environment(\.dismiss) private var dismiss
@@ -91,20 +91,20 @@ struct AccountSplitSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text("Garder les deux comptes connectés").font(.title3.weight(.semibold))
-            Text("Tu changes de compte dans \(AccountSwitch.shorten(sw.configDir)) : \(sw.otherName), puis \(sw.currentName). Claude Code garde une connexion par dossier. Avec un dossier par compte, les deux restent connectés et tu ne te déconnectes plus.")
+            Text("Keep both accounts signed in").font(.title3.weight(.semibold))
+            Text("You switch accounts in \(AccountSwitch.shorten(sw.configDir)): \(sw.otherName), then \(sw.currentName). Claude Code keeps one sign-in per folder. With one folder per account, both stay signed in and you no longer sign out.")
                 .fixedSize(horizontal: false, vertical: true)
-            Text("\(sw.currentName) reste dans \(AccountSwitch.shorten(sw.configDir)), avec toutes les sessions déjà là. L'autre compte, \(sw.otherName), aura son propre dossier.")
+            Text("\(sw.currentName) stays in \(AccountSwitch.shorten(sw.configDir)), with all the sessions already there. The other account, \(sw.otherName), will get its own folder.")
                 .font(Typo.secondary).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             Divider()
             AccountSplitForm(sw: sw, source: model.profiles.first { $0.id == sw.profileID })
             Divider()
             HStack {
-                Button("Ne plus demander pour ce dossier") {
+                Button("Don't ask again for this folder") {
                     Task { await model.act("profiles.ignore_switch", ["profile": .int(sw.profileID)]); dismiss() }
                 }
                 Spacer()
-                Button("Fermer") { dismiss() }
+                Button("Close") { dismiss() }
             }
         }
         .padding(24)

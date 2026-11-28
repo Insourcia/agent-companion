@@ -2,8 +2,8 @@ import AgtCore
 import Foundation
 import GRDB
 
-/// Entrées des tâches, tirées de la base seule (jamais des transcripts : les sorties d'outils n'y sont pas).
-/// Tout texte de session passe par `Outbound.clean` avant le modèle : blocs privés et système retirés, secrets masqués.
+/// Task inputs, drawn from the database only (never from transcripts: tool outputs are not in it).
+/// All session text goes through `Outbound.clean` before reaching the model: private and system blocks removed, secrets masked.
 public enum TaskContext {
     public struct Transcript {
         public var text: String
@@ -23,8 +23,8 @@ public enum TaskContext {
         return timeFmt.string(from: Date(timeIntervalSince1970: Double(ms) / 1000))
     }
 
-    /// Transcript abrégé de la session mère : prompts, réponses, une ligne par appel d'outil.
-    /// Trop long, il est tronqué **au début**, pour garder la fin de la session (§7.3, point 6).
+    /// Condensed transcript of the parent session: prompts, replies, one line per tool call.
+    /// When too long, it is truncated **at the start**, to keep the end of the session (§7.3, point 6).
     public static func transcript(_ db: Database, session id: String, since: Int64? = nil, maxChars: Int) throws -> Transcript {
         var sql = """
             SELECT uuid, type, ts, text FROM messages
@@ -77,7 +77,7 @@ public enum TaskContext {
         return Transcript(text: text, truncated: truncated, messages: count, lastTs: last)
     }
 
-    /// Métadonnées d'une session, en lignes « clé : valeur ».
+    /// Metadata of a session, as "key: value" lines.
     public static func metadata(_ db: Database, session id: String) throws -> String {
         guard let s = try Queries.summary(db, id: id) else { return "session \(id) inconnue" }
         let tools = try Int.fetchOne(db, sql: "SELECT count(*) FROM tool_calls t JOIN messages m ON m.uuid=t.message_uuid WHERE m.session_id=? AND m.subagent_id IS NULL", arguments: [id]) ?? 0
@@ -97,7 +97,7 @@ public enum TaskContext {
         return out.joined(separator: "\n")
     }
 
-    /// Somme des écarts de 5 min au plus entre messages consécutifs (même mesure que `multi-session-report`).
+    /// Sum of gaps of at most 5 min between consecutive messages (same measure as `multi-session-report`).
     public static func activeMinutes(_ db: Database, session id: String) throws -> Int {
         let ts = try Int64.fetchAll(db, sql: "SELECT ts FROM messages WHERE session_id=? AND subagent_id IS NULL AND ts IS NOT NULL ORDER BY ts", arguments: [id])
         var total: Int64 = 0
@@ -116,7 +116,7 @@ public enum TaskContext {
             """, arguments: [id, limit]).map { oneLine(Outbound.clean(cleanPrompt($0)), max: 300) }
     }
 
-    /// Fiche compacte d'une session pour les tâches multi-sessions.
+    /// Compact summary of a session for multi-session tasks.
     public static func compactCard(_ db: Database, session id: String, lastExchanges: Int = 0) throws -> String {
         guard let s = try Queries.summary(db, id: id) else { return "" }
         let edits = try Int.fetchOne(db, sql: """
@@ -128,7 +128,7 @@ public enum TaskContext {
         var out = ["### \(id)",
                    "titre : \(Outbound.clean(s.title)) · projet : \(s.project ?? "—") · branche : \(s.gitBranch ?? "—")",
                    "période : \(stamp(s.startedAt)) → \(stamp(s.lastMessageAt)) · prompts : \(promptCount) · appels d'outils : \(tools) dont modifications de fichiers : \(edits) · actif ≈ \(try activeMinutes(db, session: id)) min · état : \(s.state.rawValue)"]
-        if let r = try textValue(db, session: id, field: "resume") { out.append("résumé : \(oneLine(Outbound.clean(r), max: 500))") }
+        if let r = try textValue(db, session: id, field: "summary") { out.append("résumé : \(oneLine(Outbound.clean(r), max: 500))") }
         if let f = try prompts(db, session: id, first: true, limit: 1).first { out.append("premier prompt : \(f)") }
         if let l = try prompts(db, session: id, first: false, limit: 1).first { out.append("dernier prompt : \(l)") }
         if lastExchanges > 0 {
@@ -139,7 +139,7 @@ public enum TaskContext {
         return out.joined(separator: "\n")
     }
 
-    /// Agrégats du rapport : par projet et par jour, calculés ici plutôt que par le modèle.
+    /// Report aggregates: per project and per day, computed here rather than by the model.
     public static func aggregates(_ db: Database, sessions ids: [String]) throws -> String {
         var byProject: [String: (n: Int, active: Int)] = [:]
         var byDay: [String: Int] = [:]
@@ -172,7 +172,7 @@ public enum TaskContext {
         return out.joined(separator: "\n")
     }
 
-    /// Preuves natives des doublons (§7.2, ticket 10) : copies entre profils et sessions ouvertes.
+    /// Native evidence of duplicates (§7.2, ticket 10): copies across profiles and open sessions.
     public struct Proof: Codable, Sendable, Equatable {
         public var session: String
         public var kind: String        // "copie_perimee", "divergee", "ouverte"
@@ -184,24 +184,24 @@ public enum TaskContext {
         for id in ids {
             let copies = try Row.fetchAll(db, sql: """
                 SELECT c.state, COALESCE(p.label, p.config_dir) AS profile FROM session_copies c JOIN profiles p ON p.id=c.profile_id
-                WHERE c.session_id=? AND c.is_subagent=0 AND c.state IS NOT 'disparu'
+                WHERE c.session_id=? AND c.is_subagent=0 AND c.state IS NOT 'gone'
                 """, arguments: [id])
             if copies.count > 1 {
-                for c in copies where (c["state"] as String?) == "en_retard" {
-                    out.append(Proof(session: id, kind: "copie_perimee", detail: "copie périmée côté \(c["profile"] as String? ?? "?") : tout ce qu'elle contient existe dans l'autre profil"))
+                for c in copies where (c["state"] as String?) == "behind" {
+                    out.append(Proof(session: id, kind: "copie_perimee", detail: L(format: "stale copy in %@: everything it holds exists in the other profile", c["profile"] as String? ?? "?")))
                 }
-                if copies.contains(where: { ($0["state"] as String?) == "divergente" }) {
-                    out.append(Proof(session: id, kind: "divergee", detail: "DIVERGÉE : les copies de \(copies.compactMap { $0["profile"] as String? }.joined(separator: " et ")) ont continué chacune de leur côté"))
+                if copies.contains(where: { ($0["state"] as String?) == "diverged" }) {
+                    out.append(Proof(session: id, kind: "divergee", detail: L(format: "DIVERGED: the copies in %@ each went on separately", copies.compactMap { $0["profile"] as String? }.joined(separator: L(" and ")))))
                 }
             }
             if try Bool.fetchOne(db, sql: "SELECT 1 FROM live_processes WHERE session_id=?", arguments: [id]) == true {
-                out.append(Proof(session: id, kind: "ouverte", detail: "OUVERTE : un processus claude la tient, ne pas la fusionner ni la jeter"))
+                out.append(Proof(session: id, kind: "ouverte", detail: L("OPEN: a claude process holds it, do not merge or discard it")))
             }
         }
         return out
     }
 
-    /// Sessions d'une période (doublons, nettoyage, rapport sans sélection).
+    /// Sessions of a period (duplicates, cleanup, report without a selection).
     public static func recentSessions(_ db: Database, days: Int, project: String? = nil) throws -> [String] {
         let since = nowMs() - Int64(days) * 86_400_000
         var sql = """
@@ -214,7 +214,7 @@ public enum TaskContext {
         return try String.fetchAll(db, sql: sql, arguments: StatementArguments(args))
     }
 
-    /// Projets des sessions, pour la politique « fournisseurs autorisés » (§7.3, point 1).
+    /// Projects of the sessions, for the "allowed providers" policy (§7.3, point 1).
     public static func allowedProviders(_ db: Database, sessions ids: [String]) throws -> Set<String>? {
         var allowed: Set<String>?
         for id in ids {

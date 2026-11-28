@@ -3,13 +3,13 @@ import AgtQuota
 import GRDB
 import SwiftUI
 
-/// Inspecteur « Infos session » (⌥⌘I, document UX §4.4).
+/// "Infos session" inspector (⌥⌘I, UX document §4.4).
 @MainActor
 final class InspectorLoader: ObservableObject {
     @Published var counts = Queries.RoleCounts()
     @Published var models: [(String, Int64)] = []
     @Published var copies: [CopyInfo] = []
-    /// Coût calculé réponse par réponse, pour les sessions dont Claude Code n'a pas encore écrit le coût (en cours).
+    /// Cost computed response by response, for sessions whose cost Claude Code has not written yet (in progress).
     @Published var apiCost: (cost: Double, unpriced: Int)?
 
     func load(_ model: AppModel, _ id: String) {
@@ -40,42 +40,42 @@ struct SessionInspector: View {
             if let s = model.selectedSessions.first, model.selectedSessions.count == 1 {
                 VStack(alignment: .leading, spacing: 16) {
                     title
-                    group("Coût estimé") {
+                    group("Estimated cost") {
                         if let cost = s.costUSD ?? loader.apiCost.flatMap({ $0.cost > 0 ? $0.cost : nil }) {
-                            row("au tarif API", Format.dollars(cost))
-                            Text("L'abonnement couvre la session ; ce montant sert à comparer.").font(Typo.secondary).foregroundStyle(theme.muted)
+                            row("at API prices", Format.dollars(cost))
+                            Text("The subscription covers the session; this amount is for comparison.").font(Typo.secondary).foregroundStyle(theme.muted)
                             if s.costUSD == nil, let n = loader.apiCost?.unpriced, n > 0 {
-                                Text(n == 1 ? "1 réponse sans tarif connu n'est pas comptée." : "\(n) réponses sans tarif connu ne sont pas comptées.")
+                                Text(n == 1 ? "1 reply with no known price is not counted." : "\(n) replies with no known price are not counted.")
                                     .font(Typo.secondary).foregroundStyle(theme.muted)
                             }
                         } else {
-                            Text("Pas de tarif connu pour les modèles de cette session.").font(Typo.secondary).foregroundStyle(theme.muted)
+                            Text("No known price for this session's models.").font(Typo.secondary).foregroundStyle(theme.muted)
                         }
                     }
                     group("Tokens") {
-                        row("entrée", Format.number(s.tokensIn))
-                        row("sortie", Format.number(s.tokensOut))
+                        row("input", Format.number(s.tokensIn))
+                        row("output", Format.number(s.tokensOut))
                         row("total", Format.number(s.tokensIn + s.tokensOut))
                     }
-                    group("Modèle et durée") {
-                        row("modèle", s.model.map { Format.modelName($0) } ?? "—")
-                        row("durée", Format.duration(from: s.startedAt, to: s.lastMessageAt))
+                    group("Model and duration") {
+                        row("model", s.model.map { Format.modelName($0) } ?? "—")
+                        row("duration", Format.duration(from: s.startedAt, to: s.lastMessageAt))
                     }
-                    group("Tours") {
-                        row("toi", Format.number(Int64(loader.counts.user)))
+                    group("Turns") {
+                        row("you", Format.number(Int64(loader.counts.user)))
                         row("agent", Format.number(Int64(loader.counts.agent)))
-                        row("outils", Format.number(Int64(loader.counts.tools)))
-                        row("erreurs", Format.number(Int64(loader.counts.errors)))
+                        row("tools", Format.number(Int64(loader.counts.tools)))
+                        row("errors", Format.number(Int64(loader.counts.errors)))
                     }
                     group("Copies") {
                         ForEach(loader.copies.filter { !$0.isSubagent }, id: \.path) { c in
                             HStack { Chip(text: c.profile); CopyStateBadge(state: c.state) }
                         }
                     }
-                    group("Historique") {
-                        row("début", Format.date(s.startedAt))
+                    group("History") {
+                        row("started", Format.date(s.startedAt))
                         ForEach(loader.models, id: \.0) { m in row(verbatim: Format.modelName(m.0).replacingOccurrences(of: "claude-", with: ""), Format.date(m.1)) }
-                        row("activité", Format.date(s.lastMessageAt))
+                        row("activity", Format.date(s.lastMessageAt))
                     }
                 }
                 .padding(14)
@@ -85,7 +85,7 @@ struct SessionInspector: View {
             } else {
                 VStack(alignment: .leading, spacing: 16) {
                     title
-                    Text(model.selectedSessions.isEmpty ? "Aucune session choisie" : "\(model.selectedSessions.count) sessions")
+                    Text(model.selectedSessions.isEmpty ? "No session selected" : "\(model.selectedSessions.count) sessions")
                         .font(Typo.secondary).foregroundStyle(theme.muted)
                 }
                 .padding(14)
@@ -95,10 +95,10 @@ struct SessionInspector: View {
         .background(theme.side)
     }
 
-    /// Titre de la zone et son bouton pour la masquer ; elle se rouvre depuis la fiche, ou depuis la liste.
+    /// Pane title and its button to hide it; it reopens from the sheet, or from the list.
     var title: some View {
         HStack(alignment: .firstTextBaseline) {
-            Text("Infos session").font(Typo.viewTitle).foregroundStyle(theme.text)
+            Text("Session info").font(Typo.viewTitle).foregroundStyle(theme.text)
             Spacer()
             PaneButton.inspector(model)
         }
@@ -111,16 +111,16 @@ struct SessionInspector: View {
         }
     }
 
-    /// Ligne « libellé → valeur ». Le libellé est une clé de la table de traduction : passé en `String`, `Text` l'affichait
-    /// tel quel et l'inspecteur restait à moitié en français dans l'interface anglaise.
+    /// "label → value" row. The label is a key of the translation table: passed as a `String`, `Text` showed it
+    /// as is and the inspector stayed half in French in the English interface.
     func row(_ k: LocalizedStringKey, _ v: String) -> some View { row(Text(k), v) }
 
-    /// Variante pour un libellé qui n'est pas à traduire (nom de modèle).
+    /// Variant for a label that must not be translated (model name).
     func row(verbatim k: String, _ v: String) -> some View { row(Text(verbatim: k), v) }
 
     private func row(_ label: Text, _ v: String) -> some View {
         HStack {
-            // Le libellé garde sa largeur : c'est la valeur, plus longue et lisible au survol, qui se tronque.
+            // The label keeps its width: the value, longer and readable on hover, is the one that truncates.
             label.font(Typo.secondary).foregroundStyle(theme.muted).lineLimit(1).fixedSize()
             Spacer(minLength: 8)
             Text(v).font(Typo.mono).foregroundStyle(theme.text).lineLimit(1).truncationMode(.middle).help(v)

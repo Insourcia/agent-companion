@@ -1,15 +1,15 @@
 import Foundation
 
-/// Compte Claude d'un profil, lu dans le fichier de compte de Claude Code (`oauthAccount`).
-/// Deux dossiers peuvent porter le même compte (vécu : `~/.claude` et `~/.claude-1`), et un dossier peut changer de
-/// compte après un `/login`. C'est le compte, pas le dossier, qui porte les quotas.
+/// Claude account of a profile, read from Claude Code's account file (`oauthAccount`).
+/// Two folders can carry the same account (seen: `~/.claude` and `~/.claude-1`), and a folder can switch
+/// accounts after a `/login`. The account, not the folder, carries the quotas.
 public struct ClaudeAccount: Equatable, Sendable {
     public let uuid: String
     public let email: String?
 
     public init(uuid: String, email: String?) { self.uuid = uuid; self.email = email }
 
-    /// Fichier de compte : `~/.claude.json` pour `~/.claude`, `<dossier>/.claude.json` pour les autres profils.
+    /// Account file: `~/.claude.json` for `~/.claude`, `<dossier>/.claude.json` for other profiles.
     public static func file(configDir: String) -> String {
         let dir = (configDir as NSString).standardizingPath
         let home = (NSHomeDirectory() as NSString).standardizingPath

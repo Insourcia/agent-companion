@@ -1,22 +1,22 @@
 import AgtCore
 import Foundation
 
-/// Ce que les scripts du bus savent de la réception d'un message, lu sans y écrire. `inbox.log` est la boîte du
-/// poste, pas celle d'une session : `claims/<décalage>/sid` nomme la session qui a eu en main le message
-/// commençant à ce décalage (la réservation du drain), et la date de ce fichier dit quand. `agent-bus-say.sh` s'en
-/// sert pour lier un fil à la session qui répond ; l'app s'en sert pour ranger un message sortant dans la
-/// conversation à laquelle sa session répond, au lieu de deviner « le dernier fil de ce correspondant ».
+/// What the bus scripts know about a message's receipt, read without writing to it. `inbox.log` is the machine's
+/// mailbox, not a session's: `claims/<décalage>/sid` names the session that held the message
+/// starting at that offset (the drain's reservation), and that file's date says when. `agent-bus-say.sh` uses it
+/// to link a thread to the replying session; the app uses it to file an outgoing message in the
+/// conversation its session is replying to, instead of guessing "the last thread with this correspondent".
 public struct BusReceipts: Sendable {
     public struct Line: Sendable, Equatable {
-        /// Date de la ligne. La boîte ne note que le jour : c'est minuit, sauf ligne portant une heure.
+        /// Date of the line. The mailbox only records the day: it is midnight, unless the line carries a time.
         public var ts: Int64
-        /// Nom seul du correspondant.
+        /// Correspondent's bare name.
         public var sender: String
-        /// Session émettrice : c'est le fil.
+        /// Sending session: it is the thread.
         public var thread: String
-        /// Session de ce poste qui a eu le message en main, si une réservation existe.
+        /// Session of this machine that held the message, if a reservation exists.
         public var session: String?
-        /// Date de cette réservation. C'est la seule heure précise de la boîte.
+        /// Date of that reservation. It is the only precise time in the mailbox.
         public var at: Int64?
 
         public init(ts: Int64, sender: String, thread: String, session: String?, at: Int64? = nil) {
@@ -24,7 +24,7 @@ public struct BusReceipts: Sendable {
         }
     }
 
-    /// Message du correspondant qu'une session a eu en main, et depuis quand.
+    /// Correspondent's message a session held, and since when.
     public struct Received: Sendable, Equatable {
         public var thread: String
         public var at: Int64
@@ -32,19 +32,19 @@ public struct BusReceipts: Sendable {
         public init(thread: String, at: Int64) { self.thread = thread; self.at = at }
     }
 
-    /// Dans l'ordre de la boîte.
+    /// In mailbox order.
     public let lines: [Line]
 
     public init(lines: [Line]) { self.lines = lines }
     public static let none = BusReceipts(lines: [])
 
-    /// Écart toléré entre l'horloge du serveur du flux, qui date les messages, et celle du poste, qui date les
-    /// réservations.
+    /// Tolerated drift between the clock of the stream server, which dates messages, and the machine's, which dates
+    /// reservations.
     public static let slack: Int64 = 2000
 
-    /// Dernier message de `from`, dans l'ordre de la boîte, que la session `tag` avait en main à `ts` : réservé par
-    /// elle avant cette date, ou arrivé au plus tard ce jour-là dans un fil qu'elle tient (`held`). C'est le calcul
-    /// de `bus_reply_thread` dans les scripts, daté.
+    /// Last message from `from`, in mailbox order, that session `tag` held at `ts`: reserved by
+    /// it before that date, or arrived that day at the latest in a thread it holds (`held`). It is the
+    /// scripts' `bus_reply_thread` computation, with dates.
     public func lastReceived(from: String, by tag: String, at ts: Int64, held: Set<String> = [],
                              where keep: (Line) -> Bool = { _ in true }) -> Received? {
         let limit = ts > .max - Self.slack ? .max : ts + Self.slack
@@ -55,7 +55,7 @@ public struct BusReceipts: Sendable {
         return nil
     }
 
-    /// Messages de `from` que la session `tag` a eus en main après `ts`, dans l'ordre de la boîte.
+    /// Messages from `from` that session `tag` held after `ts`, in mailbox order.
     public func receivedLater(from: String, by tag: String, after ts: Int64) -> [Received] {
         lines.compactMap { l in
             guard l.sender == from, l.session?.hasPrefix(tag) == true, let at = l.at, at - Self.slack > ts else { return nil }
@@ -63,15 +63,15 @@ public struct BusReceipts: Sendable {
         }
     }
 
-    /// Date du plus ancien message réservé : avant elle, rien ne dit quelle session a reçu quoi.
+    /// Date of the oldest reserved message: before it, nothing tells which session received what.
     public var firstReceipt: Int64? { lines.filter { $0.session != nil }.map(\.ts).min() }
 
     nonisolated(unsafe) private static let head = try! NSRegularExpression(
         pattern: #"^(\d{4}-\d{2}-\d{2})(?: (\d{2}:\d{2}))? ([^>\s@#]+)(?:@[^#>\s]*)?#([A-Za-z0-9]+)>"#)
 
-    /// Lit `inbox.log` et les réservations d'un bus. Les décalages sont ceux des scripts : en octets, au début de
-    /// la ligne. Rien n'est gardé d'une lecture à l'autre : une réservation reprise par une autre session change
-    /// de main sans qu'aucune date de dossier ne bouge.
+    /// Reads a bus's `inbox.log` and reservations. Offsets are the scripts' ones: in bytes, at the start of
+    /// the line. Nothing is kept between reads: a reservation taken over by another session changes
+    /// hands without any folder date moving.
     public static func read(_ bus: BusConfig) -> BusReceipts {
         let fm = FileManager.default
         guard let data = try? Data(contentsOf: bus.dir.appendingPathComponent("inbox.log"), options: .mappedIfSafe), !data.isEmpty else { return .none }

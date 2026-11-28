@@ -2,7 +2,7 @@
 import Foundation
 import Testing
 
-/// Lecture du jeton : « absent » et « échec » ne se confondent plus. Valeurs inventées.
+/// Token lookup: "missing" and "failure" are no longer confused. Made-up values.
 @Suite struct KeychainLookupTests {
     let dir = "/home/alice/.claude-work"
     let item = #"{"claudeAiOauth":{"accessToken":"jeton-essai","expiresAt":1900000000000}}"#
@@ -41,7 +41,7 @@ import Testing
     }
 
     @Test func aFailureOnTheFirstFormDoesNotHideTheSecond() {
-        // Le compte nommé échoue, l'élément sans compte a le jeton.
+        // The named account fails, the item without an account has the token.
         let r = ClaudeKeychain.lookup(configDir: dir) { args in args.contains("-a") ? (36, "") : (0, item) }
         #expect(r.token != nil)
     }

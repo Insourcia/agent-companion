@@ -1,18 +1,18 @@
 import AgtCore
 import Foundation
 
-/// Tout ce qui est propre à un agent de code passe par une source (spec §1, « Autres agents »).
+/// Everything specific to one coding agent goes through a source (spec §1, "Other agents").
 public protocol AgentSource: Sendable {
     var agent: String { get }
     /// Profils candidats (dossiers de configuration).
     func discoverProfiles() -> [ProfileCandidate]
-    /// Dossiers à surveiller pour un profil (FSEvents).
+    /// Folders to watch for a profile (FSEvents).
     func watchedDirectories(configDir: String) -> [String]
-    /// Transcripts d'un profil.
+    /// Transcripts of a profile.
     func transcripts(configDir: String) -> [TranscriptFile]
-    /// Décrit un fichier de transcript (session, sous-agent) d'après son chemin, nil s'il n'en est pas un.
+    /// Describes a transcript file (session, subagent) from its path, nil if it is not one.
     func describe(path: String, configDir: String) -> TranscriptFile?
-    /// Commande de reprise d'une session.
+    /// Command that resumes a session.
     func resumeCommand(sessionID: String, configDir: String, cwd: String?) -> String
 }
 
@@ -32,7 +32,7 @@ public struct TranscriptFile: Sendable, Hashable {
 
 public struct ClaudeCodeSource: AgentSource {
     public let agent = "claude-code"
-    /// `AGT_PROFILES=dir1:dir2` remplace la découverte (essais, corpus figé du benchmark).
+    /// `AGT_PROFILES=dir1:dir2` replaces discovery (experiments, frozen benchmark corpus).
     let override: [String]?
 
     public init(environment: [String: String] = ProcessInfo.processInfo.environment) {
@@ -47,10 +47,10 @@ public struct ClaudeCodeSource: AgentSource {
         let p = (configDir as NSString).appendingPathComponent("projects")
         var isDir: ObjCBool = false
         if FileManager.default.fileExists(atPath: p, isDirectory: &isDir), isDir.boolValue { return p }
-        return configDir   // dossier de projets passé directement (corpus du benchmark)
+        return configDir   // projects folder passed directly (benchmark corpus)
     }
 
-    /// Valeurs de `CLAUDE_CONFIG_DIR` vues dans l'environnement des processus vivants (spec §4.1).
+    /// `CLAUDE_CONFIG_DIR` values seen in the environment of live processes (spec §4.1).
     nonisolated(unsafe) static var _seen = Set<String>()
     static let seenLock = NSLock()
     public static var seenConfigDirs: Set<String> {
@@ -115,7 +115,7 @@ public struct ClaudeCodeSource: AgentSource {
         let comps = path.split(separator: "/").map(String.init)
         guard let file = comps.last else { return nil }
         let stem = String(file.dropLast(6))
-        // <session>/subagents/agent-<id>.jsonl, ou <session>/subagents/workflows/<wf>/agent-<id>.jsonl
+        // <session>/subagents/agent-<id>.jsonl, or <session>/subagents/workflows/<wf>/agent-<id>.jsonl
         if let si = comps.lastIndex(of: "subagents"), si >= 1, si < comps.count - 1 {
             let sid = comps[si - 1]
             guard isUUID(sid), stem.hasPrefix("agent-") else { return nil }

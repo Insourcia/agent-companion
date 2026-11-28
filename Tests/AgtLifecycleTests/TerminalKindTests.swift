@@ -20,7 +20,7 @@ struct TerminalKindTests {
     }
 
     @Test func testTerminalListingParsesLikeITerm() {
-        // Sortie du script de Terminal : fenêtre, onglet, identifiant, tty, titre, séparés par des tabulations.
+        // Output of the Terminal script: window, tab, identifier, tty, title, separated by tabs.
         let out = "4417\t1\tterminal-4417-1\t/dev/ttys003\t\n4417\t2\tterminal-4417-2\t/dev/ttys004\tclaude\n"
         let tabs = Scripts.parseSessions(out)
         #expect(tabs.count == 2)

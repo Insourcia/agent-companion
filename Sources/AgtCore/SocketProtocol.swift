@@ -1,6 +1,6 @@
 import Foundation
 
-/// Protocole de la socket du démon (spec §6) : JSON, un objet par ligne.
+/// Daemon socket protocol (spec §6): JSON, one object per line.
 public enum AgtProtocol {
     public static let version = 1
 }
@@ -21,13 +21,13 @@ public struct AgtError: Codable, Sendable, Error, CustomStringConvertible {
     public init(_ code: String, _ message: String) { self.code = code; self.message = message }
     public var description: String { "\(code): \(message)" }
 
-    public static func notFound(_ m: String) -> AgtError { AgtError("introuvable", m) }
-    public static func invalid(_ m: String) -> AgtError { AgtError("parametres", m) }
-    public static func refused(_ m: String) -> AgtError { AgtError("refuse", m) }
-    public static func internalError(_ m: String) -> AgtError { AgtError("interne", m) }
-    /// Le terminal n'a pas répondu dans le délai : l'action a pu se faire quand même, plus tard.
-    public static func timedOut(_ m: String) -> AgtError { AgtError("delai", m) }
-    public var isTimeout: Bool { code == "delai" }
+    public static func notFound(_ m: String) -> AgtError { AgtError("not_found", m) }
+    public static func invalid(_ m: String) -> AgtError { AgtError("invalid_params", m) }
+    public static func refused(_ m: String) -> AgtError { AgtError("refused", m) }
+    public static func internalError(_ m: String) -> AgtError { AgtError("internal", m) }
+    /// The terminal did not answer in time: the action may still have happened, later.
+    public static func timedOut(_ m: String) -> AgtError { AgtError("timeout", m) }
+    public var isTimeout: Bool { code == "timeout" }
 }
 
 public struct AgtResponse: Codable, Sendable {
@@ -39,7 +39,7 @@ public struct AgtResponse: Codable, Sendable {
     public init(id: Int64, error: AgtError) { self.id = id; self.ok = false; self.error = error }
 }
 
-/// Événement poussé aux abonnés (`events.subscribe`).
+/// Event pushed to subscribers (`events.subscribe`).
 public struct AgtEvent: Codable, Sendable {
     public var event: String
     public var tables: [String]?
@@ -49,7 +49,7 @@ public struct AgtEvent: Codable, Sendable {
     }
 }
 
-/// Ligne reçue par un client : réponse ou événement.
+/// Line received by a client: response or event.
 public enum AgtIncoming: Sendable {
     case response(AgtResponse)
     case event(AgtEvent)
@@ -70,7 +70,7 @@ public extension JSONEncoder {
     }()
 }
 
-/// Résultat de `daemon.status`.
+/// Result of `daemon.status`.
 public struct DaemonStatus: Codable, Sendable {
     public var schema_version: Int
     public var daemon_version: String
@@ -84,8 +84,8 @@ public struct DaemonStatus: Codable, Sendable {
     public var messages: Int
     public var ingest: IngestStatus?
     public var signed_identity: String?
-    /// Paquet dont le démon a été lancé et son build (`AgtIdentity.enclosingApp`), lus à son démarrage ; absents
-    /// hors d'un paquet et dans un démon antérieur aux mises à jour automatiques (écart 97).
+    /// Bundle the daemon was launched from and its build (`AgtIdentity.enclosingApp`), read at startup; absent
+    /// outside a bundle and in a daemon older than automatic updates (gap 97).
     public var daemon_bundle: String?
     public var daemon_build: String?
 
@@ -108,7 +108,7 @@ public struct IngestStatus: Codable, Sendable {
     public var last_full_scan_ms: Int64?
     public var last_scan_at: Int64?
     public var ingest_errors: Int
-    /// Types de ligne inconnus rencontrés (spec §4.2), pour repérer un changement de format.
+    /// Unknown line types encountered (spec §4.2), to spot a format change.
     public var ignored_types: [String: Int]
     public init(running: Bool = false, files_total: Int = 0, files_done: Int = 0, last_full_scan_ms: Int64? = nil,
                 last_scan_at: Int64? = nil, ingest_errors: Int = 0, ignored_types: [String: Int] = [:]) {

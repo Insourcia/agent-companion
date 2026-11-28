@@ -1,12 +1,12 @@
 import Foundation
 
-/// Critère de retrait d'Agent Burn (spec §9, écart 44) : pendant 7 jours, mêmes valeurs qu'Agent Burn à 1 point
-/// près, pour les deux profils. Agent Burn note chaque relevé (environ un par minute) dans
-/// `~/Library/Application Support/Agent Burn/quota-readings.csv` ; on le lit sans y écrire et on le croise avec
-/// notre table `quota_readings`, jour par jour. Le décompte se fait donc seul, sans relever les deux en même temps.
+/// Agent Burn removal criterion (spec §9, gap 44): for 7 days, the same values as Agent Burn within 1 point,
+/// for both profiles. Agent Burn records each reading (roughly one per minute) in
+/// `~/Library/Application Support/Agent Burn/quota-readings.csv`; we read it without writing to it and match it
+/// against our `quota_readings` table, day by day. The count therefore runs on its own, without reading both at once.
 public enum AgentBurnHistory {
-    /// Un relevé d'Agent Burn pour une fenêtre. `configDir` est le profil qu'il relevait : le premier dossier de
-    /// sa liste `CLAUDE_CONFIG_DIR`, le seul qu'il interroge.
+    /// An Agent Burn reading for one window. `configDir` is the profile it was reading: the first directory of
+    /// its `CLAUDE_CONFIG_DIR` list, the only one it queries.
     public struct Reading: Equatable, Sendable {
         public let at: Int64
         public let configDir: String
@@ -18,7 +18,7 @@ public enum AgentBurnHistory {
         }
     }
 
-    /// Un de nos relevés (table `quota_readings` jointe à `profiles`).
+    /// One of our readings (`quota_readings` table joined with `profiles`).
     public struct Ours: Equatable, Sendable {
         public let configDir: String
         public let window: String
@@ -30,7 +30,7 @@ public enum AgentBurnHistory {
         }
     }
 
-    /// Une fenêtre comparée : `nil` d'un côté quand l'un des deux relevés n'a pas la fenêtre.
+    /// A compared window: `nil` on one side when one of the two readings lacks the window.
     public struct Pair: Equatable, Sendable {
         public let at: Int64
         public let window: String
@@ -40,29 +40,29 @@ public enum AgentBurnHistory {
         public var diff: Double? { ours.flatMap { o in theirs.map { abs(o - $0) } } }
     }
 
-    /// Bilan d'un profil sur un jour local.
+    /// Summary of a profile over one local day.
     public struct Day: Equatable, Sendable {
         public let configDir: String
         public let day: String
         public var pairs = 0
         public var mismatches = 0
-        /// Fenêtres présentes d'un seul côté (comptées aussi dans `mismatches`).
+        /// Windows present on one side only (also counted in `mismatches`).
         public var missing = 0
         public var maxDiff = 0.0
         public var worst: Pair?
         public var ok: Bool { pairs > 0 && mismatches == 0 }
     }
 
-    /// Fenêtres qu'Agent Burn relève pour Claude (il ne garde pas les limites par modèle).
+    /// Windows Agent Burn reads for Claude (it does not keep per-model limits).
     public static let windows = ["five_hour", "seven_day"]
 
     public static var defaultFile: URL {
         URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Library/Application Support/Agent Burn/quota-readings.csv")
     }
 
-    // MARK: lecture du CSV
+    // MARK: reading the CSV
 
-    /// Lit le CSV d'Agent Burn ; ne garde que les relevés Claude postérieurs à `since` (ms).
+    /// Reads Agent Burn's CSV; keeps only Claude readings later than `since` (ms).
     public static func parse(_ text: String, since: Int64 = 0) -> [Reading] {
         var lines = text.split(whereSeparator: \.isNewline).makeIterator()
         guard let header = lines.next() else { return [] }
@@ -89,18 +89,18 @@ public enum AgentBurnHistory {
     }
 
     /// `|/Users/x/.codex|claude=/Users/x/.claude-2,/Users/x/.claude-1` → `/Users/x/.claude-2`.
-    /// Agent Burn ne relève que le premier dossier de la liste.
+    /// Agent Burn only reads the first directory of the list.
     public static func activeDir(_ source: String) -> String? { configuredDirs(source).first }
 
-    /// Tous les dossiers Claude de la liste d'Agent Burn, dans son ordre.
+    /// All Claude directories in Agent Burn's list, in its order.
     public static func configuredDirs(_ source: String) -> [String] {
         guard let part = source.split(separator: "|").first(where: { $0.hasPrefix("claude=") }) else { return [] }
         return part.dropFirst("claude=".count).split(separator: ",")
             .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }.map(normalize)
     }
 
-    /// Profils que suit Agent Burn d'après son dernier relevé : ceux que le critère concerne. Il n'en relève qu'un
-    /// à la fois (le premier) ; les autres ne se comparent que lorsqu'il bascule sur eux.
+    /// Profiles Agent Burn follows according to its latest reading: the ones the criterion applies to. It only reads
+    /// one at a time (the first); the others are only compared once it switches to them.
     public static func trackedDirs(_ text: String) -> [String] {
         let lines = text.split(whereSeparator: \.isNewline)
         guard let header = lines.first, let last = lines.last, last != header,
@@ -109,12 +109,12 @@ public enum AgentBurnHistory {
         return i < f.count ? configuredDirs(f[i]) : []
     }
 
-    /// Chemin absolu sans `~` ni barre finale, pour comparer les dossiers des deux côtés.
+    /// Absolute path without `~` or trailing slash, to compare directories on both sides.
     public static func normalize(_ dir: String) -> String {
         ((dir as NSString).expandingTildeInPath as NSString).standardizingPath
     }
 
-    /// Champs d'une ligne CSV (guillemets doubles, `""` pour un guillemet).
+    /// Fields of a CSV line (double quotes, `""` for a quote).
     static func fields(_ line: Substring) -> [String] {
         var out: [String] = []
         var cur = ""
@@ -123,7 +123,7 @@ public enum AgentBurnHistory {
         while let c = it.next() {
             if quoted {
                 if c == "\"" {
-                    // `""` dans un champ entre guillemets : un guillemet littéral.
+                    // `""` inside a quoted field: a literal quote.
                     var peek = it
                     if peek.next() == "\"" { cur.append("\""); it = peek } else { quoted = false }
                 } else { cur.append(c) }
@@ -145,21 +145,21 @@ public enum AgentBurnHistory {
         return Int64((d.timeIntervalSince1970 * 1000).rounded())
     }
 
-    // MARK: croisement
+    // MARK: matching
 
-    /// Associe chaque relevé d'Agent Burn à notre relevé le plus proche du même profil (au plus `maxGapMs`) et
-    /// compare les fenêtres `five_hour` et `seven_day`. Une fenêtre présente d'un seul côté compte comme un écart ;
-    /// une paire dont les réinitialisations diffèrent de plus d'une heure (la fenêtre a basculé entre les deux
-    /// relevés) est ignorée. Résultat trié par profil puis par jour.
+    /// Pairs each Agent Burn reading with our closest reading of the same profile (at most `maxGapMs` away) and
+    /// compares the `five_hour` and `seven_day` windows. A window present on one side only counts as a mismatch;
+    /// a pair whose resets differ by more than an hour (the window rolled over between the two readings) is
+    /// ignored. Result sorted by profile, then by day.
     public static func compare(theirs: [Reading], ours: [Ours], tolerance: Double = 1, maxGapMs: Int64 = 180_000,
                                calendar: Calendar = .current) -> [Day] {
-        // Nos relevés, par profil puis par lot (même read_at) : fenêtre → relevé.
+        // Our readings, by profile then by batch (same read_at): window → reading.
         var batches: [String: [Int64: [String: Ours]]] = [:]
         for o in ours where windows.contains(o.window) {
             batches[normalize(o.configDir), default: [:]][o.readAt, default: [:]][o.window] = o
         }
         let times = batches.mapValues { $0.keys.sorted() }
-        // Ceux d'Agent Burn, par lot (profil, instant).
+        // Agent Burn's, by batch (profile, instant).
         var theirBatches: [String: [Int64: [String: Reading]]] = [:]
         for r in theirs { theirBatches[r.configDir, default: [:]][r.at, default: [:]][r.window] = r }
 
@@ -181,7 +181,7 @@ public enum AgentBurnHistory {
                     if let ra = a?.resetsAt, let rb = b?.resetsAt, abs(ra - rb) > 3_600_000 { continue }
                     let p = Pair(at: at, window: w, ours: a?.used, theirs: b?.used, gapMs: abs(t - at))
                     d.pairs += 1
-                    // Le pire écart montré : une fenêtre absente d'un côté l'emporte sur un écart chiffré.
+                    // The worst gap shown: a window missing on one side wins over a numeric gap.
                     guard let diff = p.diff else {
                         d.mismatches += 1; d.missing += 1
                         if d.worst?.diff != nil || d.worst == nil { d.worst = p }
@@ -190,15 +190,15 @@ public enum AgentBurnHistory {
                     if diff > tolerance { d.mismatches += 1 }
                     if diff >= d.maxDiff { d.maxDiff = diff; if d.worst?.diff != nil || d.worst == nil { d.worst = p } }
                 }
-                // Un jour sans paire retenue n'existe pas : il ne doit pas casser une série conforme.
+                // A day with no retained pair does not exist: it must not break a compliant streak.
                 if d.pairs > 0 { days[key] = d }
             }
         }
         return days.values.sorted { ($0.configDir, $0.day) < ($1.configDir, $1.day) }
     }
 
-    /// Jours conformes consécutifs d'un profil, en remontant depuis `today` (un jour sans comparaison interrompt
-    /// la série, sauf `today` lui-même, encore en cours).
+    /// Consecutive compliant days for a profile, counting back from `today` (a day without a comparison breaks
+    /// the streak, except `today` itself, still in progress).
     public static func streak(_ days: [Day], configDir: String, today: String, calendar: Calendar = .current) -> Int {
         let mine = Dictionary(days.filter { $0.configDir == normalize(configDir) }.map { ($0.day, $0) }, uniquingKeysWith: { a, _ in a })
         let f = DateFormatter()

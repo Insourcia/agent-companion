@@ -1,7 +1,7 @@
 import Foundation
 
-/// Lancement de `claude` hors de toute session : binaire, environnement nettoyé, exécution bornée.
-/// Partagé par le moteur LLM (`claude -p`) et la fusion de sessions (compaction headless).
+/// Launching `claude` outside any session: binary, cleaned environment, bounded execution.
+/// Shared by the LLM engine (`claude -p`) and session merging (headless compaction).
 public enum ClaudeCLI {
     public static func binary(_ configured: String? = nil) -> String? {
         let home = FileManager.default.homeDirectoryForCurrentUser.path
@@ -9,13 +9,13 @@ public enum ClaudeCLI {
         return candidates.first { FileManager.default.isExecutableFile(atPath: $0) }
     }
 
-    /// Sans les variables d'une session Claude Code parente (même liste que `ccsleep`), sans clé d'API
-    /// (sinon `claude` facturerait l'API au lieu de l'abonnement du profil).
+    /// Without the variables of a parent Claude Code session (same list as `ccsleep`), without an API key
+    /// (otherwise `claude` would bill the API instead of the profile's subscription).
     ///
-    /// `USER` est toujours posé : Claude Code range son jeton dans le trousseau sous ce compte. Sans lui, il
-    /// écrit un second élément au compte « unknown » pour le même service. Les lecteurs qui prennent le
-    /// premier élément venu (Agent Burn) lisent alors un jeton qui ne sera jamais renouvelé (vécu le
-    /// 2026-11-21 avec un `env -i claude -p`).
+    /// `USER` is always set: Claude Code stores its token in the keychain under that account. Without it, it
+    /// writes a second item under the "unknown" account for the same service. Readers that take the
+    /// first item they find (Agent Burn) then read a token that will never be renewed (seen on
+    /// 2026-11-21 with an `env -i claude -p`).
     public static func cleanEnvironment(configDir: String, base: [String: String] = ProcessInfo.processInfo.environment) -> [String: String] {
         var env = base.filter { k, _ in
             !(k.hasPrefix("CLAUDE") || k.hasPrefix("ANTHROPIC") || k.hasPrefix("AGT_") || k.hasPrefix("AI_AGENT")
@@ -37,11 +37,11 @@ public enum ClaudeCLI {
         public var timedOut: Bool
     }
 
-    /// Exécute `claude <args>` ; `input` part sur l'entrée standard (fermée sinon). Lecture et écriture en
-    /// parallèle : une entrée ou une sortie de plusieurs Mo remplirait le tube.
+    /// Runs `claude <args>`; `input` goes to standard input (closed otherwise). Reads and writes in
+    /// parallel: an input or output of several MB would fill the pipe.
     public static func run(_ args: [String], cwd: String, configDir: String, input: String? = nil,
                            timeout: TimeInterval, binary path: String? = nil) throws -> Output {
-        guard let bin = binary(path) else { throw AgtError.refused("binaire claude introuvable") }
+        guard let bin = binary(path) else { throw AgtError.refused(L("claude binary not found")) }
         let p = Process()
         p.executableURL = URL(fileURLWithPath: bin)
         p.arguments = args
@@ -73,7 +73,7 @@ public enum ClaudeCLI {
                       stderr: String(decoding: errData, as: UTF8.self), timedOut: killed)
     }
 
-    /// Version installée (« 2.1.330 »), ou « ? ».
+    /// Installed version ("2.1.330"), or "?".
     public static func version(binary path: String? = nil) -> String {
         guard let bin = binary(path) else { return "?" }
         let p = Process()
