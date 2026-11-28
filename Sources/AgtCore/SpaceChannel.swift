@@ -277,6 +277,14 @@ public final class SpaceChannel: @unchecked Sendable {
         return (Self.directSubject, try JSONEncoder().encode(box))
     }
 
+    /// Same sealing as `sealMessage`, for a peer-to-peer team: also returns the Macs that must receive it, this one
+    /// excluded (the team's active Macs for `all`, otherwise the recipient's and the sender's other Macs).
+    public func sealForDevices(_ text: String, to: String) throws -> (subject: String, payload: Data, devices: [RegistryDevice]) {
+        let sealed = try sealMessage(text, to: to)
+        let devices = to == "all" ? try snapshot().state.activeDevices : try recipients(to).1
+        return (sealed.subject, sealed.payload, devices.filter { $0.id != device })
+    }
+
     // MARK: Envois
 
     /// Send objects (sessions, files), created by the server for each team, deleted after 7 days.

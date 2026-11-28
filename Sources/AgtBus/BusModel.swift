@@ -18,22 +18,46 @@ public struct BusConfig: Sendable, Equatable {
     /// Space team carried by this bus: encrypted messages on the `MESSAGES` stream, encrypted cards in the
     /// `cartes` bucket, without the `~/.agent-bus` scripts.
     public var space: SpaceLink?
+    /// Peer-to-peer team carried by this bus: the same sealed messages as a space team, carried by the node
+    /// (`agco-node`, send queue) instead of NATS.
+    public var peer: PeerLink?
 
     public init(name: String, identity: String, url: String, stream: String, marker: String, dir: URL, home: URL, local: Bool,
-                space: SpaceLink? = nil) {
+                space: SpaceLink? = nil, peer: PeerLink? = nil) {
         self.name = name; self.identity = identity; self.url = url; self.stream = stream
-        self.marker = marker; self.dir = dir; self.home = home; self.local = local; self.space = space
+        self.marker = marker; self.dir = dir; self.home = home; self.local = local; self.space = space; self.peer = peer
     }
+
+    /// Encrypted team bus (space or peer to peer): signed senders, delivered into sessions by the daemon rather than
+    /// by the old bus's scripts.
+    public var isTeamChannel: Bool { space != nil || peer != nil }
 
     /// `nats` client connection: the server, plus the identity of the team account for the space.
     public var conn: NatsConn { space?.conn ?? .server(url) }
     /// Subjects read from the stream.
     public var subjects: String { space == nil ? "agents.>" : "msg.>" }
     /// Displayed name: the team's for the space, the folder's otherwise.
-    public var label: String { space.map { L(format: "%@ (space)", $0.teamName) } ?? name }
+    public var label: String {
+        if let p = peer { return L(format: "%@ (peer to peer)", p.teamName) }
+        return space.map { L(format: "%@ (space)", $0.teamName) } ?? name
+    }
 
     /// Bus name of a space team: `bus_id` key of the tables, stable as long as the team exists.
     public static func spaceName(team: String) -> String { "espace-\(team)" }
+}
+
+/// Peer-to-peer team behind a bus.
+public struct PeerLink: Sendable, Equatable {
+    public var team: String
+    public var teamName: String
+
+    public init(team: String, teamName: String) { self.team = team; self.teamName = teamName }
+}
+
+extension BusConfig {
+    /// Bus name of a peer-to-peer team (`bus_id` key of the tables), and the stream name its messages are numbered in.
+    public static func peerName(team: String) -> String { "peer-\(team)" }
+    public static let peerStream = "P2P"
 }
 
 /// Space team behind a bus.

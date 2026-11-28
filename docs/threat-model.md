@@ -94,10 +94,43 @@ When two Macs cannot reach each other directly, their connection goes through a 
 - While a link is open, the inviting node accepts connections from unknown peers. Those peers are only served the pairing protocol until they are admitted.
 - Only an admin can invite, and the inviting Mac must be online when the link is used.
 
+### The registry between members
+
+Each member keeps the whole registry and pushes its copy to every other member: when two Macs connect, and whenever the registry changes. A copy is checked in full before it is kept: it must replay entry by entry from the creation this Mac pinned when it joined, every entry signed by a device that was a member, and every admin operation signed by an admin at that point of the chain. A copy that does not replay is dropped. A member cannot remove someone, invite or promote anyone unless it is an admin, and no Mac accepts a registry that is shorter than the one it already has.
+
+The copy also carries the epoch keys, each one sealed for a single device (HPKE, bound to the team, the epoch and the device). Only that device can open it, and it keeps a key only if the registry commits to it. Any member relays these envelopes, so a Mac that was asleep during a removal gets the new key from whoever it meets first. A relayed envelope that does not open to the committed key is ignored.
+
+### Several admins
+
+The registry lists its admins. Any admin can invite, remove a member, rotate the key, and make another member an admin or take the role back. The registry never accepts an entry that would leave the team without an admin.
+
+Two admins can write at the same time, each on the same head: the registry then has two branches. Every Mac applies the same rule, so they all keep the same branch:
+
+1. If one chain contains the other, the longer one is kept.
+2. Otherwise, after the entries they share, a branch that contains an entry signed by a device the other branch removes loses. A removed admin cannot cancel the removal by writing on an older head.
+3. If both branches remove an author of the other (two admins removing each other), the branch whose first divergent entry was signed by the senior admin wins: the account that became admin first in the shared chain. Neither a date nor a hash decides here, since the author of a branch chooses both.
+4. Otherwise the branch that reaches the higher epoch wins. A removal or a rotation beats an addition or a role change: when in doubt, the team closes rather than opens.
+5. Otherwise the branch whose first divergent entry has the lower SHA-256 hash wins.
+
+The admin whose entries lost signs them again on top of the kept branch, when they still apply (an arrival, a removal, a role change, a rotation). One that no longer applies, such as letting in a person the other admin removed, is dropped. Both cases are shown to the admins as a conflict. Messages sealed under the key of a losing epoch cannot be read by the Macs that kept the other branch.
+
+### Messages between members
+
+Bus messages are sealed on the sending Mac exactly as in the team space: a broadcast under the epoch key, a direct message with a single-use key enveloped for the recipient's Macs and the sender's own. The node carries them in a libp2p stream (`/agco/team/1`), already encrypted between the two nodes, and never reads them.
+
+- **Send queue.** A message for a Mac that is offline waits on the sender's Mac, on disk, and leaves when that Mac is back online (it reconnects to the relay, or the two Macs meet). The receiving node writes it to disk before it acknowledges it, and the sender keeps it until then. It gives up after 14 days and tells the user. This is the limit of having no server: a message only arrives when the sender's Mac and the recipient's are awake at the same time.
+- **Membership on both sides.** A node only queues a message for a peer listed in that team, only opens a stream to such a peer, and only accepts one from such a peer, checked again for every message. A removed member's Mac gets nothing more, and its messages are refused, even before its daemon learns it was removed. Messages already queued for it are dropped.
+- **Replay.** A message carries an identifier and a time, both signed. A Mac refuses an identifier it already received and a time in the future or older than the longest a queue keeps a message. Another member cannot hand over again someone else's old message.
+- **What a removed member keeps.** The epoch keys it had, so the messages of those epochs, which it already received. Not the key of the epoch opened by its removal.
+- **What the node accepts from others.** While an invitation link is open, the node lets unknown peers connect. They are only served the pairing protocol: the team protocol checks membership first, ping is off, and identify and hole punching carry no team data. Once no link is open, the node drops their connections.
+
 ### What it does not solve yet
 
-- A Mac learns about a new member only from the Mac that admitted it. Spreading the registry to the other members, and handing them the keys of a new epoch after a removal, come with the team bus.
+- Files and sessions (sends), same-topic cards and the kit still go through the team space only.
+- A removed member's Mac is not told it was removed: it notices when it meets a member who still has it, or never.
+- A member can relay a forged envelope for someone else. The recipient ignores it, since it does not open to the committed key, and still gets the real one from the admin who opened the epoch, but the other members may keep relaying the forged one instead of the real one.
 - One device per person, and a name cannot be changed once chosen.
+- No Mac keeps copies for others yet: a team with every Mac asleep but one cannot pass messages around it.
 - The node is built from Go modules (`docs/dependencies.md`). One of them, go-yamux, is under MPL-2.0.
 
 ## What has not been done

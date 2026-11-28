@@ -12,17 +12,56 @@ struct BusCommand: ParsableCommand {
         """),
         subcommands: [BusStatusCommand.self, BusThreadsCommand.self, BusShowCommand.self, BusGoCommand.self, BusDraftCommand.self,
                       BusSendCommand.self, BusListenCommand.self, BusReadCommand.self, BusEnableCommand.self, BusLocalCommand.self, BusAutoCommand.self,
-                      BusSwitchCommand.self, BusWhereCommand.self])
+                      BusSwitchCommand.self, BusWhereCommand.self, BusUseCommand.self, BusQueueCommand.self])
 }
 
-/// Default bus: the only active one, otherwise the one given by --bus.
+/// Default bus: the one given by --bus, otherwise the only active one, otherwise the one chosen with `agco bus use`.
 func defaultBus(_ given: String?) -> String {
     if let given { return given }
     let st = daemonCall("bus.status")
     let active = (st["buses"]?.arrayValue ?? []).filter { $0["enabled"]?.boolValue == true }.compactMap { $0["bus"]?.stringValue }
     if active.count == 1 { return active[0] }
+    if let chosen = st["default"]?.stringValue, active.contains(chosen) { return chosen }
     if active.isEmpty { fail(L("no active bus: agco bus enable <bus> or agco bus local --on"), code: Exit.error) }
-    fail(L(format: "several active buses (%@): use --bus", active.joined(separator: ", ")), code: ExitCode.validationFailure.rawValue)
+    fail(L(format: "several active buses (%@): use --bus, or choose one with agco bus use <bus>", active.joined(separator: ", ")),
+         code: ExitCode.validationFailure.rawValue)
+}
+
+/// `agco bus use <bus>`: the bus `agco bus` takes when several are active. This is how a Mac moves from the space
+/// team to the peer-to-peer one while keeping the space readable.
+struct BusUseCommand: ParsableCommand {
+    static let configuration = CommandConfiguration(commandName: "use",
+        abstract: L("Choose the bus agco bus uses when several are active (--clear: no default)."))
+    @Argument(help: ArgumentHelp(L("Bus (see agco bus status)."))) var bus: String?
+    @Flag(name: .long, help: ArgumentHelp(L("No default bus any more."))) var clear = false
+    func run() throws {
+        guard clear || bus != nil else {
+            let d = daemonCall("bus.status")["default"]?.stringValue
+            print(d.map { L(format: "default bus: %@", $0) } ?? L("no default bus"))
+            return
+        }
+        let r = daemonCall("bus.use", ["bus": .string(clear ? "" : bus ?? "")])
+        print(r["default"]?.stringValue.map { L(format: "default bus: %@", $0) } ?? L("no default bus"))
+    }
+}
+
+/// `agco bus queue`: messages of a peer-to-peer team still waiting for a recipient's Mac (send queue).
+struct BusQueueCommand: ParsableCommand {
+    static let configuration = CommandConfiguration(commandName: "queue",
+        abstract: L("Messages of a peer-to-peer team waiting for a recipient's Mac to come back online."))
+    @Option(name: .long, help: "Bus.") var bus: String?
+    @OptionGroup var opts: JSONOption
+    func run() throws {
+        let r = daemonCall("bus.queue", ["bus": .string(defaultBus(bus))])
+        if opts.json { printJSON(r); return }
+        let items = r["items"]?.arrayValue ?? []
+        if items.isEmpty { print(L("Nothing waiting: every message reached its recipients.")); return }
+        for i in items {
+            let waiting = (i["waiting"]?.arrayValue ?? []).compactMap(\.stringValue).joined(separator: ", ")
+            let at = i["created"]?.intValue.map { formatAgo($0) } ?? "?"
+            print(L(format: "%@  queued %@, waiting for %@", String((i["id"]?.stringValue ?? "?").prefix(8)), at, waiting))
+        }
+    }
 }
 
 struct BusStatusCommand: ParsableCommand {

@@ -393,7 +393,7 @@ public enum BusStore {
     /// The team space has no binding files: its claims live in the database (`BusDelivery.claim`), and
     /// re-reading missing files would erase them.
     public static func refreshClaim(_ db: Database, bus: BusConfig, thread: String) throws {
-        guard bus.space == nil, let sid = claim(bus: bus, thread: thread) else { return }
+        guard !bus.isTeamChannel, let sid = claim(bus: bus, thread: thread) else { return }
         try db.execute(sql: "UPDATE bus_threads SET claimed_by=? WHERE bus_id=? AND thread=? AND coalesce(claimed_by,'') != coalesce(?, '')",
                        arguments: [sid, bus.name, thread, sid])
     }
@@ -411,7 +411,7 @@ public enum BusStore {
     /// Returns true if a binding changed.
     @discardableResult
     public static func refreshClaims(_ db: DatabasePool, bus: BusConfig) throws -> Bool {
-        guard bus.space == nil else { return false }
+        guard !bus.isTeamChannel else { return false }
         let rows = try db.read { db in
             try Row.fetchAll(db, sql: "SELECT thread, claimed_by FROM bus_threads WHERE bus_id=?", arguments: [bus.name])
         }

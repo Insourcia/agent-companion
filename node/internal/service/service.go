@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"sort"
@@ -23,6 +24,7 @@ import (
 	"agentcompanion/node/internal/identity"
 	"agentcompanion/node/internal/p2pnet"
 	"agentcompanion/node/internal/pairing"
+	"agentcompanion/node/internal/teambus"
 	"agentcompanion/node/internal/version"
 )
 
@@ -52,7 +54,10 @@ type Service struct {
 	ID   *identity.Identity
 	Host *p2pnet.Host
 	Name string
+	// Bus carries the teams' items (messages, registry) between members.
+	Bus *teambus.Bus
 
+	cancel   context.CancelFunc
 	mu       sync.Mutex
 	allowed  map[peer.ID]bool
 	invites  map[string]*invite // by nameplate
@@ -106,34 +111,118 @@ type Config struct {
 	Listen []string
 	Relays []peer.AddrInfo
 	NoMDNS bool
+	// DataDir holds the team bus's queue and events (<DataDir>/bus).
+	DataDir string
 }
 
 // Start launches the peer-to-peer host.
 func Start(ctx context.Context, id *identity.Identity, c Config) (*Service, error) {
+	ctx, cancel := context.WithCancel(ctx)
 	name := c.Name
 	if name == "" {
 		name, _ = os.Hostname()
 	}
-	s := &Service{ID: id, Name: name, allowed: map[peer.ID]bool{}, invites: map[string]*invite{}, pending: map[string]*invite{}, arrivals: make(chan Arrival, 16)}
+	s := &Service{ID: id, Name: name, cancel: cancel, allowed: map[peer.ID]bool{}, invites: map[string]*invite{}, pending: map[string]*invite{}, arrivals: make(chan Arrival, 16)}
 	h, err := p2pnet.New(ctx, p2pnet.Options{
 		Key: id.Key, Listen: c.Listen, Relays: c.Relays, NoMDNS: c.NoMDNS, Allow: s.isAllowed,
 	})
 	if err != nil {
+		cancel()
 		return nil, err
 	}
 	s.Host = h
+	if c.DataDir == "" {
+		cancel()
+		h.Close()
+		return nil, errors.New("data directory expected (team bus queue)")
+	}
+	bus, err := teambus.Open(filepath.Join(c.DataDir, "bus"), busNet{s})
+	if err != nil {
+		cancel()
+		h.Close()
+		return nil, fmt.Errorf("team bus: %w", err)
+	}
+	s.Bus = bus
 	h.SetStreamHandler(pairing.Proto, s.servePairing)
+	h.SetStreamHandler(teambus.Proto, bus.Handle)
+	h.Network().Notify(&network.NotifyBundle{ConnectedF: func(_ network.Network, c network.Conn) {
+		if p := c.RemotePeer(); bus.MemberOfAny(p) {
+			bus.Contact(p)
+		}
+	}})
+	go bus.Run(ctx)
+	go s.sweep(ctx)
 	return s, nil
 }
 
-// Close stops the host.
-func (s *Service) Close() error { return s.Host.Close() }
+// busNet is the host as the team bus sees it.
+type busNet struct{ s *Service }
+
+func (n busNet) Self() peer.ID            { return n.s.ID.ID }
+func (n busNet) Connected(p peer.ID) bool { return n.s.Host.IsConnected(p) }
+func (n busNet) Reach(ctx context.Context, p peer.ID) error {
+	if !n.s.IsMember(p) {
+		return fmt.Errorf("%s is not an allowed peer", p)
+	}
+	return n.s.Host.Reach(ctx, p, nil)
+}
+func (n busNet) Open(ctx context.Context, p peer.ID) (network.Stream, error) {
+	return n.s.Host.NewStream(network.WithAllowLimitedConn(ctx, "team"), p, teambus.Proto)
+}
+
+// SetTeams gives the node the teams of this Mac: their members' peers and their
+// registry. The allowed peers become those of the teams, and the bus pushes a
+// changed registry to every member.
+func (s *Service) SetTeams(teams []teambus.Team) {
+	var peers []peer.ID
+	for _, t := range teams {
+		for _, p := range t.Peers {
+			if !slices.Contains(peers, p) {
+				peers = append(peers, p)
+			}
+		}
+	}
+	s.SetAllowed(peers)
+	s.Bus.SetTeams(teams)
+}
+
+// sweep closes, once no invitation is open any more, the connections of peers
+// that were only let in for pairing: outside the teams, a node keeps nobody.
+func (s *Service) sweep(ctx context.Context) {
+	t := time.NewTicker(30 * time.Second)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+		s.mu.Lock()
+		open := s.inviteOpen()
+		s.mu.Unlock()
+		if open {
+			continue
+		}
+		for _, p := range s.Host.Network().Peers() {
+			if !s.Host.Allowed(p) {
+				_ = s.Host.Network().ClosePeer(p)
+			}
+		}
+	}
+}
+
+// Close stops the bus and the host.
+func (s *Service) Close() error {
+	s.cancel()
+	return s.Host.Close()
+}
 
 // isAllowed: a team member, or anyone while an invitation is open (the joining
 // machine knows us only by the code or the link, and we do not know it at all:
-// SPAKE2 sorts them out). Outside the allowed peers, a node serves only pairing:
-// any team protocol added to the node must check IsMember(peer) before serving
-// a stream.
+// SPAKE2 sorts them out). The connection filter is only the first gate: each
+// protocol checks again before serving a stream. Pairing needs an open
+// invitation, the team bus (teambus.Handle) a peer listed in the item's team.
+// Ping is off, identify and hole punching carry no team data.
 func (s *Service) isAllowed(p peer.ID) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()

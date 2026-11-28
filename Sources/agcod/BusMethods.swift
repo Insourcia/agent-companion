@@ -9,6 +9,8 @@ extension Services {
 
     /// Space teams whose bus is turned off (`bus.space.off` setting).
     static let spaceOffKey = "bus.space.off"
+    /// Bus `agco bus` uses when several are active (`agco bus use`).
+    static let busDefaultKey = "bus.default"
 
     static func startBus(_ d: Daemon) {
         let helpers = URL(fileURLWithPath: Bundle.main.executablePath ?? CommandLine.arguments[0]).resolvingSymlinksInPath().deletingLastPathComponent()
@@ -22,6 +24,13 @@ extension Services {
         svc.spaceConfigs = { hub.configs() }
         svc.spaceChannel = { hub.channel(for: $0) }
         svc.spaceOff = { Set(d.setting(spaceOffKey, as: [String].self) ?? []) }
+        svc.peerConfigs = { peerBuses?.configs() ?? [] }
+        svc.peerChannel = { peerBuses?.channel(for: $0) }
+        svc.peerState = { peerBuses?.state($0) ?? ("injoignable", L("peer to peer unavailable")) }
+        svc.peerSend = { c, m, devices in
+            guard let b = peerBuses else { throw AgtError.refused(L("peer to peer unavailable")) }
+            return try b.send(c, m, devices)
+        }
         svc.onChange = { d.server.notifyChanged($0) }
         svc.onIncoming = { c, thread, env, ts, ref in
             // Room message between teammates: handled separately, with no regular notification or auto-reply.
@@ -54,7 +63,7 @@ extension Services {
     /// UserPromptSubmit hook). A session in auto-reply mode does not get it: it would reply
     /// twice. The legacy bus has its own delivery scripts: only the space goes through here.
     static func deliverToSession(_ d: Daemon, _ c: BusConfig, _ thread: String, _ env: BusEnvelope, sentAt: Int64, ref: String) {
-        guard c.space != nil, env.recipient == c.identity else { return }
+        guard c.isTeamChannel, env.recipient == c.identity else { return }
         let posted = try? d.db.write { db -> Bool in
             guard let sid = try BusDelivery.session(db, bus: c.name, identity: c.identity, thread: thread),
                   try BusAutoReply.mode(db, session: sid) == .off,
@@ -110,6 +119,7 @@ extension Services {
             let st = svc.currentStates()
             let team = svc.teamConfigs()
             let space = svc.spaceConfigs()
+            let peers = svc.peerConfigs()
             return [
                 "buses": .array(st.map { b in
                     var o: [String: JSONValue] = ["bus": .string(b.bus), "local": .bool(b.local), "enabled": .bool(b.enabled),
@@ -123,9 +133,14 @@ extension Services {
                         o["label"] = .string(c.label)
                         o["space"] = ["server": .string(e.server), "team": .string(e.team), "name": .string(e.teamName)]
                     }
+                    if let c = peers.first(where: { $0.name == b.bus }), let e = c.peer {
+                        o["label"] = .string(c.label)
+                        o["peer"] = ["team": .string(e.team), "name": .string(e.teamName)]
+                    }
                     return .object(o)
                 }),
                 "team_home": .string(svc.teamHome.path),
+                "default": d.setting(busDefaultKey, as: String.self).map { .string($0) } ?? .null,
                 "team_found": .bool(!team.isEmpty),
                 "local_enabled": .bool(d.setting("bus.local.enabled", as: Bool.self) ?? false),
                 "nats": .string(svc.natsPath), "nats_server": .string(svc.natsServerPath),
@@ -136,7 +151,7 @@ extension Services {
             if name == "local" {
                 try setSetting(d, "bus.local.enabled", .bool(on))
                 if let port = p?["port"]?.intValue { try setSetting(d, "bus.local.port", .int(port)) }
-            } else if svc.spaceConfigs().contains(where: { $0.name == name }) {
+            } else if (svc.spaceConfigs() + svc.peerConfigs()).contains(where: { $0.name == name }) {
                 var off = Set(d.setting(spaceOffKey, as: [String].self) ?? [])
                 if on { off.remove(name) } else { off.insert(name) }
                 try setSetting(d, spaceOffKey, .array(off.sorted().map { .string($0) }))
@@ -148,6 +163,25 @@ extension Services {
             }
             svc.refresh()
             return ["ok": true, "bus": .string(name), "enabled": .bool(on)]
+        }
+        // Default bus of `agco bus` when several are active: the way to move from the space team to the peer-to-peer
+        // one without turning the space off. Empty: no default.
+        s.register("bus.use") { p in
+            let name = p?["bus"]?.stringValue ?? ""
+            if name.isEmpty {
+                try d.db.write { try $0.execute(sql: "DELETE FROM settings WHERE key=?", arguments: [busDefaultKey]) }
+                d.server.notifyChanged(["settings"])
+                return ["ok": true, "default": .null]
+            }
+            _ = try svc.config(name)
+            try setSetting(d, busDefaultKey, .string(name))
+            return ["ok": true, "default": .string(name)]
+        }
+        s.register("bus.queue") { p in
+            guard let name = p?["bus"]?.stringValue else { throw AgtError.invalid(L("bus expected")) }
+            let c = try svc.config(name)
+            guard c.peer != nil, let b = peerBuses else { return ["items": .array([])] }
+            return try b.queue(c)
         }
         s.register("bus.read") { p in
             guard let name = p?["bus"]?.stringValue else { throw AgtError.invalid(L("bus expected")) }

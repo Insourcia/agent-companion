@@ -94,6 +94,9 @@ func New(ctx context.Context, o Options) (*Host, error) {
 		libp2p.NATPortMap(),
 		libp2p.EnableHolePunching(),
 		libp2p.EnableRelay(),
+		// Nothing outside the team needs to ping a node: one protocol fewer
+		// served to whoever is let in for pairing.
+		libp2p.Ping(false),
 	)
 	if err != nil {
 		return nil, err
@@ -132,6 +135,10 @@ func (h *Host) Revoke(p peer.ID) {
 
 // RevokeAny ends the allowance for any peer opened by AllowAnyFor.
 func (h *Host) RevokeAny() { h.Revoke(anyPeer) }
+
+// Allowed says whether the peer may stay connected: relay, allowed peer, or a
+// temporary allowance still running.
+func (h *Host) Allowed(p peer.ID) bool { return h.allowed(p) }
 
 func (h *Host) allowed(p peer.ID) bool {
 	if h.IsRelay(p) {

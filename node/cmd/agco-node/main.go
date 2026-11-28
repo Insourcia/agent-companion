@@ -26,6 +26,7 @@ import (
 	"agentcompanion/node/internal/paths"
 	"agentcompanion/node/internal/service"
 	"agentcompanion/node/internal/socket"
+	"agentcompanion/node/internal/teambus"
 	"agentcompanion/node/internal/version"
 )
 
@@ -43,6 +44,9 @@ Clients of a running node (testing):
                                         print an eight-word code and wait for the arrival
   agco-node join [--peer ID] <code>     join with the code of an inviting machine, in any language
   agco-node connect <id> [address]...   reach an allowed peer, say whether direct or relayed
+  agco-node queue                       team bus items still waiting for a recipient
+
+The daemon also uses: teams, send, queue, unsend, events, ack (team bus).
 
 Locations: AGCO_NODE_DATA (data directory), AGCO_NODE_SOCKET (local socket).
 Started with a pipe on standard input (by the daemon), the node stops when it closes.
@@ -60,6 +64,7 @@ var commands = map[string]func([]string) error{
 	"invite":   cmdInvite,
 	"join":     cmdJoin,
 	"connect":  cmdConnect,
+	"queue":    cmdQueue,
 	"help":     func([]string) error { fmt.Print(usage); return nil },
 }
 
@@ -130,7 +135,7 @@ func cmdStart(args []string) error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	watchParent(stop)
-	s, err := service.Start(ctx, id, service.Config{Name: *name, Listen: listen, Relays: relays, NoMDNS: *noMDNS})
+	s, err := service.Start(ctx, id, service.Config{Name: *name, Listen: listen, Relays: relays, NoMDNS: *noMDNS, DataDir: d})
 	if err != nil {
 		return err
 	}
@@ -208,6 +213,7 @@ func register(srv *socket.Server, s *service.Service) {
 		}
 		return out, nil
 	})
+	registerBus(srv, s)
 	srv.Handle("arrival", func(ctx context.Context, _ json.RawMessage) (any, error) { return s.NextArrival(ctx) })
 	srv.Handle("handover", func(_ context.Context, raw json.RawMessage) (any, error) {
 		var q struct {
@@ -436,5 +442,155 @@ func cmdConnect(args []string) error {
 		return err
 	}
 	fmt.Println(r.Kind)
+	return nil
+}
+
+// registerBus sets up the team bus methods: the daemon describes its teams,
+// queues sealed items, and reads what comes in (events) until it acknowledges it.
+func registerBus(srv *socket.Server, s *service.Service) {
+	srv.Handle("teams", func(_ context.Context, raw json.RawMessage) (any, error) {
+		var q struct {
+			Teams []struct {
+				ID       string   `json:"id"`
+				Peers    []string `json:"peers"`
+				Registry []byte   `json:"registry,omitempty"` // base64, opaque
+			} `json:"teams"`
+		}
+		if err := json.Unmarshal(raw, &q); err != nil {
+			return nil, err
+		}
+		var teams []teambus.Team
+		for _, t := range q.Teams {
+			if t.ID == "" {
+				return nil, errors.New("team without an id")
+			}
+			ids, err := decodePeers(t.Peers)
+			if err != nil {
+				return nil, err
+			}
+			if len(t.Registry) > teambus.MaxPayload {
+				return nil, fmt.Errorf("registry of team %s too large", t.ID)
+			}
+			teams = append(teams, teambus.Team{ID: t.ID, Peers: ids, Registry: t.Registry})
+		}
+		s.SetTeams(teams)
+		return map[string]int{"teams": len(teams)}, nil
+	})
+	srv.Handle("send", func(ctx context.Context, raw json.RawMessage) (any, error) {
+		var q struct {
+			ID      string   `json:"id,omitempty"`
+			Team    string   `json:"team"`
+			Kind    string   `json:"kind"`
+			To      []string `json:"to"`
+			Payload []byte   `json:"payload"`
+			TTL     int      `json:"ttl_seconds,omitempty"`
+			// Wait: milliseconds to wait for the first receipts before answering
+			// (the queue keeps going after that).
+			Wait int `json:"wait_ms,omitempty"`
+		}
+		if err := json.Unmarshal(raw, &q); err != nil {
+			return nil, err
+		}
+		to, err := decodePeers(q.To)
+		if err != nil {
+			return nil, err
+		}
+		o, err := s.Bus.Send(teambus.Item{ID: q.ID, Team: q.Team, Kind: q.Kind, Payload: q.Payload}, to, time.Duration(q.TTL)*time.Second)
+		if err != nil {
+			return nil, err
+		}
+		end := time.Now().Add(time.Duration(min(max(q.Wait, 0), 15000)) * time.Millisecond)
+		for time.Now().Before(end) {
+			cur, ok := s.Bus.Outgoing(o.Item.ID)
+			if !ok || len(cur.Delivered)+len(cur.Dropped) >= len(cur.To) {
+				break
+			}
+			select {
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			case <-time.After(100 * time.Millisecond):
+			}
+		}
+		return sendStatus(s, o), nil
+	})
+	srv.Handle("queue", func(_ context.Context, raw json.RawMessage) (any, error) {
+		var q struct {
+			Team string `json:"team,omitempty"`
+		}
+		if len(raw) > 0 {
+			if err := json.Unmarshal(raw, &q); err != nil {
+				return nil, err
+			}
+		}
+		items := s.Bus.Queue(q.Team)
+		if items == nil {
+			items = []teambus.Outgoing{}
+		}
+		return map[string]any{"items": items}, nil
+	})
+	srv.Handle("unsend", func(_ context.Context, raw json.RawMessage) (any, error) {
+		var q struct {
+			ID string `json:"id"`
+		}
+		if err := json.Unmarshal(raw, &q); err != nil {
+			return nil, err
+		}
+		return map[string]bool{"cancelled": s.Bus.Cancel(q.ID)}, nil
+	})
+	srv.Handle("events", func(ctx context.Context, raw json.RawMessage) (any, error) {
+		var q struct {
+			Wait int `json:"wait_seconds,omitempty"`
+		}
+		if len(raw) > 0 {
+			if err := json.Unmarshal(raw, &q); err != nil {
+				return nil, err
+			}
+		}
+		ev := s.Bus.Events(ctx, time.Duration(min(max(q.Wait, 0), 300))*time.Second)
+		if ev == nil {
+			ev = []teambus.Event{}
+		}
+		return map[string]any{"events": ev}, nil
+	})
+	srv.Handle("ack", func(_ context.Context, raw json.RawMessage) (any, error) {
+		var q struct {
+			Seqs []int64 `json:"seqs"`
+		}
+		if err := json.Unmarshal(raw, &q); err != nil {
+			return nil, err
+		}
+		return map[string]int{"acknowledged": s.Bus.Ack(q.Seqs)}, nil
+	})
+}
+
+// sendStatus: who already has the item, who is still waited for.
+func sendStatus(s *service.Service, o *teambus.Outgoing) map[string]any {
+	delivered, pending := []string{}, []string{}
+	cur, ok := s.Bus.Outgoing(o.Item.ID)
+	if !ok {
+		// Gone from the queue: every recipient has it (or was dropped).
+		return map[string]any{"id": o.Item.ID, "delivered": o.To, "pending": pending}
+	}
+	for _, p := range cur.To {
+		if _, ok := cur.Delivered[p]; ok {
+			delivered = append(delivered, p)
+		} else if _, ok := cur.Dropped[p]; !ok {
+			pending = append(pending, p)
+		}
+	}
+	return map[string]any{"id": o.Item.ID, "delivered": delivered, "pending": pending}
+}
+
+func cmdQueue([]string) error {
+	var r struct {
+		Items []teambus.Outgoing `json:"items"`
+	}
+	if err := call("queue", nil, &r); err != nil {
+		return err
+	}
+	for _, o := range r.Items {
+		fmt.Printf("%s %s team %s, %d/%d delivered, expires %s\n", o.Item.ID, o.Item.Kind, o.Item.Team, len(o.Delivered), len(o.To),
+			time.UnixMilli(o.Expires).Format(time.RFC3339))
+	}
 	return nil
 }

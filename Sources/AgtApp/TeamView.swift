@@ -39,7 +39,7 @@ struct TeamRef: Hashable {
     var server: String
     var team: String
     var key: String { server + " " + team }
-    var bus: String { "espace-" + team }
+    var bus: String { isPeer ? "peer-" + team : "espace-" + team }
     /// Peer-to-peer team: no server, its calls go through `peer.*`.
     var isPeer: Bool { server == PeerTeam.server }
 }
@@ -212,6 +212,12 @@ struct TeamView: View {
                     }
                     Spacer()
                     if p.admin { Text("admin").font(Typo.secondary).foregroundStyle(.secondary) }
+                    // Peer to peer: any admin names other admins (the registry keeps at least one).
+                    if admin, !p.isMe, ref.isPeer {
+                        Button(p.admin ? L("Remove admin role") : L("Make admin")) {
+                            run("peer.member.role", ["team": .string(ref.team), "account": .string(p.account), "admin": .bool(!p.admin)])
+                        }.disabled(busy)
+                    }
                     if admin, !p.isMe {
                         Button("Remove") {
                             if ref.isPeer {
@@ -280,15 +286,27 @@ struct TeamView: View {
 
     @ViewBuilder func features(_ ref: TeamRef) -> some View {
         if ref.isPeer {
-            Section("Team features") { Self.peerSoon }
+            Section("Team features") {
+                Toggle(isOn: Binding(get: { !data.messagesOff.contains(ref.bus) }, set: { on in
+                    if on { data.messagesOff.remove(ref.bus) } else { data.messagesOff.insert(ref.bus) }
+                    run("bus.enable", ["bus": .string(ref.bus), "enabled": .bool(on)])
+                })) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Messages between sessions")
+                        Text("Mac to Mac, end-to-end encrypted. A message to a Mac that is asleep waits on yours and leaves when it is back. Bus threads view.")
+                            .font(Typo.secondary).foregroundStyle(.secondary)
+                    }
+                }
+                Self.peerSoon
+            }
         } else {
             spaceFeatures(ref)
         }
     }
 
-    /// What a peer-to-peer team does not have yet: the team bus moves to peer to peer in the next step.
+    /// What a peer-to-peer team does not have yet: cards, sends and the kit still need the space.
     static var peerSoon: some View {
-        Text("Messages between sessions, same topic, rooms, session sends and the kit will go Mac to Mac in an upcoming version. For now, a peer-to-peer team gathers its members and their keys.")
+        Text("Same topic, session sends and the kit will go Mac to Mac in an upcoming version.")
             .font(Typo.secondary).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
     }
 

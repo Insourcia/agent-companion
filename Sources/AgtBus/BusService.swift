@@ -37,6 +37,21 @@ public final class BusService: @unchecked Sendable {
     public var spaceChannel: (BusConfig) -> SpaceChannel? = { _ in nil }
     /// Space teams whose bus the user turned off (active otherwise: joining them counts as consent).
     public var spaceOff: () -> Set<String> = { [] }
+    /// Peer-to-peer teams seen as buses (`BusConfig.peer`), their encrypted channel, and the transport: the node's
+    /// send queue. `peerState` gives the bus state (node running or not).
+    public var peerConfigs: () -> [BusConfig] = { [] }
+    public var peerChannel: (BusConfig) -> SpaceChannel? = { _ in nil }
+    public var peerSend: (BusConfig, PeerBusMessage, [RegistryDevice]) throws -> PeerSendStatus = { _, _, _ in
+        throw AgtError.refused(L("peer to peer unavailable"))
+    }
+    public var peerState: (BusConfig) -> (status: String, detail: String?) = { _ in ("arrete", nil) }
+
+    /// What the node did with a message right away: recipients' Macs that already have it, those it keeps it for.
+    public struct PeerSendStatus: Sendable, Equatable {
+        public var delivered: [RegistryDevice]
+        public var pending: [RegistryDevice]
+        public init(delivered: [RegistryDevice], pending: [RegistryDevice]) { self.delivered = delivered; self.pending = pending }
+    }
 
     let q = DispatchQueue(label: "agco.bus")
     private var readers: [String: BusReader] = [:]
@@ -81,6 +96,7 @@ public final class BusService: @unchecked Sendable {
         natsPath = env["AGT_NATS"] ?? helper("nats", systemFirst: true)
         natsServerPath = env["AGT_NATS_SERVER"] ?? helper("nats-server")
         self.teamHome = teamHome ?? URL(fileURLWithPath: env["AGT_AGENT_BUS_HOME"] ?? (NSHomeDirectory() + "/.agent-bus"), isDirectory: true)
+        q.setSpecific(key: Self.queueKey, value: true)
     }
 
     // MARK: Configuration
@@ -118,12 +134,13 @@ public final class BusService: @unchecked Sendable {
     public func activeConfigs() -> [BusConfig] {
         let on = enabledBuses(), off = spaceOff()
         return teamConfigs().filter { on.contains($0.name) } + spaceConfigs().filter { !off.contains($0.name) }
-            + (localEnabled() ? [localConfig()] : [])
+            + peerConfigs().filter { !off.contains($0.name) } + (localEnabled() ? [localConfig()] : [])
     }
 
     public func config(_ name: String) throws -> BusConfig {
         if name == "local" { return localConfig() }
-        guard let c = teamConfigs().first(where: { $0.name == name }) ?? spaceConfigs().first(where: { $0.name == name }) else {
+        guard let c = teamConfigs().first(where: { $0.name == name }) ?? spaceConfigs().first(where: { $0.name == name })
+                ?? peerConfigs().first(where: { $0.name == name }) else {
             throw AgtError.notFound(L(format: "unknown bus %@", name))
         }
         return c
@@ -134,6 +151,10 @@ public final class BusService: @unchecked Sendable {
             let active = Set(activeConfigs().map(\.name))
             var out: [State] = (teamConfigs() + spaceConfigs()).map { c in
                 states[c.name] ?? State(bus: c.name, local: false, enabled: active.contains(c.name), status: "arrete", detail: nil, url: c.url, identity: c.identity)
+            }
+            out += peerConfigs().map { c in
+                let st = peerState(c)
+                return State(bus: c.name, local: false, enabled: active.contains(c.name), status: st.status, detail: st.detail, url: c.url, identity: c.identity)
             }
             if localEnabled() {
                 let c = localConfig()
@@ -175,8 +196,9 @@ public final class BusService: @unchecked Sendable {
             readers[name] = nil
             states[name] = nil
         }
-        spaceNames = spaceConfigs().map(\.name)
-        for c in active where readers[c.name] == nil || readers[c.name]?.cfg != c {
+        spaceNames = spaceConfigs().map(\.name) + peerConfigs().map(\.name)
+        // Peer-to-peer teams have no reader: the node hands their messages over (`receivePeer`).
+        for c in active where c.peer == nil && (readers[c.name] == nil || readers[c.name]?.cfg != c) {
             // Space team: no reader as long as this Mac cannot read the registry (invitation not yet
             // approved, Mac to confirm); otherwise messages read in the meantime would be lost for this session.
             if c.space != nil {
@@ -214,7 +236,7 @@ public final class BusService: @unchecked Sendable {
     /// Once per bus: outgoing messages the old rule had filed in "the last thread with the
     /// correspondent" get back their thread (`BusStore.refilePlan`). Each move is logged.
     private func refileOnce(_ c: BusConfig) {
-        guard c.space == nil else { return }
+        guard !c.isTeamChannel else { return }
         let key = "bus.reclassement.1.\(c.name)"
         guard ((try? db.read { try Bool.fetchOne($0, sql: "SELECT 1 FROM settings WHERE key=?", arguments: [key]) }) ?? nil) != true else { return }
         try? BusStore.refreshClaims(db, bus: c)
@@ -237,13 +259,14 @@ public final class BusService: @unchecked Sendable {
 
     private func periodic() {
         // Team joined or left, Mac finally registered: the readers follow.
-        if spaceConfigs().map(\.name) != spaceNames || activeConfigs().contains(where: { $0.space != nil && readers[$0.name] == nil }) {
+        if spaceConfigs().map(\.name) + peerConfigs().map(\.name) != spaceNames
+            || activeConfigs().contains(where: { $0.space != nil && readers[$0.name] == nil }) {
             reconcile()
         }
         var adopted = 0
         for c in activeConfigs() {
             try? BusStore.refreshClaims(db, bus: c)
-            if c.space == nil { adopted += (try? BusStore.adoptAnswered(db, bus: c, since: nowMs() - 7 * 86_400_000)) ?? 0 }
+            if !c.isTeamChannel { adopted += (try? BusStore.adoptAnswered(db, bus: c, since: nowMs() - 7 * 86_400_000)) ?? 0 }
             watchdog(c)
         }
         onChange(adopted > 0 ? ["bus_messages", "bus_threads"] : ["bus_threads"])
@@ -293,6 +316,12 @@ public final class BusService: @unchecked Sendable {
         } else {
             text = m.data
         }
+        store(c, m, text: text, live: m.ts >= startedAt - 120_000)
+    }
+
+    /// Files a message read in clear: thread, database, then the follow-ups (notification, delivery into the
+    /// session, auto-reply) if it arrived `live`.
+    private func store(_ c: BusConfig, _ m: StreamMessage, text: String, live: Bool) {
         guard let env = BusEnvelope.parse(text) else {
             AgtLog.shared.info("bus \(c.name) : message \(m.seq) hors format, ignoré")
             return
@@ -305,7 +334,7 @@ public final class BusService: @unchecked Sendable {
         if outgoing {
             try? BusStore.refreshClaims(db, bus: c)
             hint = takeHint(c.name, env: env)
-            if c.space == nil { receipts = BusReceipts.read(c) }
+            if !c.isTeamChannel { receipts = BusReceipts.read(c) }
         }
         var thread: String?
         do {
@@ -321,7 +350,7 @@ public final class BusService: @unchecked Sendable {
         onChange(["bus_messages", "bus_threads"])
         // The script links the thread it picked right after publishing: two rereads close together put the
         // message back into that thread if it is not there.
-        if outgoing, c.space == nil, env.senderTag != nil, m.ts >= startedAt - 120_000 {
+        if outgoing, !c.isTeamChannel, env.senderTag != nil, live {
             for delay in [3.0, 10.0] {
                 q.asyncAfter(deadline: .now() + delay) { [weak self] in
                     guard let self else { return }
@@ -332,7 +361,7 @@ public final class BusService: @unchecked Sendable {
                 }
             }
         }
-        if env.recipient == c.identity, env.senderName != c.identity, m.ts >= startedAt - 120_000 {
+        if env.recipient == c.identity, env.senderName != c.identity, live {
             onIncoming(c, thread, env, m.ts, "\(c.name)/\(m.stream)/\(m.seq)")
         }
     }
@@ -359,6 +388,100 @@ public final class BusService: @unchecked Sendable {
             AgtLog.shared.info("bus \(c.name) : message \(m.seq) illisible : \(error)")
             return nil
         }
+    }
+
+    // MARK: Peer to peer
+
+    /// A message the node received from a member of a peer-to-peer team: opened, checked like a space message
+    /// (signing device, sender name, broadcast or direct), refused if replayed, then filed under the next number of
+    /// the bus's `P2P` stream, dated when this Mac received it. Returns false if it was refused (the caller still
+    /// acknowledges it to the node: it will not get any better).
+    @discardableResult
+    public func receivePeer(bus name: String, message: PeerBusMessage, receivedAt: Int64 = nowMs()) -> Bool {
+        // Called from the node's pump, or while sending from a follow-up already running on the bus queue (room,
+        // reply): never wait for the queue from within it.
+        onQueue {
+            guard let c = peerConfigs().first(where: { $0.name == name }), let ch = peerChannel(c) else {
+                AgtLog.shared.info("bus \(name) : message pair à pair pour une équipe inconnue, ignoré")
+                return false
+            }
+            do {
+                guard let o = try ch.openMessage(Data(message.sealed.utf8), subject: message.subject) else { return false }
+                if let why = peerReplayRefusal(c, id: o.id, sentAt: o.sentAt, now: receivedAt) {
+                    AgtLog.shared.info("bus \(c.name) : message \(o.id.prefix(8)) de \(o.author) refusé, \(why)")
+                    return false
+                }
+                if let env = BusEnvelope.parse(o.text),
+                   env.senderName != o.author || (env.recipient == "all") != (message.subject == SpaceChannel.teamSubject) {
+                    AgtLog.shared.info("bus \(c.name) : message signé par \(o.author) mais adressé « \(env.sender)>\(env.recipient) » : refusé")
+                    return false
+                }
+                let seq = ((try? db.read { try BusStore.nextSeq($0, bus: c) }) ?? nil) ?? 1
+                let m = StreamMessage(stream: c.stream, seq: seq, subject: message.subject, ts: receivedAt, data: o.text)
+                store(c, m, text: o.text, live: true)
+                return true
+            } catch {
+                AgtLog.shared.info("bus \(c.name) : message pair à pair illisible : \(error)")
+                return false
+            }
+        }
+    }
+
+    private func peerReplayRefusal(_ c: BusConfig, id: String, sentAt: Int64, now: Int64) -> String? {
+        let key = "peer.replay.\(c.name)"
+        var g = peerGuards[c.name] ?? {
+            let saved = (try? db.read { try String.fetchOne($0, sql: "SELECT value FROM settings WHERE key=?", arguments: [key]) }) ?? nil
+            return saved.flatMap { try? JSONDecoder().decode(PeerReplayGuard.self, from: Data($0.utf8)) } ?? PeerReplayGuard()
+        }()
+        let why = g.refusal(id: id, sentAt: sentAt, now: now)
+        peerGuards[c.name] = g
+        if why == nil, let data = try? JSONEncoder().encode(g) {
+            try? db.write {
+                try $0.execute(sql: "INSERT INTO settings(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                               arguments: [key, String(decoding: data, as: UTF8.self)])
+            }
+        }
+        return why
+    }
+
+    private var peerGuards: [String: PeerReplayGuard] = [:]
+    private static let queueKey = DispatchSpecificKey<Bool>()
+
+    private func onQueue<T>(_ body: () -> T) -> T {
+        if DispatchQueue.getSpecific(key: Self.queueKey) == true { return body() }
+        return q.sync(execute: body)
+    }
+
+    /// The encrypted channel of a team bus, space or peer to peer.
+    public func teamChannel(_ c: BusConfig) -> SpaceChannel? { c.peer != nil ? peerChannel(c) : spaceChannel(c) }
+
+    /// Peer-to-peer team: sealed like a space message, handed to the node's send queue for each recipient Mac,
+    /// then filed here as if it had come back from a stream (it is this Mac's own copy). The node answers within a
+    /// few seconds with the Macs it already reached; the others get it when they are back online.
+    private func publishToPeer(_ c: BusConfig, to: String, text: String, scope: String?, session: (id: String, cwd: String)?) throws -> SendResult {
+        guard let ch = peerChannel(c) else { throw AgtError.refused(L(format: "FAILED: team %@: encrypted channel unavailable. Message NOT sent.", c.label)) }
+        let msg = try Self.envelopeText(identity: c.identity, to: to, text: text, scope: scope, session: session)
+        let sealed: (subject: String, payload: Data, devices: [RegistryDevice])
+        do { sealed = try ch.sealForDevices(msg, to: to) } catch { throw AgtError.refused(L(format: "REFUSED: %@. Nothing was sent.", "\(error)")) }
+        let item = PeerBusMessage(subject: sealed.subject, sealed: sealed.payload)
+        var status = PeerSendStatus(delivered: [], pending: [])
+        if !sealed.devices.isEmpty {
+            do { status = try peerSend(c, item, sealed.devices) } catch {
+                throw AgtError.refused(L(format: "FAILED: peer-to-peer node (%@). Message NOT sent.", "\(error)"))
+            }
+        }
+        receivePeer(bus: c.name, message: item)
+        let snapshot = try? ch.snapshot()
+        func who(_ devs: [RegistryDevice]) -> String {
+            let names = Set(devs.compactMap { d in snapshot?.handle(of: d.account) }).sorted()
+            return names.isEmpty ? L("your other Macs") : names.joined(separator: ", ")
+        }
+        var lines = [L(format: "sent encrypted to %@ on “%@” (%lld chars)", to, c.label, text.count)]
+        if !status.delivered.isEmpty { lines.append(L(format: "delivered to %@", who(status.delivered))) }
+        if !status.pending.isEmpty {
+            lines.append(L(format: "queued for %@: their Mac is offline, the message leaves as soon as it is back (agco bus queue)", who(status.pending)))
+        }
+        return SendResult(output: lines.joined(separator: "\n"), via: "pair-a-pair")
     }
 
     /// Replay guard for a team, kept across launches in the settings (`space.replay.<bus>`).
@@ -449,6 +572,10 @@ public final class BusService: @unchecked Sendable {
                      session: (id: String, cwd: String)?) throws -> SendResult {
         let c = try config(name)
         if file == nil { noteHint(c.name, to: to, session: session, thread: thread) }
+        if c.peer != nil {
+            if file != nil { throw AgtError.refused(L("REFUSED: files and sessions do not go over a peer-to-peer team yet. Nothing was sent.")) }
+            return try publishToPeer(c, to: to, text: text, scope: scope, session: session)
+        }
         if c.space != nil {
             if let file { return try sendFileToSpace(c, to: to, path: file, note: text, scope: scope, session: session) }
             return try publishToSpace(c, to: to, text: text, scope: scope, session: session)

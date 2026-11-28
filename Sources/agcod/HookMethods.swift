@@ -107,7 +107,7 @@ extension Services {
     /// hook's, failing that the one the daemon knows for the session.
     static func claimSpaceMessages(_ d: Daemon, session sid: String, cwd given: String?) {
         guard let svc = Services.bus else { return }
-        let configs = svc.activeConfigs().filter { $0.space != nil }
+        let configs = svc.activeConfigs().filter(\.isTeamChannel)
         guard !configs.isEmpty else { return }
         let cwd = given.flatMap { $0.isEmpty ? nil : $0 } ?? (try? sessionCwd(d, sid)) ?? nil
         let scopes = BusDelivery.scopes(from: cwd)

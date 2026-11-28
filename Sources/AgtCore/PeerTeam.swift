@@ -118,7 +118,7 @@ public struct PeerInvitation: Codable, Sendable, Equatable {
 /// Peer-to-peer team as this Mac keeps it: the whole registry (it exists nowhere else), the pinned
 /// creation, its epoch envelopes, and the links it created.
 public struct PeerLocalTeam: Codable, Sendable, Equatable {
-    enum CodingKeys: String, CodingKey { case id, name = "nom", created = "cree", anchor = "ancre", entries = "entrees", envelopes = "enveloppes", macs, invitations, to_deliver = "a_remettre" }
+    enum CodingKeys: String, CodingKey { case id, name = "nom", created = "cree", anchor = "ancre", entries = "entrees", envelopes = "enveloppes", macs, invitations, to_deliver = "a_remettre", lost, conflicts }
     public var id: String
     public var name: String
     public var created: Int64
@@ -131,8 +131,12 @@ public struct PeerLocalTeam: Codable, Sendable, Equatable {
     public var macs: [String: String]
     public var invitations: [PeerInvitation]
     /// Device → epoch → envelope this Mac sealed for it and must hand over to it (new epoch after a
-    /// removal). Delivery goes through the team bus (step 4 of the plan).
+    /// removal), or that it received from another member and relays (`PeerTeamSync`).
     public var to_deliver: [String: [String: String]]
+    /// Entries this Mac signed and lost in a fork between admins, to sign again on top of the winning chain.
+    public var lost: [RegistryRecord]? = nil
+    /// Conflicts between admins, shown until dismissed.
+    public var conflicts: [PeerConflict]? = nil
 }
 
 /// What the joining machine hands over, encrypted by the pairing: its public keys and its name.

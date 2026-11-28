@@ -39,7 +39,7 @@ extension Services {
               var mode = try? d.db.read({ try BusAutoReply.mode($0, session: id) }), mode != .off else { return }
         // Outside the team space, the sender is just text in the message: anyone on the bus can write it. An
         // on-call session sends nothing there on its own, it prepares a draft.
-        if c.space == nil, mode == .direct { mode = .draft }
+        if !c.isTeamChannel, mode == .direct { mode = .draft }
         autoReplyQueue.async { runAutoReply(d, svc, c, thread, env, session: id, mode: mode) }
     }
 
@@ -117,7 +117,7 @@ extension Services {
             return
         case .draft:
             finish(BusAutoReply.Status.draft, draft: draft, cost: cost)
-            let title = c.space == nil ? L(format: "Draft ready (unverified sender): reply to %@", sender)
+            let title = !c.isTeamChannel ? L(format: "Draft ready (unverified sender): reply to %@", sender)
                                         : L(format: "Draft ready: reply to %@", sender)
             notify(d, title: title, body: draft, bus: c.name, thread: thread)
         case .direct:

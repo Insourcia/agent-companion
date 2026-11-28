@@ -67,8 +67,8 @@ extension Services {
         guard let svc = bus else { throw AgtError.refused(L("bus module unavailable")) }
         for col in list {
             let c = try svc.config(col.bus)
-            guard c.space != nil else { throw AgtError.invalid(L(format: "%@ is not a space team", col.bus)) }
-            guard let ch = svc.spaceChannel(c), let s = try? ch.snapshot() else { throw AgtError.refused(L(format: "team %@: unreadable registry", c.label)) }
+            guard c.isTeamChannel else { throw AgtError.invalid(L(format: "%@ is not a space team", col.bus)) }
+            guard let ch = svc.teamChannel(c), let s = try? ch.snapshot() else { throw AgtError.refused(L(format: "team %@: unreadable registry", c.label)) }
             let me = s.handle(of: ch.account)
             guard col.handle != me else { throw AgtError.invalid(L("you can't invite one of your own sessions as a colleague")) }
             guard s.handles.values.contains(col.handle) else { throw AgtError.notFound(L(format: "%@ is not a member of %@", col.handle, c.label)) }
@@ -181,7 +181,7 @@ extension Services {
         }
         if let m = g.maxUSD { o["max_usd"] = .double(m) }
         if let t = g.lastQuestionAt { o["last_question_at"] = .int(t) }
-        if let team = bus.flatMap({ try? $0.config(g.bus) })?.space?.teamName { o["team"] = .string(team) }
+        if let c = bus.flatMap({ try? $0.config(g.bus) }), let team = c.space?.teamName ?? c.peer?.teamName { o["team"] = .string(team) }
         return .object(o)
     }
 
@@ -238,7 +238,7 @@ extension Services {
     /// Room message received on a space team. Returns true if it is one (it then triggers neither a regular
     /// notification nor an auto-reply).
     static func roomIncoming(_ d: Daemon, _ c: BusConfig, _ thread: String, _ env: BusEnvelope, sentAt: Int64) -> Bool {
-        guard c.space != nil, let (m, body) = RoomRemote.parse(env.text) else { return false }
+        guard c.isTeamChannel, let (m, body) = RoomRemote.parse(env.text) else { return false }
         let sender = env.senderName
         switch m.verb {
         case .invitation:

@@ -70,11 +70,18 @@ func testRelay(t *testing.T) peer.AddrInfo {
 
 func testNode(t *testing.T, ctx context.Context, name string, relays ...peer.AddrInfo) *Service {
 	t.Helper()
-	id, err := identity.Load(t.TempDir())
+	return testNodeAt(t, ctx, t.TempDir(), name, relays...)
+}
+
+// testNodeAt starts a node on a given data directory: the same directory gives
+// the same identity and the same team bus queue (a restart).
+func testNodeAt(t *testing.T, ctx context.Context, dir, name string, relays ...peer.AddrInfo) *Service {
+	t.Helper()
+	id, err := identity.Load(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	s, err := Start(ctx, id, Config{Name: name, Listen: []string{"/ip4/127.0.0.1/tcp/0"}, Relays: relays, NoMDNS: true})
+	s, err := Start(ctx, id, Config{Name: name, Listen: []string{"/ip4/127.0.0.1/tcp/0"}, Relays: relays, NoMDNS: true, DataDir: dir})
 	if err != nil {
 		t.Fatal(err)
 	}

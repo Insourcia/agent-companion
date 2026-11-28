@@ -1,3 +1,4 @@
+import AgtBus
 import AgtCore
 import Foundation
 
@@ -15,6 +16,7 @@ extension Services {
     nonisolated(unsafe) static var node: NodeService?
     nonisolated(unsafe) static var peerArrivals: PeerArrivals?
     nonisolated(unsafe) static var peerStore: PeerStore?
+    nonisolated(unsafe) static var peerBuses: PeerBuses?
     static let peerIdentityKey = "peer.identity"
     static let peerRelaysKey = "peer.relays"
     /// Reads and writes of `equipes.json`, one at a time.
@@ -27,9 +29,12 @@ extension Services {
         n.machineName = { deviceName() }
         let store = PeerStore(url: d.paths.supportDir.appendingPathComponent("pair-a-pair/equipes.json"))
         let arrivals = PeerArrivals(d, node: n, store: store)
+        let buses = PeerBuses(d, node: n, store: store)
         n.onReady = { [weak arrivals] in arrivals?.nodeReady() }
-        node = n; peerStore = store; peerArrivals = arrivals
+        node = n; peerStore = store; peerArrivals = arrivals; peerBuses = buses
         arrivals.start()
+        buses.start()
+        bus?.refresh()
         // The node only runs for a peer-to-peer team: without one, nothing listens on the network.
         if !store.load().isEmpty { n.ensureRunning() }
         registerPeerMethods(d)
@@ -129,7 +134,13 @@ extension Services {
         s.register("peer.team.status") { p in
             guard let id = peerIdentity(d) else { throw AgtError.invalid(L("peer-to-peer identity missing")) }
             let t = try peerTeam(store, p)
-            return try JSONValue.from(try peerRun { try PeerTeam.status(t, identity: id, keys: try peerKeys()) })
+            var o = try JSONValue.from(try peerRun { try PeerTeam.status(t, identity: id, keys: try peerKeys()) })
+            if case .object(var m) = o {
+                m["conflicts"] = try JSONValue.from(t.conflicts ?? [])
+                m["bus"] = .string(BusConfig.peerName(team: t.id))
+                o = .object(m)
+            }
+            return o
         }
 
         s.register("peer.team.invitations") { p in
@@ -225,6 +236,35 @@ extension Services {
             }
             peerArrivals?.admit()
             return ["removed": .string(account)]
+        }
+
+        // Admins: any admin can make another member an admin or take the role back; the registry never stays without one.
+        s.register("peer.member.role") { p in
+            guard let id = peerIdentity(d) else { throw AgtError.invalid(L("peer-to-peer identity missing")) }
+            let teamID = try string(p, "team"), account = try string(p, "account")
+            guard let admin = p?["admin"]?.boolValue else { throw AgtError.invalid(L("admin expected (true or false)")) }
+            try peerRun {
+                try peerQueue.sync {
+                    var all = store.load()
+                    guard let i = all.firstIndex(where: { $0.id == teamID }) else { throw AgtError.invalid(L("unknown peer-to-peer team")) }
+                    try PeerTeam.setRole(&all[i], account: account, admin: admin, identity: id, keys: try peerKeys())
+                    try store.save(all)
+                }
+            }
+            peerArrivals?.admit()
+            return ["account": .string(account), "admin": .bool(admin)]
+        }
+
+        // Conflicts between admins: read with the team status, dismissed here once seen.
+        s.register("peer.conflicts.dismiss") { p in
+            let teamID = try string(p, "team")
+            try peerQueue.sync {
+                var all = store.load()
+                guard let i = all.firstIndex(where: { $0.id == teamID }) else { throw AgtError.invalid(L("unknown peer-to-peer team")) }
+                all[i].conflicts = nil
+                try store.save(all)
+            }
+            return ["ok": true]
         }
 
         s.register("peer.team.leave") { p in try leavePeerTeam(store, try string(p, "team")) }
@@ -374,13 +414,14 @@ final class PeerArrivals: @unchecked Sendable {
         }
     }
 
-    /// Peers admitted by the node: the Macs of this Mac's peer-to-peer teams.
+    /// The registry changed on this Mac (creation, arrival, removal, role): the node admits the Macs of this Mac's
+    /// teams and no others, pushes the new copy to every member, and the team buses read it again.
     func admit() {
-        guard node.running, let id = Services.peerIdentity(d) else { return }
-        let peers = Array(Set(store.load().flatMap { PeerTeam.peers($0, identity: id) })).sorted()
-        do { _ = try node.call("allow", ["peers": peers]) } catch {
-            AgtLog.shared.error("pair à pair : admission des pairs : \(error)")
-        }
+        guard let buses = Services.peerBuses else { return }
+        for t in store.load() { buses.invalidate(team: t.id) }
+        buses.pushTeams()
+        buses.wake()
+        Services.bus?.refresh()
     }
 
     /// The node just (re)started: it keeps neither admitted peers nor links.
