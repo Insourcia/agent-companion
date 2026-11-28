@@ -99,7 +99,10 @@ enum DaemonManager {
             return (.launchctl, nil)
         }
         let s = service
-        if s.status == .enabled, UserDefaults.standard.string(forKey: registeredForKey) != currentBundleKey {
+        // A copy of the app registered the daemon before this one (replaced by hand or updated).
+        let registeredBefore = UserDefaults.standard.string(forKey: registeredForKey)
+        let replaced = registeredBefore != nil && registeredBefore != currentBundleKey
+        if s.status == .enabled, registeredBefore != currentBundleKey {
             // Registered by another copy of the app (replaced by hand, or before an update): launchd keeps the old
             // bundle's identity and refuses to spawn the new daemon (EX_CONFIG, seen on 2026-11-28 after replacing
             // 0.4.0 with 0.5.0). Registering again attaches the daemon to this copy.
@@ -113,6 +116,7 @@ enum DaemonManager {
             UserDefaults.standard.set(currentBundleKey, forKey: registeredForKey)
             return (.smAppService, nil)
         case .requiresApproval:
+            if replaced { return fallBackAfterReplacement(s) }
             return (.smAppService, L("to allow in System Settings › General › Login Items"))
         default:
             do {
@@ -121,13 +125,28 @@ enum DaemonManager {
                 case .enabled:
                     UserDefaults.standard.set(currentBundleKey, forKey: registeredForKey)
                     return (.smAppService, nil)
-                case .requiresApproval: return (.smAppService, L("to allow in System Settings › General › Login Items"))
+                case .requiresApproval:
+                    if replaced { return fallBackAfterReplacement(s) }
+                    return (.smAppService, L("to allow in System Settings › General › Login Items"))
                 default: return installFallback(reason: L(format: "SMAppService: status %@ after register", statusLabel(s.status)))
                 }
             } catch {
                 return installFallback(reason: L(format: "SMAppService refused: %@", error.localizedDescription))
             }
         }
+    }
+
+    /// The user already approved the daemon for a previous copy of the app, and macOS asks again for this one: the
+    /// builds are not signed with a Developer ID, so every update would stop the daemon until a new approval in
+    /// Login Items (seen on 2026-11-28 when replacing 0.5.2 with 0.5.3: spawn failed, EX_CONFIG). The LaunchAgent
+    /// keeps the same plist and program path across updates, so it survives them without asking again.
+    static func fallBackAfterReplacement(_ s: SMAppService) -> (Mode, String?) {
+        let sem = DispatchSemaphore(value: 0)
+        s.unregister { _ in sem.signal() }
+        _ = sem.wait(timeout: .now() + 10)
+        waitUntilUnloaded()
+        UserDefaults.standard.removeObject(forKey: registeredForKey)
+        return installFallback(reason: L("approval asked again after the app was replaced"))
     }
 
     static func installFallback(reason: String) -> (Mode, String?) {
