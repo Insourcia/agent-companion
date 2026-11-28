@@ -110,7 +110,8 @@ extension Services {
         let configs = svc.activeConfigs().filter(\.isTeamChannel)
         guard !configs.isEmpty else { return }
         let cwd = given.flatMap { $0.isEmpty ? nil : $0 } ?? (try? sessionCwd(d, sid)) ?? nil
-        let scopes = BusDelivery.scopes(from: cwd)
+        let channels = d.setting(BusChannels.settingKey, as: BusChannels.self)?.channels(of: sid, now: nowMs()) ?? []
+        let scopes = BusChannels.merge(BusDelivery.scopes(from: cwd), channels)
         do {
             let n = try d.db.write { db in
                 try configs.reduce(0) { sum, c in

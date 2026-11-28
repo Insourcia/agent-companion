@@ -12,7 +12,7 @@ struct BusCommand: ParsableCommand {
         """),
         subcommands: [BusStatusCommand.self, BusThreadsCommand.self, BusShowCommand.self, BusGoCommand.self, BusDraftCommand.self,
                       BusSendCommand.self, BusListenCommand.self, BusReadCommand.self, BusEnableCommand.self, BusLocalCommand.self, BusAutoCommand.self,
-                      BusSwitchCommand.self, BusWhereCommand.self, BusUseCommand.self, BusQueueCommand.self])
+                      BusSwitchCommand.self, BusWhereCommand.self, BusUseCommand.self, BusQueueCommand.self, BusTuneCommand.self])
 }
 
 /// Default bus: the one given by --bus, otherwise the only active one, otherwise the one chosen with `agco bus use`.
@@ -42,6 +42,46 @@ struct BusUseCommand: ParsableCommand {
         }
         let r = daemonCall("bus.use", ["bus": .string(clear ? "" : bus ?? "")])
         print(r["default"]?.stringValue.map { L(format: "default bus: %@", $0) } ?? L("no default bus"))
+    }
+}
+
+/// `agco bus tune`: channels the current session listens to on top of its repository's scopes.
+struct BusTuneCommand: ParsableCommand {
+    static let configuration = CommandConfiguration(commandName: "tune",
+        abstract: L("Listen to channels in this session, on top of its repository's scopes."),
+        discussion: L("""
+        A channel is a scope that matches no repository: two sessions tuned to it talk to each other for the time of \
+        a topic (agco bus send <who> "<message>" --scope <channel>), the others see nothing. A session tuned to \
+        accueil takes in what nobody else expects. Subscriptions last 7 days without a change.
+        """))
+    @Argument(help: ArgumentHelp(L("Channels to add."))) var channels: [String] = []
+    @Flag(name: .long, help: ArgumentHelp(L("Show this session's channels."))) var list = false
+    @Flag(name: .long, help: ArgumentHelp(L("With --list: every session's channels."))) var all = false
+    @Flag(name: .long, help: ArgumentHelp(L("Stop listening to every channel: only the repository's scopes remain."))) var forget = false
+    @Option(name: .long, help: ArgumentHelp(L("Session (ID or prefix; absent: the one the command runs in)."))) var session: String?
+    @OptionGroup var opts: JSONOption
+
+    func run() throws {
+        if list && all {
+            let r = daemonCall("bus.tune")
+            if opts.json { printJSON(r); return }
+            let sessions = r["sessions"]?.objectValue ?? [:]
+            if sessions.isEmpty { print(L("No session listens to a channel.")); return }
+            for (sid, chans) in sessions.sorted(by: { $0.key < $1.key }) {
+                print("\(sid.prefix(8))  " + (chans.arrayValue ?? []).compactMap(\.stringValue).joined(separator: ", "))
+            }
+            return
+        }
+        guard let sid = session ?? currentSessionID(openReadOnly()) else {
+            fail(L("Claude Code session not found (use --session)"), code: Exit.error)
+        }
+        var p: [String: JSONValue] = ["session": .string(sid)]
+        if forget { p["forget"] = .bool(true) } else if !channels.isEmpty { p["channels"] = .array(channels.map { .string($0) }) }
+        let r = daemonCall("bus.tune", .object(p))
+        if opts.json { printJSON(r); return }
+        let mine = (r["channels"]?.arrayValue ?? []).compactMap(\.stringValue)
+        print(mine.isEmpty ? L("This session listens to its repository's scopes only.")
+                           : L(format: "This session also listens to: %@", mine.joined(separator: ", ")))
     }
 }
 

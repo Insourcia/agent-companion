@@ -166,6 +166,30 @@ extension Services {
         }
         // Default bus of `agco bus` when several are active: the way to move from the space team to the peer-to-peer
         // one without turning the space off. Empty: no default.
+        // Channels of a session (`agco bus tune`): added with `channels`, all removed with `forget`, read with neither.
+        // Without `session`: every session's channels.
+        s.register("bus.tune") { p in
+            let now = nowMs()
+            var all = d.setting(BusChannels.settingKey, as: BusChannels.self) ?? BusChannels()
+            guard let raw = p?["session"]?.stringValue, !raw.isEmpty else {
+                all.prune(now: now)
+                return ["sessions": .object(all.sessions.mapValues { .array($0.channels.map { .string($0) }) })]
+            }
+            let sid = (try? d.resolveSession(raw)) ?? raw
+            let add = (p?["channels"]?.arrayValue ?? []).compactMap(\.stringValue)
+            if let bad = add.first(where: { !BusChannels.valid($0) }) {
+                throw AgtError.invalid(L(format: "invalid channel %@: letters, digits, . _ - only, and not all", bad))
+            }
+            if p?["forget"]?.boolValue == true {
+                all.forget(session: sid)
+            } else if !add.isEmpty {
+                all.tune(session: sid, channels: add, now: now)
+            } else {
+                return ["session": .string(sid), "channels": .array(all.channels(of: sid, now: now).map { .string($0) })]
+            }
+            try setSetting(d, BusChannels.settingKey, try JSONValue.from(all))
+            return ["session": .string(sid), "channels": .array(all.channels(of: sid, now: now).map { .string($0) })]
+        }
         s.register("bus.use") { p in
             let name = p?["bus"]?.stringValue ?? ""
             if name.isEmpty {

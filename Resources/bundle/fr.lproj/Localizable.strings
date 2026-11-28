@@ -3719,3 +3719,15 @@
 "Make admin" = "Nommer admin";
 "Mac to Mac, end-to-end encrypted. A message to a Mac that is asleep waits on yours and leaves when it is back. Bus threads view." = "De Mac à Mac, chiffré de bout en bout. Un message pour un Mac en veille attend sur le vôtre et part à son retour. Vue Fils du bus.";
 "Same topic, session sends and the kit will go Mac to Mac in an upcoming version." = "Même sujet, envois de session et kit passeront de Mac à Mac dans une prochaine version.";
+
+"invalid channel %@: letters, digits, . _ - only, and not all" = "canal invalide %@ : lettres, chiffres, . _ - seulement, et pas all";
+"Listen to channels in this session, on top of its repository's scopes." = "Écouter des canaux dans cette session, en plus des périmètres de son dépôt.";
+"A channel is a scope that matches no repository: two sessions tuned to it talk to each other for the time of a topic (agco bus send <who> \"<message>\" --scope <channel>), the others see nothing. A session tuned to accueil takes in what nobody else expects. Subscriptions last 7 days without a change." = "Un canal est un périmètre qui ne correspond à aucun dépôt : deux sessions qui l'écoutent se parlent le temps d'un sujet (agco bus send <qui> \"<message>\" --scope <canal>), les autres ne voient rien. Une session à l'écoute d'accueil reçoit ce que personne d'autre n'attend. Un abonnement dure 7 jours sans changement.";
+"Channels to add." = "Canaux à ajouter.";
+"Show this session's channels." = "Afficher les canaux de cette session.";
+"With --list: every session's channels." = "Avec --list : les canaux de toutes les sessions.";
+"Stop listening to every channel: only the repository's scopes remain." = "Ne plus écouter aucun canal : seuls restent les périmètres du dépôt.";
+"No session listens to a channel." = "Aucune session n'écoute de canal.";
+"Claude Code session not found (use --session)" = "session Claude Code introuvable (utiliser --session)";
+"This session listens to its repository's scopes only." = "Cette session n'écoute que les périmètres de son dépôt.";
+"This session also listens to: %@" = "Cette session écoute aussi : %@";
