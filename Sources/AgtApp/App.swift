@@ -105,6 +105,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if UserDefaults.standard.object(forKey: "globalHotKey") as? Bool ?? true { HotKey.shared.setEnabled(true) }
     }
 
+    /// Lien d'invitation cliqué (`agentcompanion://rejoindre?…`) : Réglages › Équipe s'ouvre, lien déjà collé.
+    func application(_ application: NSApplication, open urls: [URL]) {
+        guard let url = urls.first(where: { InvitationLink(text: $0.absoluteString) != nil }), let model = Notifier.shared.model else { return }
+        AppActivation.bringToFront()
+        model.pendingInvitationLink = url.absoluteString
+        model.settingsRequest = SettingsPane.equipe.rawValue
+    }
+
     /// L'icône de barre des menus garde l'app vivante quand la fenêtre se ferme.
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         !(UserDefaults.standard.object(forKey: "menuBarExtra") as? Bool ?? true)
@@ -215,8 +223,9 @@ enum SceneSnapshots {
                 case "fiche", "fiche-etroite", "transcript-etroite": root = AnyView(DetailPane())
                 case "destinations": root = AnyView(DestinationsSettings())
                 case "hibernation": root = AnyView(HibernationSettings())
-                case "equipe": root = AnyView(TeamSettingsView())
-                case "espace": root = AnyView(EspaceSettingsView(expandAll: true))
+                case "equipe", "espace": root = AnyView(EquipeView())
+                // `vue:equipe-demo:<état>` : volet Équipe sur un exemple fictif (EquipeDemo).
+                case "equipe-demo": root = AnyView(EquipeView(demo: EquipeDemo.state(sub.count > 1 ? sub[1] : "admin")))
                 case "llm": root = AnyView(LLMSettings())
                 case "profils": root = AnyView(ProfilesSettings())
                 case "demon": root = AnyView(DaemonSettings())

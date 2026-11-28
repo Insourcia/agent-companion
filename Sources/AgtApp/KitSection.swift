@@ -97,7 +97,7 @@ struct KitReport: Decodable {
     var redemarrer: Bool
 }
 
-/// Kit d'une équipe dans Réglages › Espace : ce qui est publié, ce que ce Mac en a installé, les propositions.
+/// Kit d'une équipe dans Réglages › Équipe, onglet Kit : ce qui est publié, ce que ce Mac en a installé, les propositions.
 /// Rien n'est coché d'avance : chacun choisit ce qu'il installe, et dans quels profils.
 struct KitSection: View {
     @EnvironmentObject var model: AppModel

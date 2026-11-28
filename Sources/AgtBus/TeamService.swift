@@ -86,6 +86,13 @@ public final class TeamService: @unchecked Sendable {
         }
     }
 
+    /// Bus des cartes : le bus choisi s'il est actif, sinon la première équipe de l'espace, sinon le premier bus
+    /// d'équipe actif. Jamais le bus local sans le choisir.
+    public static func pickBus(_ active: [BusConfig], chosen: String?) -> BusConfig? {
+        if let name = chosen, let c = active.first(where: { $0.name == name }) { return c }
+        return active.first { $0.espace != nil } ?? active.first { !$0.local }
+    }
+
     /// Seau des cartes d'un bus : en clair pour un bus d'équipe, chiffré pour une équipe de l'espace. Jamais de
     /// repli en clair sur le seau d'une équipe de l'espace.
     func kv(_ c: BusConfig) throws -> any TeamCardStore {
@@ -124,7 +131,7 @@ public final class TeamService: @unchecked Sendable {
         let (exists, err) = store.bucketState()
         guard exists else {
             st.state = err == nil ? "seau_absent" : "injoignable"
-            st.detail = err ?? "seau \(store.bucket) absent du bus \(c.name) : créer l'espace (Réglages › Équipe)"
+            st.detail = err ?? "seau \(store.bucket) absent du bus \(c.name) : choisir les dépôts suivis (Réglages › Équipe, onglet Fonctions)"
             setStatus(st)
             return
         }

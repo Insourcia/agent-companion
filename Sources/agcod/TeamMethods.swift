@@ -18,12 +18,11 @@ extension Services {
         registerTeamMethods(d, svc, bus)
     }
 
-    /// Bus du seau : celui du réglage `team.bus` s'il est actif, sinon le premier bus d'équipe actif.
-    /// Le bus local ne sert que choisi explicitement (essais sur un seul Mac).
+    /// Bus du seau : celui du réglage `team.bus` s'il est actif, sinon la première équipe de l'espace, sinon le premier
+    /// bus d'équipe actif. Un réglage resté sur un ancien bus coupé (passage à l'espace) ne laisse donc plus la
+    /// fonction sans bus. Le bus local ne sert que choisi explicitement (essais sur un seul Mac).
     static func teamBus(_ bus: BusService, settings s: TeamSettings) -> BusConfig? {
-        let active = bus.activeConfigs()
-        if let name = s.bus { return active.first { $0.name == name } }
-        return active.first { !$0.local }
+        TeamService.pickBus(bus.activeConfigs(), chosen: s.bus)
     }
 
     static func teamSettingsJSON(_ s: TeamSettings) -> JSONValue {

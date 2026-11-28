@@ -17,6 +17,8 @@ extension Services {
     }
 
     nonisolated(unsafe) static var espaceBuses: EspaceBuses?
+    /// Approbations et arrivées sans clic (`EspaceArrivals`).
+    nonisolated(unsafe) static var espaceArrivals: EspaceArrivals?
 
     /// Les bus des équipes de l'espace suivent : jetons et canaux relus, lecteurs relancés.
     static func saveEspaceAccounts(_ d: Daemon, _ list: [EspaceAccount]) throws {

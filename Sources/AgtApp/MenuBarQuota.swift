@@ -86,7 +86,7 @@ struct MenuBarLabel: View {
     }
 
     /// Glyphe de la barre des menus : la lanterne de l'icône, en gabarit monochrome (macOS choisit sa couleur), avec
-    /// l'invite découpée dans le verre. Jamais l'icône réduite : ses couleurs ne tiennent pas à 18 points.
+    /// le verre plein. Jamais l'icône réduite : ses couleurs ne tiennent pas à 18 points.
     static let lantern: NSImage = {
         let img = NSImage(size: NSSize(width: 18, height: 18), flipped: true) { _ in
             NSColor.black.setStroke(); NSColor.black.setFill()
@@ -96,11 +96,6 @@ struct MenuBarLabel: View {
             NSBezierPath(roundedRect: NSRect(x: 5.4, y: 4.4, width: 7.2, height: 1.7), xRadius: 0.6, yRadius: 0.6).fill()
             NSBezierPath(roundedRect: NSRect(x: 5, y: 6.6, width: 8, height: 7.6), xRadius: 1.6, yRadius: 1.6).fill()
             NSBezierPath(roundedRect: NSRect(x: 4.4, y: 14.6, width: 9.2, height: 1.8), xRadius: 0.8, yRadius: 0.8).fill()
-            NSGraphicsContext.current?.compositingOperation = .clear
-            let prompt = NSBezierPath()
-            prompt.move(to: NSPoint(x: 6.9, y: 8.5)); prompt.line(to: NSPoint(x: 8.9, y: 10.2)); prompt.line(to: NSPoint(x: 6.9, y: 11.9))
-            prompt.move(to: NSPoint(x: 9.9, y: 11.9)); prompt.line(to: NSPoint(x: 11.3, y: 11.9))
-            prompt.lineWidth = 1.25; prompt.lineCapStyle = .round; prompt.lineJoinStyle = .round; prompt.stroke()
             return true
         }
         img.isTemplate = true

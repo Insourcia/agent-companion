@@ -373,7 +373,7 @@ func (s *Store) members(team string) ([]Member, error) {
 }
 
 func (s *Store) teamsOf(account string) ([]map[string]any, error) {
-	rows, err := s.db.Query(`SELECT e.id, e.nom, m.role FROM membres m JOIN equipes e ON e.id = m.equipe WHERE m.compte = ? ORDER BY m.depuis`, account)
+	rows, err := s.db.Query(`SELECT e.id, e.nom, m.role, e.cree FROM membres m JOIN equipes e ON e.id = m.equipe WHERE m.compte = ? ORDER BY m.depuis`, account)
 	if err != nil {
 		return nil, err
 	}
@@ -381,10 +381,12 @@ func (s *Store) teamsOf(account string) ([]map[string]any, error) {
 	var out []map[string]any
 	for rows.Next() {
 		var id, name, role string
-		if err := rows.Scan(&id, &name, &role); err != nil {
+		var created int64
+		if err := rows.Scan(&id, &name, &role, &created); err != nil {
 			return nil, err
 		}
-		out = append(out, map[string]any{"id": id, "nom": name, "role": role})
+		// « cree » distingue deux équipes du même nom dans l'app.
+		out = append(out, map[string]any{"id": id, "nom": name, "role": role, "cree": created})
 	}
 	return out, rows.Err()
 }

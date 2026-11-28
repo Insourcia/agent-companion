@@ -22,7 +22,7 @@ func envoiBus(_ equipe: String?, teams: [JSONValue]) -> String {
     let matches = equipe.map { e in all.filter { $0.name.lowercased() == e.lowercased() || $0.bus == e || $0.bus == "espace-\(e)" } } ?? all
     guard matches.count == 1 else {
         let list = all.map(\.name).joined(separator: ", ")
-        fail(all.isEmpty ? "aucune équipe de l'espace joignable (Réglages › Espace)"
+        fail(all.isEmpty ? "aucune équipe joignable (Réglages › Équipe)"
              : equipe == nil ? "plusieurs équipes, préciser --equipe : \(list)" : "équipe « \(equipe!) » introuvable : \(list)", code: Exit.notFound)
     }
     return matches[0].bus

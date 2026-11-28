@@ -9,7 +9,7 @@ import UniformTypeIdentifiers
 /// fenêtre de 640 points débordaient et ne disaient pas ce qui va ensemble. La clé enregistrée (`settingsTab`)
 /// reste celle des anciens onglets, et les noms ceux que citent le README et la doc (« Réglages › Profils »).
 enum SettingsPane: String, CaseIterable, Identifiable {
-    case apparence, profils, hibernation, terminal, notifications, llm, projets, destinations, espace, equipe, demon, misesajour
+    case apparence, profils, hibernation, terminal, notifications, llm, projets, destinations, equipe, demon, misesajour
     var id: String { rawValue }
 
     enum Group: CaseIterable {
@@ -30,7 +30,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .apparence, .profils: .general
         case .hibernation, .terminal, .notifications: .sessions
         case .llm, .projets, .destinations: .analyses
-        case .espace, .equipe: .collaboration
+        case .equipe: .collaboration
         case .demon, .misesajour: .systeme
         }
     }
@@ -45,7 +45,6 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .llm: L("Moteur LLM")
         case .projets: L("Projets")
         case .destinations: L("Destinations")
-        case .espace: L("Espace")
         case .equipe: L("Équipe")
         case .demon: L("Démon")
         case .misesajour: L("Mises à jour")
@@ -62,7 +61,6 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .llm: "sparkles"
         case .projets: "folder.fill"
         case .destinations: "paperplane.fill"
-        case .espace: "cloud.fill"
         case .equipe: "person.3.fill"
         case .demon: "gearshape.2.fill"
         case .misesajour: "arrow.down.circle.fill"
@@ -80,7 +78,6 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .llm: .orange
         case .projets: .teal
         case .destinations: .pink
-        case .espace: .cyan
         case .equipe: .green
         case .demon: .gray
         case .misesajour: .mint
@@ -98,8 +95,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .llm: "fournisseur clé api openrouter anthropic openai claude -p routage chaîne modèle journal titre plafond tâche de fond provider key routing model"
         case .projets: "projet fournisseurs autorisés restriction client project providers"
         case .destinations: "obsidian notion envoi rétrospective note coffre jeton destination export"
-        case .espace: "serveur e-mail code équipe invitation empreinte clé de secours kit appareil mac compte server invite fingerprint"
-        case .equipe: "même sujet cartes bus participer membres dépôts collègue team cards members"
+        case .equipe: "équipe espace serveur e-mail code invitation lien rejoindre inviter membres empreinte clé de secours kit appareil mac même sujet cartes messages bus dépôts collègue team space server invite link join members fingerprint cards"
         case .demon: "démon daemon index réindexer diagnostic signature base version schéma fonctions avancées anciens outils erreurs transcript reindex"
         case .misesajour: "mise à jour version build sparkle télécharger installer automatique nouvelle version flux update download install automatic feed"
         }
@@ -118,7 +114,7 @@ struct SettingsView: View {
     @AppStorage("settingsTab") private var tab = SettingsPane.apparence.rawValue
     @State private var query = ""
 
-    var pane: SettingsPane { SettingsPane(rawValue: tab) ?? .apparence }
+    var pane: SettingsPane { SettingsPane(rawValue: tab == "espace" ? "equipe" : tab) ?? .apparence }
     var found: [SettingsPane] { query.isEmpty ? SettingsPane.allCases : SettingsPane.allCases.filter { $0.matches(query) } }
 
     var body: some View {
@@ -163,8 +159,7 @@ struct SettingsView: View {
         case .llm: LLMSettings()
         case .projets: ProjectsSettings()
         case .destinations: DestinationsSettings()
-        case .espace: EspaceSettingsView()
-        case .equipe: TeamSettingsView()
+        case .equipe: EquipeView()
         case .demon: DaemonSettings()
         case .misesajour: UpdateSettings()
         }

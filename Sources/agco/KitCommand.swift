@@ -31,7 +31,7 @@ struct KitTeamOption: ParsableArguments {
         let matches = equipe.map { e in found.filter { $0.id == e || $0.name.lowercased() == e.lowercased() } } ?? found
         guard matches.count == 1, let m = matches.first else {
             let list = found.map { "\($0.name) (\($0.id))" }.joined(separator: ", ")
-            fail(found.isEmpty ? "aucune équipe : se connecter à un espace (Réglages › Espace)"
+            fail(found.isEmpty ? "aucune équipe : rejoindre une équipe (Réglages › Équipe)"
                  : equipe == nil ? "plusieurs équipes, préciser --equipe : \(list)" : "équipe « \(equipe!) » introuvable : \(list)", code: Exit.notFound)
         }
         return ["serveur": .string(m.server), "equipe": .string(m.id)]

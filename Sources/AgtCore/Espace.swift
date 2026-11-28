@@ -32,7 +32,9 @@ public struct EspaceTeam: Codable, Sendable, Equatable {
     public var id: String
     public var name: String
     public var role: String
-    public init(id: String, name: String, role: String) { self.id = id; self.name = name; self.role = role }
+    /// Création de l'équipe (ms), pour distinguer deux équipes du même nom. Absente d'un serveur plus ancien.
+    public var cree: Int64?
+    public init(id: String, name: String, role: String, cree: Int64? = nil) { self.id = id; self.name = name; self.role = role; self.cree = cree }
 }
 
 public enum Espace {
@@ -41,6 +43,9 @@ public enum Espace {
 
     /// Adresse de serveur normalisée : schéma explicite, sans barre finale. `http://` n'est admis que pour la
     /// machine locale ; ailleurs l'espace se joint en HTTPS (certificat Tailscale sur le tailnet).
+    /// Hôte d'une adresse de serveur, pour l'affichage.
+    public static func host(_ server: String) -> String { URL(string: server)?.host ?? server }
+
     public static func normalizedServer(_ raw: String) throws -> String {
         var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         while s.hasSuffix("/"), !s.hasSuffix("://") { s.removeLast() }
@@ -317,7 +322,7 @@ public struct EspaceClient: Sendable {
         let o = try call("GET", "/v1/moi", token: token)
         let teams = (o["equipes"] as? [[String: Any]] ?? []).compactMap { t -> EspaceTeam? in
             guard let id = t["id"] as? String, Self.validID(id), let name = t["nom"] as? String, let role = t["role"] as? String else { return nil }
-            return EspaceTeam(id: id, name: name, role: role)
+            return EspaceTeam(id: id, name: name, role: role, cree: (t["cree"] as? NSNumber)?.int64Value)
         }
         let nats = o["nats"] as? [String: Any] ?? [:]
         return Me(teams: teams, canCreateTeam: (o["peut_creer_equipe"] as? Bool) ?? false,

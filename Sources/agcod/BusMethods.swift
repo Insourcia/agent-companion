@@ -40,6 +40,9 @@ extension Services {
         registerRoomRemoteMethods(d, svc)
         hub.afterRefresh = { checkKitUpdates(d, natsPath: svc.natsPath) }
         hub.start()
+        let arrivals = EspaceArrivals(d)
+        espaceArrivals = arrivals
+        arrivals.start()
     }
 
     /// Message direct de l'espace d'équipe, remis à la session ouverte qui tient son fil : celle qui l'a réservé, ou

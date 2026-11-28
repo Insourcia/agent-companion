@@ -172,7 +172,7 @@ struct SendSessionSheet: View {
     @ViewBuilder
     func destination(_ p: SendPrep) -> some View {
         if p.equipes.isEmpty {
-            Text("Aucune équipe de l'espace joignable : se connecter dans Réglages › Espace.").font(Typo.secondary).foregroundStyle(.orange)
+            Text("Aucune équipe joignable : en rejoindre une dans Réglages › Équipe.").font(Typo.secondary).foregroundStyle(.orange)
         } else {
             Form {
                 if p.equipes.count > 1 {

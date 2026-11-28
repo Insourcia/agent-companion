@@ -25,10 +25,13 @@ extension Services {
         }
 
         // Invitation : le code est rendu une fois, à transmettre hors bande ; ce Mac le garde pour vérifier la preuve.
+        // Le lien d'invitation porte le serveur, l'invitation et le code : l'invité n'a plus rien à recopier.
         s.register("espace.inviter") { p in
-            let team = try string(p, "equipe"), email = try string(p, "email")
-            let inv = try espaceRun { try teamClient(d, p).invite(team, email: email.trimmingCharacters(in: .whitespaces)) }
-            return ["invitation": .string(inv.id), "code": .string(inv.code)]
+            let team = try string(p, "equipe"), email = try string(p, "email").trimmingCharacters(in: .whitespaces)
+            let client = try teamClient(d, p)
+            let inv = try espaceRun { try client.invite(team, email: email) }
+            return ["invitation": .string(inv.id), "code": .string(inv.code),
+                    "lien": .string(invitationLink(d, client.server, team: team, invitation: inv.id, code: inv.code, email: email))]
         }
 
         s.register("espace.equipe.invitations") { p in
@@ -64,8 +67,10 @@ extension Services {
         // (Invitations reçues) ; l'approbation se fait ensuite ici, comme pour un collègue.
         s.register("espace.appareil.ajouter") { p in
             let team = try string(p, "equipe")
-            let inv = try espaceRun { try teamClient(d, p).inviteOwnDevice(team) }
-            return ["invitation": .string(inv.id), "code": .string(inv.code)]
+            let client = try teamClient(d, p)
+            let inv = try espaceRun { try client.inviteOwnDevice(team) }
+            return ["invitation": .string(inv.id), "code": .string(inv.code),
+                    "lien": .string(invitationLink(d, client.server, team: team, invitation: inv.id, code: inv.code, email: client.email))]
         }
 
         s.register("espace.membre.retirer") { p in
@@ -90,5 +95,11 @@ extension Services {
             espaceRegistryChanged(team)
             return ["cle_secours": .string(r.text)]
         }
+    }
+
+    static func invitationLink(_ d: Daemon, _ server: String, team: String, invitation: String, code: String, email: String) -> String {
+        let a = espaceAccounts(d).first { $0.server == server }
+        return InvitationLink(server: server, invitation: invitation, code: code, email: email,
+                              team: a?.teams.first { $0.id == team }?.name, inviter: a?.email).url
     }
 }

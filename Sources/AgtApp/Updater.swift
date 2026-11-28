@@ -150,7 +150,7 @@ struct UpdateSettings: View {
                     LabeledContent("Mises à jour") { Text("par scripts/build-app.sh") }
                 case .noSpace:
                     LabeledContent {
-                        Button("Ouvrir Réglages › Espace") { tab = SettingsPane.espace.rawValue }
+                        Button("Ouvrir Réglages › Équipe") { tab = SettingsPane.equipe.rawValue }
                     } label: {
                         Text("Aucun espace d'équipe connecté")
                         Text("Les nouvelles versions arrivent par le serveur de l'espace.")

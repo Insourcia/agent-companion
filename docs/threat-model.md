@@ -48,6 +48,7 @@ The team space assumes a curious server that may also be malicious. Members of a
 - The member registry is signed by devices and chained: each entry cites the previous one. Each Mac remembers the last head it saw and refuses a registry that is shorter or does not go through it.
 - The key of an epoch is committed in the registry entry that opens it. A key that does not reproduce that commitment is refused.
 - A Mac adopts a registry only if it signed the registry's creation, or if it holds an invitation code handed over outside the server. The invitation proof covers the device, its account and its two keys.
+- The invitation link carries that code. It is sent by direct message, never through the server or the invitation email. The inviting Mac approves an answer on its own when the proof matches the code it holds: the proof shows the answering device holds the link and is signed in with the invited address. Whoever gets the link and also controls the invited mailbox (or the server) can join, so the link is for one person, one use, and expires after 7 days.
 - Displayed names come from the signed registry, never from a server response.
 - A message cannot be replayed. It signs an identifier and its time, and it is refused if it is already known or if its time is more than ten minutes away from the time of the stream.
 - Removing a member opens a new epoch, with a new key the removed member does not receive.

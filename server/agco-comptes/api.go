@@ -266,13 +266,18 @@ func (a *API) askCode(w http.ResponseWriter, r *http.Request) {
 	if ok {
 		code := sixDigits()
 		if err := a.store.putCode(email, code, a.cfg.CodeTTL); err == nil {
-			a.sendLater(email, fmt.Sprintf("Code de connexion %s", a.cfg.ServerName),
-				fmt.Sprintf("Votre code de connexion à %s : %s\n\nIl expire dans %d minutes. Si vous n'avez rien demandé, ignorez ce message.\n",
+			a.sendLater(email, fmt.Sprintf("Code de connexion %s / Sign-in code", a.cfg.ServerName),
+				fmt.Sprintf("Votre code de connexion à %[1]s : %[2]s\n\nIl expire dans %[3]d minutes. Si vous n'avez rien demandé, ignorez ce message.\n\n---\n\n"+
+					"Your sign-in code for %[1]s: %[2]s\n\nIt expires in %[3]d minutes. If you did not ask for it, ignore this message.\n",
 					a.cfg.ServerName, code, int(a.cfg.CodeTTL.Minutes())))
 		} else if !errors.Is(err, errTooSoon) && !errors.Is(err, errLocked) {
 			internal(w, err)
 			return
 		}
+	} else {
+		// Sans l'adresse : le journal dit seulement qu'un code a été refusé, pour qu'un « je n'ai rien reçu » se
+		// diagnostique sans ouvrir la base.
+		log.Printf("code de connexion non envoyé : adresse ni inscrite ni invitée")
 	}
 	writeJSON(w, 202, map[string]any{"envoye": true})
 }
@@ -523,9 +528,17 @@ func (a *API) invite(w http.ResponseWriter, r *http.Request, c *caller) {
 	}
 	notice := !own && told == 0
 	if notice {
-		a.sendLater(email, fmt.Sprintf("Invitation dans l'équipe %s", c.team.Name),
-			fmt.Sprintf("%s vous invite dans l'équipe « %s » sur %s.\n\nOuvrez Agent Companion, Réglages › Espace, connectez-vous avec cette adresse, puis saisissez le code d'invitation que %s vous transmet directement.\n",
-				c.account.Email, c.team.Name, a.cfg.ServerName, c.account.Email))
+		// En français et en anglais : le serveur ne connaît pas la langue de l'invité. Le lien d'invitation, qui
+		// porte le secret, n'est jamais dans ce message : il arrive par un autre canal.
+		a.sendLater(email, fmt.Sprintf("Invitation dans l'équipe %s / Invitation to the %s team", c.team.Name, c.team.Name),
+			fmt.Sprintf("%[1]s vous invite dans l'équipe « %[2]s » sur %[3]s.\n\n"+
+				"1. %[1]s vous envoie un lien d'invitation (agentcompanion://…) par message direct : ouvrez-le, ou collez-le dans Agent Companion, Réglages › Équipe.\n"+
+				"2. Un second e-mail vous apporte un code à 6 chiffres : saisissez-le. Le Mac de %[1]s vous fait ensuite entrer tout seul.\n\n"+
+				"---\n\n"+
+				"%[1]s invites you to the \"%[2]s\" team on %[3]s.\n\n"+
+				"1. %[1]s sends you an invitation link (agentcompanion://…) by direct message: open it, or paste it in Agent Companion, Settings › Team.\n"+
+				"2. A second email brings you a 6-digit code: enter it. %[1]s's Mac then lets you in on its own.\n",
+				c.account.Email, c.team.Name, a.cfg.ServerName))
 	}
 	writeJSON(w, 201, map[string]any{"invitation": inv, "avis_envoye": notice})
 }

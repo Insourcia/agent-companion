@@ -17,6 +17,13 @@
   <key>NSHighResolutionCapable</key><true/>
   <key>NSPrincipalClass</key><string>NSApplication</string>
   <key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
+  <key>CFBundleURLTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleURLName</key><string>Invitation dans une équipe</string>
+      <key>CFBundleURLSchemes</key><array><string>agentcompanion</string></array>
+    </dict>
+  </array>
   <key>NSAppleEventsUsageDescription</key>
   <string>Agent Companion pilote iTerm2 pour aller à l'onglet d'une session, en ouvrir un pour la reprendre et restaurer vos onglets après un redémarrage.</string>
 </dict>

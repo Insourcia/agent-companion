@@ -114,7 +114,7 @@ public final class EspaceTeamClient {
         try http.call(method, path, body: body, token: token)
     }
 
-    static func joinSecretName(team: String) -> String { "rejoindre \(team)" }
+    public static func joinSecretName(team: String) -> String { "rejoindre \(team)" }
     static func inviteSecretName(_ invitation: String) -> String { "invitation \(invitation)" }
 
     // MARK: Lecture

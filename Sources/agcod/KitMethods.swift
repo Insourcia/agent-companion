@@ -154,7 +154,7 @@ extension Services {
                 state.notifiedVersion = kit.version
                 try? inst.saveState(state)
                 let title = L(format: "Kit de l'équipe %@ : version %lld", t.name, Int64(kit.version))
-                let body = kit.note ?? L("Une nouvelle version est publiée. Réglages › Espace pour la voir et l'installer.")
+                let body = kit.note ?? L("Une nouvelle version est publiée. Réglages › Équipe, onglet Kit, pour la voir et l'installer.")
                 AgtLog.shared.info("kit \(t.id) : version \(kit.version) publiée (installée : \(state.version))")
                 if d.server.hasSubscribers {
                     d.server.broadcast(AgtEvent(event: "notify", data: ["title": .string(title), "body": .string(body), "action": "kit",

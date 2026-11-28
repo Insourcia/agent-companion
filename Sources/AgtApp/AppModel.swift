@@ -135,6 +135,8 @@ final class AppModel: ObservableObject {
     /// Volet des Réglages à ouvrir (valeur de `SettingsPane`), pour du code qui n'est pas une vue : la fenêtre
     /// principale l'ouvre par `openSettings`, seul chemin qui marche depuis macOS 14 (`showSettingsWindow:` est ignoré).
     @Published var settingsRequest: String?
+    /// Lien d'invitation ouvert depuis un message, en attente d'être repris par Réglages › Équipe.
+    @Published var pendingInvitationLink: String?
     /// Dossiers qui changent de compte par `/login` (`AccountSwitch`), et celui dont la séparation est ouverte.
     @Published var accountSwitches: [AccountSwitch] = []
     @Published var splitTarget: AccountSwitch?
@@ -627,6 +629,13 @@ enum Format {
     }
 
     /// Date et heure ; l'année seulement si ce n'est pas l'année en cours (« 9 nov. à 14:51 »).
+    /// Jour seul (« 26 nov. », l'année si ce n'est pas celle en cours).
+    static func day(_ ms: Int64) -> String {
+        let d = Date(timeIntervalSince1970: Double(ms) / 1000)
+        return thisYear(d) ? d.formatted(.dateTime.day().month(.abbreviated).locale(locale))
+                           : d.formatted(.dateTime.day().month(.abbreviated).year().locale(locale))
+    }
+
     static func date(_ ms: Int64?) -> String {
         guard let ms else { return "—" }
         let d = Date(timeIntervalSince1970: Double(ms) / 1000)
