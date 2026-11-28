@@ -22,6 +22,12 @@ enum DaemonManager {
 
     static var service: SMAppService { SMAppService.agent(plistName: AgtIdentity.daemonPlistName) }
 
+    /// The copy of the app that registered the daemon: its path and build number.
+    static let registeredForKey = "daemonRegisteredFor"
+    static var currentBundleKey: String {
+        "\(Bundle.main.bundlePath)#\(Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "")"
+    }
+
     /// Copy of the app moved to the Trash while it was running (reinstall). It must never register
     /// the daemon: launchd would attach it to this bundle, and as soon as the Trash is emptied or LaunchServices forgets
     /// the copy, the daemon no longer starts ("Missing container for matching BTMItem", seen on 2026-11-22).
@@ -93,8 +99,18 @@ enum DaemonManager {
             return (.launchctl, nil)
         }
         let s = service
+        if s.status == .enabled, UserDefaults.standard.string(forKey: registeredForKey) != currentBundleKey {
+            // Registered by another copy of the app (replaced by hand, or before an update): launchd keeps the old
+            // bundle's identity and refuses to spawn the new daemon (EX_CONFIG, seen on 2026-11-28 after replacing
+            // 0.4.0 with 0.5.0). Registering again attaches the daemon to this copy.
+            let sem = DispatchSemaphore(value: 0)
+            s.unregister { _ in sem.signal() }
+            _ = sem.wait(timeout: .now() + 10)
+            waitUntilUnloaded()
+        }
         switch s.status {
         case .enabled:
+            UserDefaults.standard.set(currentBundleKey, forKey: registeredForKey)
             return (.smAppService, nil)
         case .requiresApproval:
             return (.smAppService, L("to allow in System Settings › General › Login Items"))
@@ -102,7 +118,9 @@ enum DaemonManager {
             do {
                 try s.register()
                 switch s.status {
-                case .enabled: return (.smAppService, nil)
+                case .enabled:
+                    UserDefaults.standard.set(currentBundleKey, forKey: registeredForKey)
+                    return (.smAppService, nil)
                 case .requiresApproval: return (.smAppService, L("to allow in System Settings › General › Login Items"))
                 default: return installFallback(reason: L(format: "SMAppService: status %@ after register", statusLabel(s.status)))
                 }

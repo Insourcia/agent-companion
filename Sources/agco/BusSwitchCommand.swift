@@ -15,7 +15,7 @@ struct BusSwitchCommand: ParsableCommand {
           · stops the com.agent-bus.* launchd services and sets their plist aside (<plist>.agco-off);
           · sets ~/.agent-bus/disabled, read by the scripts that know to honor it;
           · turns off the app's reading of the old bus.
-        Refused as long as no space team is connected: this Mac must not end up cut off from the team.
+        Refused as long as no team (space or peer to peer) is connected: this Mac must not end up cut off from the team.
         """), aliases: ["basculer"])
     @Flag(name: .long, help: ArgumentHelp(L("Apply (after confirmation, unless --yes)."))) var write = false
     @Flag(name: .long, help: ArgumentHelp(L("No confirmation (with --write or --revert)."))) var yes = false
@@ -33,14 +33,18 @@ struct BusSwitchCommand: ParsableCommand {
         }
         let profiles = (daemonCall("hooks.status").arrayValue ?? []).compactMap { $0["config_dir"]?.stringValue }
         let buses = daemonCall("bus.status")["buses"]?.arrayValue ?? []
-        let space = buses.filter { $0["space"] != nil && $0["space"] != .null && $0["enabled"]?.boolValue == true && $0["status"]?.stringValue == "connecte" }
-        let legacyBuses = buses.filter { ($0["space"] == nil || $0["space"] == .null) && $0["local"]?.boolValue != true && $0["enabled"]?.boolValue == true }
+        // A team bus is a space team or a peer-to-peer team: either one carries the team once the old bus is off.
+        func isTeam(_ b: JSONValue) -> Bool {
+            (b["space"] != nil && b["space"] != .null) || (b["peer"] != nil && b["peer"] != .null)
+        }
+        let space = buses.filter { isTeam($0) && $0["enabled"]?.boolValue == true && $0["status"]?.stringValue == "connecte" }
+        let legacyBuses = buses.filter { !isTeam($0) && $0["local"]?.boolValue != true && $0["enabled"]?.boolValue == true }
             .compactMap { $0["bus"]?.stringValue }
         let plists = LegacyBusSwitch.launchAgentPlists(in: Self.agentsDir)
         let fingerprints = Dictionary(uniqueKeysWithValues: profiles.map { ($0, HookEditor.fingerprint(configDir: $0)) })
 
-        print(space.isEmpty ? L("Connected space team: none")
-              : L(format: "Connected space team: %@", space.compactMap { $0["label"]?.stringValue }.joined(separator: ", ")))
+        print(space.isEmpty ? L("Connected team: none")
+              : L(format: "Connected team: %@", space.compactMap { $0["label"]?.stringValue }.joined(separator: ", ")))
         var nothing = true
         for dir in profiles {
             let hooks = LegacyBusSwitch.legacyHooks(configDir: dir)
@@ -54,7 +58,7 @@ struct BusSwitchCommand: ParsableCommand {
         if !FileManager.default.fileExists(atPath: Self.markerURL.path) { print(L("marker to set: ~/.agent-bus/disabled")) }
         if nothing { print(L("nothing from the old bus runs on this Mac")) }
         guard !space.isEmpty else {
-            fail(L("switch refused: no space team connected, this Mac would be cut off from the team"), code: Exit.error)
+            fail(L("switch refused: no team connected (space or peer to peer), this Mac would be cut off from the team"), code: Exit.error)
         }
         guard write else { print("\n" + L("Nothing was changed. To apply: agco bus switch --write")); return }
         if !yes {

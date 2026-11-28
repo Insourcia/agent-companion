@@ -2582,15 +2582,15 @@
 "%@: launchctl bootstrap returned %lld %@" = "%@ : launchctl bootstrap a rendu %lld %@";
 "Apply (after confirmation, unless --yes)." = "Appliquer (après confirmation, sauf --yes).";
 "Back to the old bus (switched on %@):" = "Retour à l'ancien bus (bascule du %@) :";
-"Connected space team: %@" = "Équipe de l'espace connectée : %@";
-"Connected space team: none" = "Équipe de l'espace connectée : aucune";
+"Connected team: %@" = "Équipe connectée : %@";
+"Connected team: none" = "Équipe connectée : aucune";
 "Go back to the old bus, from the state file." = "Revenir à l'ancien bus, depuis le fichier d'état.";
 "Go back to the old bus? (y/N) " = "Revenir à l'ancien bus ? (o/N) ";
 "Moves this Mac from the old bus (agent-bus-* scripts) to the team space; --revert puts everything back as before." = "Passe ce Mac de l'ancien bus (scripts agent-bus-*) à l'espace d'équipe ; --revert remet tout comme avant.";
 "No confirmation (with --write or --revert)." = "Sans confirmation (avec --write ou --revert).";
 "Nothing was changed. To apply: agco bus switch --write" = "Rien n'a été modifié. Pour appliquer : agco bus switch --write";
 "Switch this Mac to the team space? (y/N) " = "Basculer ce Mac sur l'espace d'équipe ? (o/N) ";
-"Without options: preview, nothing is changed. With --write:\n  · removes the agent-bus-* hooks from the tracked profiles (kept in the state file, copy settings.json.agt-bak);\n  · stops the com.agent-bus.* launchd services and sets their plist aside (<plist>.agco-off);\n  · sets ~/.agent-bus/disabled, read by the scripts that know to honor it;\n  · turns off the app's reading of the old bus.\nRefused as long as no space team is connected: this Mac must not end up cut off from the team." = "Sans option : aperçu, rien n'est modifié. Avec --write :\n  · retire les hooks agent-bus-* des profils suivis (gardés dans le fichier d'état, copie settings.json.agt-bak) ;\n  · arrête les services launchd com.agent-bus.* et met leur plist de côté (<plist>.agco-off) ;\n  · pose ~/.agent-bus/disabled, lu par les scripts qui savent le respecter ;\n  · coupe la lecture de l'ancien bus par l'app.\nRefusé tant qu'aucune équipe de l'espace n'est connectée : ce Mac ne doit pas se retrouver coupé de l'équipe.";
+"Without options: preview, nothing is changed. With --write:\n  · removes the agent-bus-* hooks from the tracked profiles (kept in the state file, copy settings.json.agt-bak);\n  · stops the com.agent-bus.* launchd services and sets their plist aside (<plist>.agco-off);\n  · sets ~/.agent-bus/disabled, read by the scripts that know to honor it;\n  · turns off the app's reading of the old bus.\nRefused as long as no team (space or peer to peer) is connected: this Mac must not end up cut off from the team." = "Sans option : aperçu, rien n'est modifié. Avec --write :\n  · retire les hooks agent-bus-* des profils suivis (gardés dans le fichier d'état, copie settings.json.agt-bak) ;\n  · arrête les services launchd com.agent-bus.* et met leur plist de côté (<plist>.agco-off) ;\n  · pose ~/.agent-bus/disabled, lu par les scripts qui savent le respecter ;\n  · coupe la lecture de l'ancien bus par l'app.\nRefusé tant qu'aucune équipe (espace ou pair à pair) n'est connectée : ce Mac ne doit pas se retrouver coupé de l'équipe.";
 "app reading to turn off: bus %@" = "lecture par l'app à couper : bus %@";
 "app reading turned back on: bus %@" = "lecture par l'app rouverte : bus %@";
 "launchctl not found" = "launchctl introuvable";
@@ -2602,7 +2602,7 @@
 "nothing was changed" = "rien n'a été modifié";
 "old bus restored on this Mac" = "ancien bus rétabli sur ce Mac";
 "state file %@: %@" = "fichier d'état %@ : %@";
-"switch refused: no space team connected, this Mac would be cut off from the team" = "bascule refusée : aucune équipe de l'espace connectée, ce Mac serait coupé de l'équipe";
+"switch refused: no team connected (space or peer to peer), this Mac would be cut off from the team" = "bascule refusée : aucune équipe connectée (espace ou pair à pair), ce Mac serait coupé de l'équipe";
 "this Mac already switched on %@: agco bus switch --revert to go back to the old bus" = "ce Mac est déjà basculé depuis le %@ : agco bus switch --revert pour revenir à l'ancien bus";
 "this Mac now goes through the team space. Sessions already open reread their hooks on their own. To go back: agco bus switch --revert" = "ce Mac passe par l'espace d'équipe. Les sessions déjà ouvertes relisent leurs hooks d'elles-mêmes. Retour : agco bus switch --revert";
 "this Mac was not switched: nothing to put back" = "ce Mac n'a pas été basculé : rien à remettre";

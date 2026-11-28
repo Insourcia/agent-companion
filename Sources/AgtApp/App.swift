@@ -95,6 +95,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard !attached else { return }
         attached = true
         Notifier.shared.model = model
+        if let link = launchLink { launchLink = nil; show(link, in: model) }
         Notifier.shared.configure()
         Notifier.shared.simulateFromEnvironment()
         HotKey.shared.action = { [weak model] in
@@ -105,11 +106,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if UserDefaults.standard.object(forKey: "globalHotKey") as? Bool ?? true { HotKey.shared.setEnabled(true) }
     }
 
-    /// Invitation link clicked (`agentcompanion://rejoindre?…`): Settings › Team opens with the link already pasted.
+    /// Link clicked before the model exists (the click launched the app): handed over by `attach`.
+    private var launchLink: String?
+
+    /// Invitation link clicked (`agentcompanion://join?…`), team server or peer to peer: Settings › Team opens with
+    /// the link already pasted.
     func application(_ application: NSApplication, open urls: [URL]) {
-        guard let url = urls.first(where: { InvitationLink(text: $0.absoluteString) != nil }), let model = Notifier.shared.model else { return }
+        guard let url = urls.first(where: {
+            InvitationLink(text: $0.absoluteString) != nil || PeerInvitationLink(text: $0.absoluteString) != nil
+        }) else { return }
+        guard let model = Notifier.shared.model else { launchLink = url.absoluteString; return }
+        show(url.absoluteString, in: model)
+    }
+
+    private func show(_ link: String, in model: AppModel) {
         AppActivation.bringToFront()
-        model.pendingInvitationLink = url.absoluteString
+        model.pendingInvitationLink = link
         model.settingsRequest = SettingsPane.team.rawValue
     }
 
