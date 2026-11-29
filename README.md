@@ -15,6 +15,10 @@
   <img src="docs/screenshots/sessions.png" width="900" alt="The main window: five live sessions, two of which are waiting for a reply, and the selected session's summary card">
 </p>
 
+https://github.com/user-attachments/assets/6e55d5c8-9a3b-4d23-b698-cf5875205d85
+
+<p align="center"><sub>A 33-second tour on made-up sessions: the menu bar, the session list, search, hibernation and usage limits.</sub></p>
+
 Agent Companion is a macOS app for people who run Claude Code in a terminal, with one Claude account or several. It lives in the menu bar, with a main window and a command line tool, `agco`. It reads the session files Claude Code already writes, keeps its own index on your Mac, and sends nothing to its authors.
 
 Agent Companion is an Insourcia project released under the MIT license. It is not affiliated with or endorsed by Anthropic.
