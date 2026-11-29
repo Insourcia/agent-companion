@@ -316,6 +316,30 @@ struct AgentHooksTests {
         #expect(try claim("dddd4444-0000", nil, cwd: "/w/app") == 1)
     }
 
+    /// A session following a thread that closed a moment ago (resumed to reload its hooks) keeps the thread: the
+    /// message waits in its queue, and another session of the same folder does not get it.
+    @Test func aThreadWaitsForItsSessionClosedAMomentAgo() throws {
+        let q = try DatabaseQueue()
+        try AgtSchema.migrator.migrate(q)
+        let bus = "peer-acme", now: Int64 = 100_000_000
+        try q.write { db in
+            try db.execute(sql: "INSERT INTO projects(id, cwd) VALUES(1, '/w/app')")
+            try db.execute(sql: "INSERT INTO sessions(id, project_id, last_message_at) VALUES('aaaa1111-0000', 1, ?), ('dddd4444-0000', 1, ?)",
+                           arguments: [now - 60_000, now - 30_000])
+            try db.execute(sql: "INSERT INTO live_processes(pid, proc_start, session_id) VALUES(4, 1, 'dddd4444-0000')")
+            try db.execute(sql: "INSERT INTO bus_threads(bus_id, thread) VALUES(?, 't1')", arguments: [bus])
+            try db.execute(sql: """
+                INSERT INTO bus_messages(bus_id, stream, seq, sender, recipient, thread, ts, text) VALUES
+                (?, 'S', 1, 'alice@app#aaaa1111', 'bob', 't1', ?, 'question'),
+                (?, 'S', 2, 'bob@app#bbbb2222', 'alice', 't1', ?, 'reply')
+                """, arguments: [bus, now - 60_000, bus, now - 1000])
+        }
+        let got = try q.write { try BusDelivery.claim($0, bus: bus, identity: "alice", session: "dddd4444-0000", scopes: nil, cwd: "/w/app", now: now) }
+        #expect(got == 0, "the session of the same folder does not take the thread")
+        #expect(try q.read { try RoomInbox.pending($0, session: "aaaa1111-0000") }.map(\.text) == ["reply"])
+        #expect(try q.read { try String.fetchOne($0, sql: "SELECT claimed_by FROM bus_threads WHERE thread='t1'") } == "aaaa1111-0000")
+    }
+
     @Test func theScopeIsReadFromTheNearestScopeFile() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("scope-\(UUID().uuidString)")
         let deep = root.appendingPathComponent("depot/Sources/x")

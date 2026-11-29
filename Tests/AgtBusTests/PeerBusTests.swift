@@ -166,8 +166,9 @@ import Testing
         let thread = try #require(try b.pool.read { try String.fetchOne($0, sql: "SELECT thread FROM bus_messages WHERE text='première question'") })
         _ = try a.svc.send(bus: a.config.name, to: eloise, text: "et la suite ?", scope: nil, thread: thread, file: nil, session: nil)
         #expect(try b.pool.read { try String.fetchOne($0, sql: "SELECT thread FROM bus_messages WHERE text='et la suite ?'") } == thread)
+        // s-suivie has no process here: s-perso's turn leaves the follow-up waiting in s-suivie's queue.
         #expect(try b.pool.write { try BusDelivery.claim($0, bus: bus.name, identity: bus.identity, session: "s-perso", scopes: ["app"]) } == 0)
-        #expect(try b.pool.write { try BusDelivery.claim($0, bus: bus.name, identity: bus.identity, session: "s-suivie", scopes: ["app"]) } == 1)
+        #expect(try b.pool.write { try BusDelivery.claim($0, bus: bus.name, identity: bus.identity, session: "s-suivie", scopes: ["app"]) } == 0)
         let pending = try b.pool.read { try RoomInbox.pending($0, session: "s-suivie") }
         #expect(pending.count == 3 && RoomInbox.wakeContext(pending) != nil)
     }

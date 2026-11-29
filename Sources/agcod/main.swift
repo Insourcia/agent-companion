@@ -15,12 +15,28 @@ do { try paths.ensureSupportDir() } catch {
 AgtLog.shared.open(paths.daemonLog)
 AgtLog.shared.echo = CommandLine.arguments.contains("--foreground")
 
-// Single instance: exclusive lock on agcod.lock.
+// Single instance: exclusive lock on agcod.lock. Started by launchd, the daemon waits for the previous one to let go:
+// after an update the app unloads the old daemon and loads the new one, which can start while the old one is still
+// shutting down. Exiting at once with status 0 left no daemon at all, since launchd only restarts a failed exit
+// (seen on 2026-11-29 when replacing 0.5.6 with 0.5.8). Still held after 30 s: a failed exit, which launchd retries.
 let lockFD = open(paths.supportDir.appendingPathComponent("agcod.lock").path, O_CREAT | O_RDWR, 0o600)
-if lockFD < 0 || flock(lockFD, LOCK_EX | LOCK_NB) != 0 {
-    AgtLog.shared.warn("un autre agcod tourne déjà, sortie")
-    FileHandle.standardError.write((L("agcod: another daemon is already running") + "\n").data(using: .utf8)!)
-    exit(0)
+func lockTaken() -> Bool { lockFD >= 0 && flock(lockFD, LOCK_EX | LOCK_NB) == 0 }
+if !lockTaken() {
+    let foreground = CommandLine.arguments.contains("--foreground")
+    var taken = false
+    if !foreground && lockFD >= 0 {
+        AgtLog.shared.info("un autre agcod tient le verrou, attente de sa sortie (30 s au plus)")
+        for _ in 0..<60 {
+            usleep(500_000)
+            if lockTaken() { taken = true; break }
+        }
+    }
+    if !taken {
+        AgtLog.shared.warn("un autre agcod tourne déjà, sortie")
+        FileHandle.standardError.write((L("agcod: another daemon is already running") + "\n").data(using: .utf8)!)
+        exit(foreground ? 0 : EX_TEMPFAIL)
+    }
+    AgtLog.shared.info("verrou libéré par l'agcod précédent")
 }
 
 // No database: fresh install, whose initial settings are applied once the database is created.

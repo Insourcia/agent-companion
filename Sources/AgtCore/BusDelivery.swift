@@ -62,6 +62,12 @@ public enum BusDelivery {
         return moved
     }
 
+    /// A session of the index, not deleted, that wrote within the delivery `window`: closed, it still owns its threads.
+    static func activeWithinWindow(_ db: Database, _ id: String, now: Int64) throws -> Bool {
+        try Bool.fetchOne(db, sql: "SELECT 1 FROM sessions WHERE id=? AND deleted_at IS NULL AND last_message_at >= ?",
+                          arguments: [id, now - window]) == true
+    }
+
     static func live(_ db: Database, _ id: String) throws -> Bool {
         try Bool.fetchOne(db, sql: "SELECT 1 FROM live_processes WHERE session_id=? LIMIT 1", arguments: [id]) == true
     }
@@ -117,7 +123,7 @@ public enum BusDelivery {
                     route = known
                 } else {
                     route = try follows(db, bus: bus, identity: identity, thread: thread, holder: r["claimed_by"], session: session,
-                                        scopes: scopes, scope: r["scope"], cwd: cwd, text: r["text"] ?? "", rivals: rivals)
+                                        scopes: scopes, scope: r["scope"], cwd: cwd, text: r["text"] ?? "", rivals: rivals, now: now)
                     let holder: String?
                     switch route {
                     case .mine: holder = session
@@ -172,18 +178,23 @@ public enum BusDelivery {
 
     /// Where this thread's messages go, seen from `session`. The thread comes before the scope:
     /// 1. the session following the thread (`candidates`, the first one) receives it, whatever its scope;
-    /// 2. if that one is closed but tuned to a channel and among the `rivals`, its messages wait for it; otherwise
-    ///    only a session in the same folder takes it over, warned that the topic was another session's (unknown
-    ///    folder: like a thread nobody follows);
+    /// 2. if that one is closed but tuned to a channel and among the `rivals`, or wrote within the delivery `window`,
+    ///    its messages wait for it; otherwise only a session in the same folder takes it over, warned that the topic
+    ///    was another session's (unknown folder: like a thread nobody follows);
     /// 3. a thread nobody follows keeps the old bus's rule: declared scope, a session that may hold it (`mayHold`),
     ///    and among the `rivals`, the elected one (`BusElection`), otherwise the first session to ask.
     static func follows(_ db: Database, bus: String, identity: String, thread: String, holder: String?, session: String,
                         scopes: Set<String>?, scope: String?, cwd: String?, text: String = "",
-                        rivals: [BusElection.Rival]? = nil) throws -> Route {
+                        rivals: [BusElection.Rival]? = nil, now: Int64 = nowMs()) throws -> Route {
         if let first = try candidates(db, bus: bus, identity: identity, thread: thread).first {
             if first == session { return .mine(nil) }
             if try live(db, first) { return .notMine }
             if rivals?.contains(where: { $0.session == first && $0.asleep }) == true { return .keptFor(first, nil) }
+            // Closed a moment ago (resumed to reload its hooks, quit for the evening): the thread stays with it and its
+            // messages wait for its return. Giving them to another session of the same folder handed a conversation to an
+            // unrelated session (seen on 2026-11-29: a message meant for the session following the thread reached a
+            // study session open in the same folder while the first one was being resumed).
+            if try activeWithinWindow(db, first, now: now) { return .keptFor(first, nil) }
             // Unknown folder (session missing from the index): nothing restricts, the unfollowed-thread rule applies.
             if let theirs = try self.cwd(db, first).map({ ($0 as NSString).standardizingPath }) {
                 guard let cwd, (cwd as NSString).standardizingPath == theirs else { return .notMine }
