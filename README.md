@@ -39,8 +39,6 @@ Pull requests are welcome, in English or in French: [CONTRIBUTING.md](CONTRIBUTI
 
 Requires macOS 14 Sonoma or later (Apple Silicon or Intel), Claude Code, and iTerm2 or Terminal.
 
-> **For now, releases are private** to members of the Insourcia organization on GitHub. Download them with `gh release download --repo Insourcia/agent-companion --pattern 'Agent-Companion-*'`, then follow "By hand" from step 2. Homebrew and automatic updates read the releases without a GitHub account, so they wait until the repository is public.
-
 ### With Homebrew
 
 ```sh
@@ -204,7 +202,7 @@ The full list is in [docs/threat-model.md](docs/threat-model.md). To report a vu
 
 ## Updating
 
-The app checks for a new version every day, through `https://agentcompanion.app/appcast.xml`, which points to the latest [release](https://github.com/Insourcia/agent-companion/releases/latest). It offers the update in a window with its release notes, then installs it and restarts. While the repository is private (see [Install](#install)), that address answers 404 and the check finds nothing: install each version by hand over the previous one. Settings › Updates controls the daily check and unattended installation, and "Check Now" is there too, as in the Agent Companion menu.
+The app checks for a new version every day, through `https://agentcompanion.app/appcast.xml`, which points to the latest [release](https://github.com/Insourcia/agent-companion/releases/latest). It offers the update in a window with its release notes, then installs it and restarts. Settings › Updates controls the daily check and unattended installation, and "Check Now" is there too, as in the Agent Companion menu.
 
 Every version is signed. The app refuses a package that does not carry its publisher's signature. After an update it restarts the daemon on the new version. The database, the settings and the macOS permissions stay in place.
 
