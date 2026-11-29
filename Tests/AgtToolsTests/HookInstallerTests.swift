@@ -128,6 +128,21 @@ struct HookInstallerTests {
         #expect(again[0]["rewakeMessage"] as? String == HookInstaller.rewakeMessage)
     }
 
+    /// The terminal line changed in 0.5.7 (📬): a watch installed before is rewritten, otherwise it would never show.
+    @Test func aWatcherWithAnOlderSummaryIsRewritten() throws {
+        let (current, _) = HookInstaller.merge([:], agco: agco)
+        var hooks = current["hooks"] as! [String: Any]
+        var stop = hooks["Stop"] as! [[String: Any]]
+        var watch = (stop[1]["hooks"] as! [[String: Any]])[0]
+        watch["rewakeSummary"] = "Message received by Agent Companion"
+        stop[1]["hooks"] = [watch]
+        hooks["Stop"] = stop
+        let (fixed, changes) = HookInstaller.merge(["hooks": hooks], agco: agco)
+        #expect(changes.first { $0.event == "Stop (rewake)" }?.status == .updated)
+        let again = ((fixed["hooks"] as! [String: Any])["Stop"] as! [[String: Any]])[1]["hooks"] as! [[String: Any]]
+        #expect(again[0]["rewakeSummary"] as? String == HookInstaller.rewakeSummary)
+    }
+
     @Test func aProfileWithoutSettingsGetsANewFile() throws {
         let dir = try tempProfile(nil)
         let p = try HookInstaller.preview(configDir: dir.path, agco: agco)

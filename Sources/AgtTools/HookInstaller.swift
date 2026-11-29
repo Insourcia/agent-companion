@@ -87,6 +87,7 @@ public enum HookInstaller {
     /// on 2026-11-26). The summary is not compared: it follows the app's language at install time.
     static func sameWatch(_ x: [String: Any], _ s: Spec) -> Bool {
         x["asyncRewake"] as? Bool == true && x["timeout"] as? Int == s.timeout && x["rewakeMessage"] as? String == rewakeMessage
+            && x["rewakeSummary"] as? String == rewakeSummary
     }
 
     /// The block alone, as it would be added to an empty `settings.json`.
