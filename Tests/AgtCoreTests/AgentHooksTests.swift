@@ -255,6 +255,35 @@ struct AgentHooksTests {
                 "les messages suivants du fil vont à la session qui l'a réservé")
     }
 
+    @Test func aBroadcastInAFollowedThreadGoesToItsSessionOnly() throws {
+        let q = try DatabaseQueue()
+        try AgtSchema.migrator.migrate(q)
+        let bus = "peer-acme", now: Int64 = 100_000_000
+        try q.write { db in
+            for (seq, thread) in [(1, "followed"), (2, "fresh")] {
+                try db.execute(sql: """
+                    INSERT INTO bus_messages(bus_id, stream, seq, sender, recipient, thread, ts, text, scope)
+                    VALUES(?, 'S', ?, 'bob@app#bbbb2222', 'all', ?, ?, ?, 'all')
+                    """, arguments: [bus, seq, thread, now - 1000, "to all in \(thread)"])
+                try db.execute(sql: "INSERT INTO bus_threads(bus_id, thread) VALUES(?, ?)", arguments: [bus, thread])
+            }
+            try db.execute(sql: "UPDATE bus_threads SET claimed_by='s1' WHERE thread='followed'")
+            try db.execute(sql: "INSERT INTO live_processes(pid, proc_start, session_id) VALUES(1, 1, 's1'), (2, 1, 's2')")
+        }
+        func claim(_ sid: String) throws -> [String] {
+            _ = try q.write { try BusDelivery.claim($0, bus: bus, identity: "alice", session: sid, scopes: ["app"], now: now) }
+            return try q.read { try RoomInbox.pending($0, session: sid) }.map(\.text)
+        }
+        let second = try claim("s2")
+        #expect(second == ["to all in fresh"], "the followed thread stays with its session")
+        let first = try claim("s1")
+        #expect(first == ["to all in followed", "to all in fresh"])
+        // Its session closed: the broadcast reaches everyone again.
+        try q.write { try $0.execute(sql: "DELETE FROM live_processes WHERE session_id='s1'") }
+        let third = try claim("s3")
+        #expect(third == ["to all in followed", "to all in fresh"])
+    }
+
     /// The thread comes before the scope: the session that wrote in a thread gets the follow-up, even with no scope;
     /// a session that only claimed the thread does not take it from it; once it is closed, only a session in the same
     /// folder takes it over.

@@ -86,6 +86,8 @@ public enum RoomInbox {
         no ticket. Reading and checking are still allowed.
         COMMIT TO NOTHING: never “ok”, “approved”, “let's do it that way”. Acknowledge, ask a question, \
         report a checked fact, nothing more. Anything that needs a decision waits for the user.
+        SEND NOTHING: no message on the bus (agco bus send), not even an acknowledgement: tell the user here, \
+        the reply waits for them.
         """)
     }
 

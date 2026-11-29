@@ -63,7 +63,7 @@ public enum BusDelivery {
     ///   (`bus_threads.claimed_by`), and the thread's next messages go to it (`session(_:bus:identity:thread:)`);
     /// - a thread claimed by a closed session can be taken over, a thread this Mac already replied in can no longer
     ///   be claimed, and a thread the auto-reply took stays with it;
-    /// - a broadcast goes to every session, once each.
+    /// - a broadcast goes to every session, once each, except in a thread a live session follows: it goes to that one.
     ///
     /// `rivals`: the sessions that can take a message right now (this one included, `BusElection`). Given, a thread
     /// nobody follows goes to the elected one rather than to the first to ask. nil: the first to ask.
@@ -100,6 +100,11 @@ public enum BusDelivery {
                 }
                 guard mine else { continue }
             } else {
+                // A broadcast in a thread a live session of this Mac follows goes to that session only: it is the
+                // conversation's next message, and every other woken session could reply and take the thread over
+                // (seen on 2026-11-29: a broadcast in a followed thread woke a second session, which replied).
+                if let first = try candidates(db, bus: bus, identity: identity, thread: thread).first,
+                   first != session, try live(db, first) { continue }
                 guard let scopes, inScope(r["scope"], scopes) else { continue }
             }
             _ = try RoomInbox.post(db, room: "\(bus) #\(thread)", session: session,
