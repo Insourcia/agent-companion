@@ -1,5 +1,6 @@
 import AgtCore
 import Foundation
+import Security
 import ServiceManagement
 
 /// Registers the daemon at login (spec §12): `SMAppService.agent`, falling back to a LaunchAgent
@@ -98,10 +99,13 @@ enum DaemonManager {
             retireServiceForFallback()
             return (.launchctl, nil)
         }
+        // Builds without a Developer ID: macOS may refuse to spawn the SMAppService daemon after each replacement or
+        // update (EX_CONFIG) while still reporting it enabled, until a new approval in Login Items (seen on 2026-11-28
+        // with 0.5.2 to 0.5.3, then 0.5.3 to 0.5.4). The LaunchAgent keeps the same plist and program path across
+        // versions and survives them, as on every Mac that already runs it.
+        if !signedWithDeveloperID { return switchToLaunchAgent() }
         let s = service
-        // A copy of the app registered the daemon before this one (replaced by hand or updated).
         let registeredBefore = UserDefaults.standard.string(forKey: registeredForKey)
-        let replaced = registeredBefore != nil && registeredBefore != currentBundleKey
         if s.status == .enabled, registeredBefore != currentBundleKey {
             // Registered by another copy of the app (replaced by hand, or before an update): launchd keeps the old
             // bundle's identity and refuses to spawn the new daemon (EX_CONFIG, seen on 2026-11-28 after replacing
@@ -116,7 +120,6 @@ enum DaemonManager {
             UserDefaults.standard.set(currentBundleKey, forKey: registeredForKey)
             return (.smAppService, nil)
         case .requiresApproval:
-            if replaced { return fallBackAfterReplacement(s) }
             return (.smAppService, L("to allow in System Settings › General › Login Items"))
         default:
             do {
@@ -125,9 +128,7 @@ enum DaemonManager {
                 case .enabled:
                     UserDefaults.standard.set(currentBundleKey, forKey: registeredForKey)
                     return (.smAppService, nil)
-                case .requiresApproval:
-                    if replaced { return fallBackAfterReplacement(s) }
-                    return (.smAppService, L("to allow in System Settings › General › Login Items"))
+                case .requiresApproval: return (.smAppService, L("to allow in System Settings › General › Login Items"))
                 default: return installFallback(reason: L(format: "SMAppService: status %@ after register", statusLabel(s.status)))
                 }
             } catch {
@@ -136,17 +137,32 @@ enum DaemonManager {
         }
     }
 
-    /// The user already approved the daemon for a previous copy of the app, and macOS asks again for this one: the
-    /// builds are not signed with a Developer ID, so every update would stop the daemon until a new approval in
-    /// Login Items (seen on 2026-11-28 when replacing 0.5.2 with 0.5.3: spawn failed, EX_CONFIG). The LaunchAgent
-    /// keeps the same plist and program path across updates, so it survives them without asking again.
-    static func fallBackAfterReplacement(_ s: SMAppService) -> (Mode, String?) {
-        let sem = DispatchSemaphore(value: 0)
-        s.unregister { _ in sem.signal() }
-        _ = sem.wait(timeout: .now() + 10)
+    /// True when the app is signed with a Developer ID (a team identifier). Local and ad hoc signatures have none.
+    static var signedWithDeveloperID: Bool {
+        var code: SecCode?
+        guard SecCodeCopySelf([], &code) == errSecSuccess, let code else { return false }
+        var staticCode: SecStaticCode?
+        guard SecCodeCopyStaticCode(code, [], &staticCode) == errSecSuccess, let staticCode else { return false }
+        var info: CFDictionary?
+        guard SecCodeCopySigningInformation(staticCode, SecCSFlags(rawValue: kSecCSSigningInformation), &info) == errSecSuccess,
+              let dict = info as? [String: Any] else { return false }
+        return dict[kSecCodeInfoTeamIdentifier as String] is String
+    }
+
+    /// Moves the daemon from SMAppService to the LaunchAgent: unregisters the service first, so that launchd does not
+    /// load two jobs under the same label, then writes and loads the plist.
+    static func switchToLaunchAgent() -> (Mode, String?) {
+        let s = service
+        if s.status == .enabled || s.status == .requiresApproval {
+            let sem = DispatchSemaphore(value: 0)
+            s.unregister { _ in sem.signal() }
+            _ = sem.wait(timeout: .now() + 10)
+        }
+        launchctl(["bootout", "gui/\(getuid())/\(AgtIdentity.daemonLabel)"])
         waitUntilUnloaded()
         UserDefaults.standard.removeObject(forKey: registeredForKey)
-        return installFallback(reason: L("approval asked again after the app was replaced"))
+        let (mode, msg) = installFallback(reason: "")
+        return mode == .launchctl ? (.launchctl, nil) : (mode, msg)
     }
 
     static func installFallback(reason: String) -> (Mode, String?) {

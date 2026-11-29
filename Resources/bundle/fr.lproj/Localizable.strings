@@ -181,7 +181,6 @@
 "running" = "actif";
 "this copy of the app was replaced: quit, then reopen Agent Companion" = "cette copie de l'app a été remplacée : quitter puis rouvrir Agent Companion";
 "to allow in System Settings › General › Login Items" = "à autoriser dans Réglages Système › Général › Ouverture";
-"approval asked again after the app was replaced" = "autorisation redemandée après le remplacement de l’app";
 "unknown" = "inconnu";
 
 /* AgtApp/DestViews.swift */

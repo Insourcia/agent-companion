@@ -8,6 +8,7 @@
   ![Swift 6](https://img.shields.io/badge/Swift-6-f05138?style=flat-square)
   [![License: MIT](https://img.shields.io/badge/license-MIT-6e5aff?style=flat-square)](LICENSE)
   [![PRs welcome](https://img.shields.io/badge/PRs-welcome-2ea44f?style=flat-square)](CONTRIBUTING.md)
+  [![Sponsor](https://img.shields.io/badge/sponsor-%E2%99%A5-db61a2?style=flat-square)](https://github.com/sponsors/Insourcia)
 </div>
 
 <p align="center">
