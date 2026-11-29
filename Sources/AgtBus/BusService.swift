@@ -572,6 +572,7 @@ public final class BusService: @unchecked Sendable {
                      session: (id: String, cwd: String)?) throws -> SendResult {
         let c = try config(name)
         if file == nil { noteHint(c.name, to: to, session: session, thread: thread) }
+        let text = file == nil ? BusThreads.citingThread(text, thread: thread, to: to, sessionTag: session.map { String($0.id.prefix(8)) }) : text
         if c.peer != nil {
             if file != nil { throw AgtError.refused(L("REFUSED: files and sessions do not go over a peer-to-peer team yet. Nothing was sent.")) }
             return try publishToPeer(c, to: to, text: text, scope: scope, session: session)

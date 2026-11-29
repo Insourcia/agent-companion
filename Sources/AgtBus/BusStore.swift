@@ -35,6 +35,10 @@ public enum BusStore {
     public static func thread(_ db: Database, bus: BusConfig, _ e: BusEnvelope, ts: Int64 = .max, hint: String? = nil,
                               receipts: BusReceipts = .none) throws -> (thread: String, remote: String) {
         if e.senderName != bus.identity || e.recipient == "all" {
+            if e.senderName != bus.identity, e.recipient != "all",
+               let t = try repliedThread(db, bus: bus, text: e.text, remote: e.senderName, senderTag: e.senderTag) {
+                return (t, e.senderName)
+            }
             return (e.senderTag ?? e.senderName, e.senderName)
         }
         let remote = e.recipient
@@ -163,6 +167,19 @@ public enum BusStore {
     static let mentions = 4000
 
     /// The peer's thread that an outgoing message cites at its opening.
+    /// Thread an incoming message replies to, when its opening cites the session that opened it (`Re #xxxxxxxx`,
+    /// `BusThreads.citingThread`): a thread a session of this Mac opened with the peer, or another of the peer's
+    /// sessions' threads. Without it, a reply is filed in the thread of the session that sent it.
+    static func repliedThread(_ db: Database, bus: BusConfig, text: String, remote: String, senderTag: String?) throws -> String? {
+        for t in cited(text) where t != senderTag {
+            for candidate in [BusThreads.own(tag: t, remote: remote), t] {
+                if try Bool.fetchOne(db, sql: "SELECT 1 FROM bus_threads WHERE bus_id=? AND thread=? AND remote=?",
+                                     arguments: [bus.name, candidate, remote]) == true { return candidate }
+            }
+        }
+        return nil
+    }
+
     static func citedThread(_ db: Database, bus: BusConfig, text: String, remote: String, tag: String) throws -> String? {
         for t in cited(text) where t != tag {
             if try Bool.fetchOne(db, sql: "SELECT 1 FROM bus_threads WHERE bus_id=? AND thread=? AND remote=?",

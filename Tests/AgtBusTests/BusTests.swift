@@ -248,8 +248,14 @@ import Testing
         #expect(try put(4, 3500, "2026-11-24 alice@x#0ddba11e>bob: à propos de #cccc3333") == "aaaa1111", "pas un fil de Bob : la suite de la session")
         // The correspondent quotes a session on this machine: the waiting question joins its answer.
         #expect(try put(5, 4000, "2026-11-24 alice@data#feed0002>bob [data]: question") == "feed0002bob")
-        #expect(try put(6, 5000, "2026-11-24 bob@infra#bbbb2222>alice [infra]: [fil feed0002] réponse") == "bbbb2222")
-        #expect(try threads(pool) == ["aaaa1111": [1, 3, 4], "cccc3333": [2], "bbbb2222": [5, 6]])
+        // The answer cites the session of this Mac that asked: it is filed in that session's thread, whichever
+        // session of the correspondent answers.
+        #expect(try put(6, 5000, "2026-11-24 bob@infra#bbbb2222>alice [infra]: [fil feed0002] réponse") == "feed0002bob")
+        // Another session of the correspondent replies in one of its threads by citing it.
+        #expect(try put(7, 6000, "2026-11-24 bob@app#dddd4444>alice: Re #aaaa1111 la suite") == "aaaa1111")
+        // Citing nothing known: the thread of the session that wrote.
+        #expect(try put(8, 7000, "2026-11-24 bob@app#dddd4444>alice: Re #99999999 autre chose") == "dddd4444")
+        #expect(try threads(pool) == ["aaaa1111": [1, 3, 4, 7], "cccc3333": [2], "feed0002bob": [5, 6], "dddd4444": [8]])
     }
 
     /// A topic named at the start of a message is followed from one session to another.
@@ -284,6 +290,19 @@ import Testing
         #expect(BusThreads.ownTag("cafe0001bob", remote: "bob") == "cafe0001")
         #expect(BusThreads.ownTag("cafe0001", remote: "bob") == nil, "fil d'une session du correspondant")
         #expect(BusThreads.ownTag("cafe0001bob", remote: "alice") == nil)
+    }
+
+    /// A reply in a thread opened by another session (the correspondent's, or another session of this Mac) opens by
+    /// citing that session, so that the other Mac files it in the same thread.
+    @Test func aReplyCitesTheSessionThatOpenedItsThread() {
+        #expect(BusThreads.citingThread("vu", thread: "663a9a84", to: "victor", sessionTag: "30a5b17c") == "Re #663a9a84 vu")
+        #expect(BusThreads.citingThread("vu", thread: "cafe0001victor", to: "victor", sessionTag: "30a5b17c") == "Re #cafe0001 vu")
+        #expect(BusThreads.citingThread("vu", thread: "30a5b17cvictor", to: "victor", sessionTag: "30a5b17c") == "vu",
+                "its own thread: the other Mac already files it by the sending session")
+        #expect(BusThreads.citingThread("Re #663a9a84 vu", thread: "663a9a84", to: "victor", sessionTag: "30a5b17c") == "Re #663a9a84 vu")
+        #expect(BusThreads.citingThread("vu", thread: nil, to: "victor", sessionTag: "30a5b17c") == "vu")
+        #expect(BusThreads.citingThread("vu", thread: "663a9a84", to: "all", sessionTag: "30a5b17c") == "vu")
+        #expect(BusThreads.citingThread("vu", thread: "victor", to: "victor", sessionTag: nil) == "vu", "a thread per correspondent cites no session")
     }
 
     /// A merge request named at the opening counts as a topic; mentioned further on, it means nothing.

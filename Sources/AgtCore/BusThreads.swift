@@ -17,4 +17,20 @@ public enum BusThreads {
         let tag = String(thread.prefix(8))
         return thread.count > 8 && thread == own(tag: tag, remote: remote) ? tag : nil
     }
+
+    /// The bus format carries no thread: the receiving Mac files a message in the thread of the session that sent it.
+    /// A reply in a thread another session opened (the peer's, or another session of this Mac) therefore lands, on the
+    /// other side, in the sending session's thread, whatever its subject (seen on 2026-11-29: a reply in the
+    /// Crawler thread filed with the wake tests on the other Mac). This text opens with `Re #<tag of the session that
+    /// opened the thread>`, which the receiving Mac reads to file it in that thread, and which every version already
+    /// reads to hand the message to that session.
+    public static func citingThread(_ text: String, thread: String?, to: String, sessionTag: String?) -> String {
+        guard let thread, !thread.isEmpty, to != "all" else { return text }
+        let anchor: String
+        if let tag = ownTag(thread, remote: to) { anchor = tag }
+        else if thread.range(of: "^[0-9a-f]{8}$", options: .regularExpression) != nil { anchor = thread }
+        else { return text }
+        guard anchor != sessionTag, !text.prefix(300).contains("#\(anchor)") else { return text }
+        return "Re #\(anchor) " + text
+    }
 }
