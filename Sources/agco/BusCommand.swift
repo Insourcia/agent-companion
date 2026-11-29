@@ -10,7 +10,7 @@ struct BusCommand: ParsableCommand {
         Team buses come from ~/.agent-bus/buses/*/config and are only read once enabled (agco bus enable <bus>).
         The local bus runs on 127.0.0.1 (agco bus local --on). Sending goes through agent-bus-say.sh; its refusal is shown as is.
         """),
-        subcommands: [BusStatusCommand.self, BusThreadsCommand.self, BusShowCommand.self, BusGoCommand.self, BusDraftCommand.self,
+        subcommands: [BusStatusCommand.self, BusThreadsCommand.self, BusShowCommand.self, BusGoCommand.self, BusHandCommand.self, BusTopicCommand.self, BusTopicsCommand.self, BusDraftCommand.self,
                       BusSendCommand.self, BusListenCommand.self, BusReadCommand.self, BusEnableCommand.self, BusLocalCommand.self, BusAutoCommand.self,
                       BusSwitchCommand.self, BusWhereCommand.self, BusUseCommand.self, BusQueueCommand.self, BusTuneCommand.self])
 }
@@ -82,6 +82,57 @@ struct BusTuneCommand: ParsableCommand {
         let mine = (r["channels"]?.arrayValue ?? []).compactMap(\.stringValue)
         print(mine.isEmpty ? L("This session listens to its repository's scopes only.")
                            : L(format: "This session also listens to: %@", mine.joined(separator: ", ")))
+    }
+}
+
+/// `agco bus topic <channel>`: the session holds the topic the channel stands for, and says where it stands. A
+/// message on that topic comes to it, even asleep. Waiting for a decision, whoever gets a message on it is told not to
+/// act on it.
+struct BusTopicCommand: ParsableCommand {
+    static let configuration = CommandConfiguration(commandName: "topic",
+        abstract: L("Hold a topic through a channel, and say where it stands: in progress, waiting for a decision, or done."))
+    @Argument(help: ArgumentHelp(L("Channel that names the topic (ocr, cadence-inpi)."))) var channel: String
+    @Option(name: .long, help: ArgumentHelp(L("The topic waits for the user's decision: what it waits for."))) var waiting: String?
+    @Flag(name: .long, help: ArgumentHelp(L("The topic is done: release the channel."))) var done = false
+    @Option(name: .long, help: ArgumentHelp(L("Session (ID or prefix; absent: the one the command runs in)."))) var session: String?
+    @OptionGroup var opts: JSONOption
+
+    func run() throws {
+        guard let sid = session ?? currentSessionID(openReadOnly()) else {
+            fail(L("Claude Code session not found (use --session)"), code: Exit.error)
+        }
+        var p: [String: JSONValue] = ["session": .string(sid), "channel": .string(channel),
+                                      "state": .string(done ? "done" : waiting != nil ? "waiting" : "active")]
+        if let waiting { p["note"] = .string(waiting) }
+        let r = daemonCall("bus.topic", .object(p))
+        if opts.json { printJSON(r); return }
+        if done { print(L(format: "Topic %@ released.", channel)) }
+        else if let waiting { print(L(format: "Topic %@ held, waiting for a decision: %@", channel, waiting)) }
+        else { print(L(format: "Topic %@ held, in progress.", channel)) }
+    }
+}
+
+/// `agco bus topics`: the topics held on this Mac, by whom, and the decisions they wait for.
+struct BusTopicsCommand: ParsableCommand {
+    static let configuration = CommandConfiguration(commandName: "topics",
+        abstract: L("Topics held on this Mac: which session, its state, and the decisions waiting."))
+    @OptionGroup var opts: JSONOption
+
+    func run() throws {
+        let r = daemonCall("bus.topics")
+        if opts.json { printJSON(r); return }
+        let topics = r["topics"]?.arrayValue ?? []
+        if topics.isEmpty { print(L("No topic held.")); return }
+        for t in topics {
+            let o = t.objectValue ?? [:]
+            let sid = String((o["session"]?.stringValue ?? "").prefix(8))
+            let title = o["title"]?.stringValue ?? ""
+            let live = o["live"]?.boolValue == true ? L("live") : L("asleep")
+            let state = o["state"]?.stringValue == "waiting"
+                ? L(format: "waiting for a decision: %@", o["note"]?.stringValue ?? "")
+                : L("in progress")
+            print("\(o["channel"]?.stringValue ?? "")  \(sid) \(title.isEmpty ? "" : "“\(title)” ")(\(live))  \(state)")
+        }
     }
 }
 
@@ -228,6 +279,23 @@ struct BusShowCommand: ParsableCommand {
     }
 }
 
+/// `agco bus hand <thread> <session>`: the thread goes to that session from now on, with its undelivered messages.
+struct BusHandCommand: ParsableCommand {
+    static let configuration = CommandConfiguration(commandName: "hand",
+        abstract: L("Give a thread to a session: it follows the thread from now on, with the messages not yet delivered."))
+    @Argument(help: ArgumentHelp(L("Thread."))) var thread: String
+    @Argument(help: ArgumentHelp(L("Session (ID or prefix)."))) var session: String
+    @Option(name: .long, help: "Bus.") var bus: String?
+    @OptionGroup var opts: JSONOption
+    func run() throws {
+        let t = thread.hasPrefix("#") ? String(thread.dropFirst()) : thread
+        let r = daemonCall("bus.hand", ["bus": .string(defaultBus(bus)), "thread": .string(t), "session": .string(session)])
+        if opts.json { printJSON(r); return }
+        print(L(format: "Thread #%@ given to session %@ (%lld message(s) moved)", t, r["session"]?.stringValue ?? session,
+                Int64(r["moved"]?.intValue ?? 0)))
+    }
+}
+
 struct BusGoCommand: ParsableCommand {
     static let configuration = CommandConfiguration(commandName: "go", abstract: L("Open the session attached to the thread and mark it read."))
     @Argument(help: ArgumentHelp(L("Thread."))) var thread: String
@@ -272,6 +340,7 @@ struct BusSendCommand: ParsableCommand {
         Without --session, the message is sent on behalf of the Claude Code session the command runs in, otherwise of the session linked to the thread (--thread), otherwise without a session.
         Without --scope, the message takes the first scope the repository declares (.agent-bus-scope): --scope all for everyone.
         --info marks a message that calls for no reply: it is delivered on the next turn, it never wakes a session.
+        --to-session names the recipient's session (the 8 characters after # in its label, name@repo#xxxxxxxx): the message opens with "Re #xxxxxxxx", which every version files into that session's thread, and goes to that session on a Mac at 0.5.7 or later.
         """))
     @Argument(help: ArgumentHelp(L("Recipient (name, or all)."))) var to: String
     @Argument(help: "Message.") var text: String = ""
@@ -281,8 +350,17 @@ struct BusSendCommand: ParsableCommand {
     @Option(name: .long, help: ArgumentHelp(L("Sending session (ID or prefix)."))) var session: String?
     @Option(name: .long, help: ArgumentHelp(L("File to drop (agent-bus-file.sh put)."))) var file: String?
     @Flag(name: .long, help: ArgumentHelp(L("Calls for no reply: does not wake the recipient."))) var info = false
+    @Option(name: .customLong("to-session"), help: ArgumentHelp(L("Recipient's session: the 8 characters after # in its label."))) var toSession: String?
     @OptionGroup var opts: JSONOption
     func run() throws {
+        var text = self.text
+        if let toSession {
+            let tag = (toSession.hasPrefix("#") ? String(toSession.dropFirst()) : toSession).lowercased()
+            guard tag.range(of: "^[0-9a-f]{8}$", options: .regularExpression) != nil else {
+                fail(L(format: "--to-session expects the 8 characters after # in the session's label, not %@", toSession), code: Exit.error)
+            }
+            text = "Re #\(tag) " + text
+        }
         var p: [String: JSONValue] = ["bus": .string(defaultBus(bus)), "to": .string(to), "text": .string(text),
                                       "cwd": .string(FileManager.default.currentDirectoryPath)]
         if info { p["info"] = .bool(true) }

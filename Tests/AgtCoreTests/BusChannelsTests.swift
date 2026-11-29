@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import AgtCore
 
@@ -42,5 +43,21 @@ import Testing
         #expect(!BusChannels.valid("two words"))
         #expect(!BusChannels.valid(""))
         #expect(!BusChannels.valid(String(repeating: "a", count: 65)))
+    }
+
+    @Test func aTopicWaitingForADecisionIsToldToWhoeverGetsIt() throws {
+        var c = BusChannels()
+        c.setTopic(session: "ocr", channel: "ocr", state: .waiting, note: "promotion !571 waits for the lead's go", now: 1_000)
+        #expect(c.channels(of: "ocr", now: 1_000) == ["ocr"])
+        #expect(c.topic(of: "ocr", channel: "ocr", now: 1_000)?.state == .waiting)
+        c.release(session: "ocr", channel: "ocr", now: 2_000)
+        #expect(c.channels(of: "ocr", now: 2_000).isEmpty && c.sessions["ocr"] == nil)
+        // An entry written before topics existed still decodes.
+        let old = try JSONDecoder().decode(BusChannels.self, from: Data(#"{"sessions":{"s":{"channels":["a"],"updated":1}}}"#.utf8))
+        #expect(old.channels(of: "s", now: 1) == ["a"] && old.topic(of: "s", channel: "a", now: 1) == nil)
+        // Elected on its channel, the session is told the topic waits.
+        let r = BusElection.Rival(session: "ocr", scopes: ["app", "ocr"], channels: ["ocr"], about: "", lastActive: 1,
+                                  asleep: true, waiting: ["ocr": "promotion !571"])
+        #expect(BusElection.election([r], scope: "app", text: "point sur l'OCR")?.session == "ocr")
     }
 }

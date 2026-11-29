@@ -155,7 +155,7 @@ struct AgentHooksTests {
         #expect(ids.count < 10 && ids == Array(1...Int64(ids.count)))
         // A message that is too long is truncated, and delivered anyway.
         let (long, lids) = try #require(RoomInbox.context([pending(1, "S", "A", String(repeating: "y", count: 20_000))]))
-        #expect(lids == [1] && long.count < 4000 && long.contains("(truncated)"))
+        #expect(lids == [1] && long.count < 4000 && long.contains("(truncated"))
     }
 
     @Test func theHookOutputIsTheJSONClaudeCodeExpects() throws {
@@ -349,7 +349,7 @@ struct AgentHooksTests {
         ask.source = "bus"
         let (text, ids) = try #require(RoomInbox.wakeContext([info, ask]))
         #expect(ids == [1, 2], "les [info] partent avec le premier vrai message")
-        #expect(text.hasPrefix("AUTOMATIC WAKE-UP"))
+        #expect(text.hasPrefix("📬 ") && text.contains("\nAUTOMATIC WAKE-UP"))
         #expect(text.contains("CHANGE NOTHING") && text.contains("COMMIT TO NOTHING"))
         #expect(text.contains("Tu peux relancer ?"))
         // A room message also wakes the waiting participant.

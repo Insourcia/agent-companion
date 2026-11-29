@@ -11,6 +11,19 @@ public struct BusChannels: Codable, Equatable, Sendable {
     public struct Entry: Codable, Equatable, Sendable {
         public var channels: [String]
         public var updated: Int64
+        /// State of the topic each channel stands for, when the session said it (`agco bus topic`). Absent: in progress.
+        public var topics: [String: Topic]?
+    }
+
+    /// A topic a session holds through a channel: in progress, or waiting for the user's decision. A finished topic
+    /// is released (the channel is dropped), so that it goes back to the ordinary rules.
+    public struct Topic: Codable, Equatable, Sendable {
+        public enum State: String, Codable, Sendable { case active, waiting }
+        public var state: State
+        /// What it waits for ("promotion !571 waits for the lead's go"): shown to whoever gets a message on the topic.
+        public var note: String?
+        public var updated: Int64
+        public init(state: State, note: String?, updated: Int64) { self.state = state; self.note = note; self.updated = updated }
     }
 
     public static let settingKey = "bus.channels"
@@ -34,6 +47,32 @@ public struct BusChannels: Codable, Equatable, Sendable {
         for c in channels where !mine.contains(c) { mine.append(c) }
         sessions[session] = Entry(channels: mine, updated: now)
         return mine
+    }
+
+    /// Sets the state of a topic the session holds, tuning it to the channel if it was not. Returns its channels.
+    @discardableResult
+    public mutating func setTopic(session: String, channel: String, state: Topic.State, note: String?, now: Int64) -> [String] {
+        let mine = tune(session: session, channels: [channel], now: now)
+        var topics = sessions[session]?.topics ?? [:]
+        topics[channel] = Topic(state: state, note: note.flatMap { $0.isEmpty ? nil : $0 }, updated: now)
+        sessions[session]?.topics = topics
+        return mine
+    }
+
+    /// The topic is finished: the session stops listening to its channel.
+    @discardableResult
+    public mutating func release(session: String, channel: String, now: Int64) -> [String] {
+        guard var e = sessions[session] else { return [] }
+        e.channels.removeAll { $0 == channel }
+        e.topics?[channel] = nil
+        e.updated = now
+        sessions[session] = e.channels.isEmpty ? nil : e
+        return sessions[session]?.channels ?? []
+    }
+
+    public func topic(of session: String, channel: String, now: Int64) -> Topic? {
+        guard channels(of: session, now: now).contains(channel) else { return nil }
+        return sessions[session]?.topics?[channel]
     }
 
     public mutating func forget(session: String) {

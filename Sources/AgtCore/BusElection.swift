@@ -18,33 +18,80 @@ public enum BusElection {
         /// Title, folder: what the message's words are matched against.
         public var about: String
         public var lastActive: Int64
+        /// Session with no live process, tuned to a channel: it holds that topic while it sleeps. Elected, it gets the
+        /// message in its queue (read when it is resumed) rather than having another session take its topic over.
+        public var asleep: Bool
+        /// Channels whose topic waits for the user's decision, with what it waits for (`agco bus topic --waiting`).
+        public var waiting: [String: String]
 
-        public init(session: String, scopes: Set<String>?, channels: [String] = [], about: String = "", lastActive: Int64 = 0) {
+        public init(session: String, scopes: Set<String>?, channels: [String] = [], about: String = "", lastActive: Int64 = 0,
+                    asleep: Bool = false, waiting: [String: String] = [:]) {
             self.session = session; self.scopes = scopes; self.channels = channels; self.about = about
-            self.lastActive = lastActive
+            self.lastActive = lastActive; self.asleep = asleep; self.waiting = waiting
         }
+    }
+
+    /// Why a session was elected, written in the delivered message so that it knows whether the topic is its own.
+    public enum Reason: Equatable, Sendable {
+        case channel(String)
+        case words([String])
+        case scopeOnly
     }
 
     /// The elected session, nil if no rival is in the message's scope.
     public static func elect(_ rivals: [Rival], scope: String?, text: String) -> String? {
-        let words = self.words(text)
-        let ranked = rivals.compactMap { r -> (Rival, Int, Int)? in
-            guard let scopes = r.scopes, BusDelivery.inScope(scope, scopes) else { return nil }
-            let tuned = scope.map { r.channels.contains($0) } ?? false
-            return (r, tuned ? 1 : 0, self.words(r.about).intersection(words).count)
-        }
-        return ranked.min { a, b in
-            if a.1 != b.1 { return a.1 > b.1 }
-            if a.2 != b.2 { return a.2 > b.2 }
-            if a.0.lastActive != b.0.lastActive { return a.0.lastActive > b.0.lastActive }
-            return a.0.session < b.0.session
-        }?.0.session
+        election(rivals, scope: scope, text: text)?.session
     }
 
-    /// Lowercased words of four letters or more, without accents: short words match everything.
+    /// The elected session and why. A session tuned to a channel holds that channel's topic: a message scoped to it,
+    /// or naming it, goes to that session first. Then the one whose title, folder and channels share the most words
+    /// with the message. A message scoped to nobody in particular (no scope, or `all`) that shares nothing with any
+    /// session elects nobody: the thread stays free in the app rather than landing in an unrelated session (topic
+    /// taken over on 2026-11-28: an OCR request went to the dark mode session). Asleep rivals only compete on a
+    /// channel: a sleeping session is not handed a topic it never asked for.
+    public static func election(_ rivals: [Rival], scope: String?, text: String) -> (session: String, reason: Reason)? {
+        let words = self.words(text)
+        let ranked = rivals.compactMap { r -> (Rival, Int, [String], String?)? in
+            guard let scopes = r.scopes, BusDelivery.inScope(scope, scopes) else { return nil }
+            let channel = r.channels.first { $0 == scope } ?? r.channels.first { !channelWords($0).isDisjoint(with: words) }
+            if r.asleep, channel == nil { return nil }
+            let topics = r.channels.reduce(self.words(r.about)) { $0.union(channelWords($1)) }
+            let shared = topics.intersection(words).sorted()
+            return (r, channel == nil ? 0 : 1, shared, channel)
+        }
+        guard let best = ranked.min(by: { a, b in
+            if a.1 != b.1 { return a.1 > b.1 }
+            if a.2.count != b.2.count { return a.2.count > b.2.count }
+            if a.0.asleep != b.0.asleep { return !a.0.asleep }
+            if a.0.lastActive != b.0.lastActive { return a.0.lastActive > b.0.lastActive }
+            return a.0.session < b.0.session
+        }) else { return nil }
+        if let channel = best.3 { return (best.0.session, .channel(channel)) }
+        if !best.2.isEmpty { return (best.0.session, .words(best.2)) }
+        let broad = scope == nil || scope == "" || scope == "all"
+        return broad ? nil : (best.0.session, .scopeOnly)
+    }
+
+    /// Words of a channel name (`cadence-inpi`, `ocr`): chosen on purpose to name a topic, so short ones count too.
+    static func channelWords(_ channel: String) -> Set<String> {
+        Set(channel.split(whereSeparator: { !$0.isLetter && !$0.isNumber })
+            .map { String($0).folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil) }
+            .filter { $0.count >= 2 })
+    }
+
+    /// Lowercased words without accents: four letters or more, short words matching everything, plus acronyms of two
+    /// or three capitals (OCR, B2, CH), which name a topic as surely as a long word.
     static func words(_ s: String) -> Set<String> {
-        let folded = s.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
-        return Set(folded.split { !$0.isLetter && !$0.isNumber }.map(String.init).filter { $0.count >= 4 })
+        var out = Set<String>()
+        for token in s.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init) {
+            let folded = token.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
+            if token.count >= 4 {
+                out.insert(folded)
+            } else if token.count >= 2, token.contains(where: \.isLetter), token == token.uppercased() {
+                out.insert(folded)
+            }
+        }
+        return out
     }
 }
 

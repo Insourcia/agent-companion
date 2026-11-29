@@ -5,7 +5,7 @@ public enum AgtIdentity {
     public static let bundleID = "app.agentcompanion"
     public static let daemonLabel = "\(bundleID).daemon"
     public static let daemonPlistName = "\(daemonLabel).plist"
-    public static let version = "0.5.6"
+    public static let version = "0.5.7"
 
     /// Keychain services: one per family of secrets, prefixed with the app identifier.
     public static let keychainFamilies = ["espace", "llm", "destinations"]

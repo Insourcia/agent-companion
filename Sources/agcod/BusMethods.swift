@@ -95,6 +95,9 @@ extension Services {
     /// repository, preferably an open one.
     static func resolveThreadSession(_ d: Daemon, _ c: BusConfig, _ thread: String) throws -> String {
         try d.db.read { db in
+            if let handed = try String.fetchOne(db, sql: """
+                SELECT claimed_by FROM bus_threads WHERE bus_id=? AND thread=? AND handed_at IS NOT NULL
+                """, arguments: [c.name, thread]), !handed.isEmpty { return handed }
             let cands = try BusWhere.candidates(db, bus: c.name, identity: c.identity, thread: thread)
             let proven = cands.filter(\.proven)
             if let s = proven.first(where: \.live) ?? proven.first { return s.session }
@@ -190,6 +193,52 @@ extension Services {
             try setSetting(d, BusChannels.settingKey, try JSONValue.from(all))
             return ["session": .string(sid), "channels": .array(all.channels(of: sid, now: now).map { .string($0) })]
         }
+        /// State of a topic a session holds through a channel (`agco bus topic`): in progress, waiting for the
+        /// user's decision, or done (the channel is released).
+        s.register("bus.topic") { p in
+            let now = nowMs()
+            guard let raw = p?["session"]?.stringValue, let channel = p?["channel"]?.stringValue,
+                  let state = p?["state"]?.stringValue else { throw AgtError.invalid(L("session, channel and state expected")) }
+            guard BusChannels.valid(channel) else {
+                throw AgtError.invalid(L(format: "invalid channel %@: letters, digits, . _ - only, and not all", channel))
+            }
+            let sid = (try? d.resolveSession(raw)) ?? raw
+            var all = d.setting(BusChannels.settingKey, as: BusChannels.self) ?? BusChannels()
+            switch state {
+            case "done": all.release(session: sid, channel: channel, now: now)
+            case "waiting": all.setTopic(session: sid, channel: channel, state: .waiting, note: p?["note"]?.stringValue, now: now)
+            case "active": all.setTopic(session: sid, channel: channel, state: .active, note: p?["note"]?.stringValue, now: now)
+            default: throw AgtError.invalid(L(format: "unknown state %@: active, waiting or done", state))
+            }
+            try setSetting(d, BusChannels.settingKey, try JSONValue.from(all))
+            return ["session": .string(sid), "channels": .array(all.channels(of: sid, now: now).map { .string($0) })]
+        }
+        /// Every topic held through a channel, with its session, state and what it waits for (`agco bus topics`).
+        s.register("bus.topics") { _ in
+            let now = nowMs()
+            var all = d.setting(BusChannels.settingKey, as: BusChannels.self) ?? BusChannels()
+            all.prune(now: now)
+            var out: [JSONValue] = []
+            for (sid, e) in all.sessions.sorted(by: { $0.key < $1.key }) {
+                let row = try d.db.read { db in
+                    try Row.fetchOne(db, sql: """
+                        SELECT coalesce(cc_custom_title, cc_ai_title, '') AS title,
+                               EXISTS(SELECT 1 FROM live_processes WHERE session_id=s.id) AS live
+                        FROM sessions s WHERE s.id=?
+                        """, arguments: [sid])
+                }
+                for c in e.channels {
+                    let t = e.topics?[c]
+                    var o: [String: JSONValue] = ["session": .string(sid), "title": .string(row?["title"] ?? ""),
+                                                  "live": .bool(row?["live"] ?? false), "channel": .string(c),
+                                                  "state": .string(t?.state.rawValue ?? "active"),
+                                                  "expires_at": .int(e.updated + BusChannels.ttl)]
+                    if let n = t?.note { o["note"] = .string(n) }
+                    out.append(.object(o))
+                }
+            }
+            return ["topics": .array(out)]
+        }
         s.register("bus.use") { p in
             let name = p?["bus"]?.stringValue ?? ""
             if name.isEmpty {
@@ -225,6 +274,17 @@ extension Services {
         s.register("bus.resolve") { p in
             guard let name = p?["bus"]?.stringValue, let thread = p?["thread"]?.stringValue else { throw AgtError.invalid(L("bus and thread expected")) }
             return ["session": .string(try resolveThreadSession(d, try svc.config(name), thread))]
+        }
+        /// Gives a thread to a session by hand ("Give to…", `agco bus hand`): it follows the thread from now on.
+        s.register("bus.hand") { p in
+            guard let name = p?["bus"]?.stringValue, let thread = p?["thread"]?.stringValue,
+                  let raw = p?["session"]?.stringValue else { throw AgtError.invalid(L("bus, thread and session expected")) }
+            let c = try svc.config(name)
+            let sid = try d.resolveSession(raw)
+            let moved = try d.db.write { try BusDelivery.hand($0, bus: c.name, thread: thread, to: sid) }
+            AgtLog.shared.info("espace : fil #\(thread) confié à la main à \(sid.prefix(8)), \(moved) message(s) déplacé(s)")
+            d.server.notifyChanged(["bus_threads", "room_inbox"])
+            return ["ok": true, "session": .string(sid), "moved": .int(Int64(moved))]
         }
         s.register("bus.go") { p in
             guard let name = p?["bus"]?.stringValue, let thread = p?["thread"]?.stringValue else { throw AgtError.invalid(L("bus and thread expected")) }

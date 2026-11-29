@@ -153,6 +153,16 @@ extension Services {
                                     arguments: [w.session]) == true else { continue }
             who.append(w)
         }
+        // Sessions tuned to a channel whose process is gone: they keep their topic while asleep (`BusElection`).
+        var asleep = Set<String>()
+        for id in tuned.sessions.keys.sorted() where !who.contains(where: { $0.session == id }) {
+            guard !tuned.channels(of: id, now: now).isEmpty,
+                  try Bool.fetchOne(db, sql: "SELECT 1 FROM live_processes WHERE session_id=? LIMIT 1", arguments: [id]) != true,
+                  try Bool.fetchOne(db, sql: "SELECT 1 FROM sessions WHERE id=? AND deleted_at IS NULL", arguments: [id]) == true
+            else { continue }
+            who.append((id, nil))
+            asleep.insert(id)
+        }
         return try who.map { s in
             let row = try Row.fetchOne(db, sql: """
                 SELECT coalesce(cc_custom_title, cc_ai_title, first_prompt, '') AS title, coalesce(last_message_at, 0) AS at,
@@ -165,7 +175,13 @@ extension Services {
             let cwd = s.cwd.flatMap { $0.isEmpty ? nil : $0 } ?? known
             let channels = tuned.channels(of: s.session, now: now)
             return BusElection.Rival(session: s.session, scopes: BusChannels.merge(BusDelivery.scopes(from: cwd), channels),
-                                     channels: channels, about: "\(title) \(cwd ?? "")", lastActive: at)
+                                     channels: channels, about: "\(title) \(cwd ?? "")", lastActive: at,
+                                     asleep: asleep.contains(s.session),
+                                     waiting: channels.reduce(into: [:]) { out, c in
+                                         if let t = tuned.topic(of: s.session, channel: c, now: now), t.state == .waiting {
+                                             out[c] = t.note ?? ""
+                                         }
+                                     })
         }
     }
 

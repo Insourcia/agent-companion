@@ -4,7 +4,7 @@ import GRDB
 /// Database schema (spec §3). Each migration is versioned; the schema version is the number
 /// of known migrations. Never modify a published migration: add a new one.
 public enum AgtSchema {
-    public static let migrationIDs = ["v1-socle", "v2-ingestion", "v3-interface", "v4-moteur", "v5-bus", "v6-destinations", "v7-cache", "v8-comptes", "v9-comptes-vus", "v10-conso", "v11-salles", "v12-budget-salles", "v13-questions", "v14-reponses-bus", "v15-agregats", "v16-performance", "v17-pression", "v18-equipe", "v19-salles-collegues", "v20-attente", "v21-effort", "v22-sous-agents", "v23-taches", "v24-hooks", "v25-remise-bus", "v26-premier-message", "v27-english-values"]
+    public static let migrationIDs = ["v1-socle", "v2-ingestion", "v3-interface", "v4-moteur", "v5-bus", "v6-destinations", "v7-cache", "v8-comptes", "v9-comptes-vus", "v10-conso", "v11-salles", "v12-budget-salles", "v13-questions", "v14-reponses-bus", "v15-agregats", "v16-performance", "v17-pression", "v18-equipe", "v19-salles-collegues", "v20-attente", "v21-effort", "v22-sous-agents", "v23-taches", "v24-hooks", "v25-remise-bus", "v26-premier-message", "v27-english-values", "v28-bus-route", "v29-bus-thread-handed"]
     public static var version: Int { migrationIDs.count }
 
     /// Live state tables, emptied when the daemon starts (recomputed, never taken as ground truth).
@@ -23,7 +23,7 @@ public enum AgtSchema {
     }
 
     /// Subsequent migrations, in order; their identifiers must appear in `migrationIDs`.
-    static let extraMigrations: [(String, String)] = [("v2-ingestion", v2), ("v3-interface", v3), ("v4-moteur", v4), ("v5-bus", v5), ("v6-destinations", v6), ("v7-cache", v7), ("v8-comptes", v8), ("v9-comptes-vus", v9), ("v10-conso", v10), ("v11-salles", v11), ("v12-budget-salles", v12), ("v13-questions", v13), ("v14-reponses-bus", v14), ("v15-agregats", v15), ("v16-performance", v16), ("v17-pression", v17), ("v18-equipe", v18), ("v19-salles-collegues", v19), ("v20-attente", v20), ("v21-effort", v21), ("v22-sous-agents", v22), ("v23-taches", v23), ("v24-hooks", v24), ("v25-remise-bus", v25), ("v26-premier-message", v26), ("v27-english-values", v27)]
+    static let extraMigrations: [(String, String)] = [("v2-ingestion", v2), ("v3-interface", v3), ("v4-moteur", v4), ("v5-bus", v5), ("v6-destinations", v6), ("v7-cache", v7), ("v8-comptes", v8), ("v9-comptes-vus", v9), ("v10-conso", v10), ("v11-salles", v11), ("v12-budget-salles", v12), ("v13-questions", v13), ("v14-reponses-bus", v14), ("v15-agregats", v15), ("v16-performance", v16), ("v17-pression", v17), ("v18-equipe", v18), ("v19-salles-collegues", v19), ("v20-attente", v20), ("v21-effort", v21), ("v22-sous-agents", v22), ("v23-taches", v23), ("v24-hooks", v24), ("v25-remise-bus", v25), ("v26-premier-message", v26), ("v27-english-values", v27), ("v28-bus-route", v28), ("v29-bus-thread-handed", v29)]
 
     /// Covering index for a session's aggregates (`Ingester.updateAggregates`): without it, each end of file
     /// reread all of the session's rows, text included (38,000 messages, about twenty seconds cold,
@@ -152,6 +152,18 @@ public enum AgtSchema {
     /// stay valid. GRDB runs the migration with foreign keys off and checks them before committing.
     /// Not renamed: what other Macs or the team space server read (Codable keys inside the settings JSON, bus
     /// names, room markers), and the JSON keys the model writes (`titre`, `resume`… in the prompt files).
+    /// Why a team-space message reached this session (`BusDelivery.claim`): written above the message in the
+    /// delivered context, so that a session handed a topic knows whether it is its own.
+    static let v28 = """
+    ALTER TABLE room_inbox ADD COLUMN route TEXT;
+    """
+
+    /// A thread the user gave to a session by hand (`agco bus hand`, "Give to…"): that session keeps it, before the
+    /// sessions of this Mac that wrote in it.
+    static let v29 = """
+    ALTER TABLE bus_threads ADD COLUMN handed_at INTEGER;
+    """
+
     static let v27 = #"""
     -- llm_runs: status, task type, trigger, the interrupted marker, and the same values inside the job JSON.
     CREATE TABLE llm_runs_new(

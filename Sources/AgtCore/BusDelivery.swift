@@ -18,6 +18,12 @@ public enum BusDelivery {
     /// picked up a message does not follow the conversation another one is having.
     static func candidates(_ db: Database, bus: String, identity: String, thread: String) throws -> [String] {
         var out: [String] = []
+        // Given by hand: that session first, whoever wrote in the thread.
+        if let handed = try String.fetchOne(db, sql: """
+            SELECT claimed_by FROM bus_threads WHERE bus_id=? AND thread=? AND handed_at IS NOT NULL
+            """, arguments: [bus, thread]), !handed.isEmpty {
+            out.append(handed)
+        }
         let senders = try String.fetchAll(db, sql: """
             SELECT sender FROM bus_messages WHERE bus_id=? AND thread=? GROUP BY sender ORDER BY max(ts) DESC
             """, arguments: [bus, thread])
@@ -35,6 +41,25 @@ public enum BusDelivery {
             out.append(claimed)
         }
         return out
+    }
+
+    /// Gives a thread to `session` by hand: it follows the thread from now on, and the messages not yet delivered to
+    /// the previous holder move to it. Returns the number of messages moved.
+    @discardableResult
+    public static func hand(_ db: Database, bus: String, thread: String, to session: String, now: Int64 = nowMs()) throws -> Int {
+        try db.execute(sql: "INSERT OR IGNORE INTO bus_threads(bus_id, thread) VALUES(?, ?)", arguments: [bus, thread])
+        try db.execute(sql: "UPDATE bus_threads SET claimed_by=?, handed_at=? WHERE bus_id=? AND thread=?",
+                       arguments: [session, now, bus, thread])
+        let room = "\(bus) #\(thread)"
+        try db.execute(sql: """
+            UPDATE OR IGNORE room_inbox SET session_id=?, route=NULL
+            WHERE room_id=? AND source='bus' AND delivered_at IS NULL AND session_id<>?
+            """, arguments: [session, room, session])
+        let moved = db.changesCount
+        // Copies left behind (already in the new holder's queue): delivered nowhere else.
+        try db.execute(sql: "DELETE FROM room_inbox WHERE room_id=? AND source='bus' AND delivered_at IS NULL AND session_id<>?",
+                       arguments: [room, session])
+        return moved
     }
 
     static func live(_ db: Database, _ id: String) throws -> Bool {
@@ -76,7 +101,7 @@ public enum BusDelivery {
             ORDER BY m.ts, m.seq
             """, arguments: [bus, now - window, identity])
         var posted = 0
-        var held: [String: Bool] = [:]
+        var held: [String: Route] = [:]
         for r in rows {
             let sender: String = r["sender"] ?? ""
             let thread: String = r["thread"]
@@ -85,20 +110,42 @@ public enum BusDelivery {
             if try Bool.fetchOne(db, sql: "SELECT 1 FROM room_inbox WHERE session_id=? AND ref=?", arguments: [session, ref]) == true {
                 continue
             }
+            var note: String?
             if (r["recipient"] as String?) != "all" {
-                let mine: Bool
+                let route: Route
                 if let known = held[thread] {
-                    mine = known
+                    route = known
                 } else {
-                    mine = try follows(db, bus: bus, identity: identity, thread: thread, holder: r["claimed_by"], session: session,
-                                       scopes: scopes, scope: r["scope"], cwd: cwd, text: r["text"] ?? "", rivals: rivals)
-                    held[thread] = mine
-                    if mine {
+                    route = try follows(db, bus: bus, identity: identity, thread: thread, holder: r["claimed_by"], session: session,
+                                        scopes: scopes, scope: r["scope"], cwd: cwd, text: r["text"] ?? "", rivals: rivals)
+                    let holder: String?
+                    switch route {
+                    case .mine: holder = session
+                    case .keptFor(let other, _): holder = other
+                    case .notMine: holder = nil
+                    }
+                    if let holder {
                         try db.execute(sql: "UPDATE bus_threads SET claimed_by=? WHERE bus_id=? AND thread=?",
-                                       arguments: [session, bus, thread])
+                                       arguments: [holder, bus, thread])
                     }
                 }
-                guard mine else { continue }
+                switch route {
+                case .notMine:
+                    held[thread] = route
+                    continue
+                case .keptFor(let other, let why):
+                    // The thread's holder sleeps: the message waits in its queue, read when it is resumed.
+                    if try Bool.fetchOne(db, sql: "SELECT 1 FROM room_inbox WHERE session_id=? AND ref=?",
+                                         arguments: [other, ref]) != true {
+                        _ = try RoomInbox.post(db, room: "\(bus) #\(thread)", session: other, author: name(of: sender),
+                                               text: r["text"] ?? "", now: r["ts"] ?? now, source: "bus", ref: ref, route: why)
+                    }
+                    held[thread] = .keptFor(other, nil)
+                    continue
+                case .mine(let why):
+                    note = why
+                    held[thread] = .mine(nil)
+                }
             } else {
                 // A broadcast in a thread a live session of this Mac follows goes to that session only: it is the
                 // conversation's next message, and every other woken session could reply and take the thread over
@@ -107,36 +154,96 @@ public enum BusDelivery {
                    first != session, try live(db, first) { continue }
                 guard let scopes, inScope(r["scope"], scopes) else { continue }
             }
-            _ = try RoomInbox.post(db, room: "\(bus) #\(thread)", session: session,
-                                   author: name(of: sender), text: r["text"] ?? "", now: r["ts"] ?? now, source: "bus", ref: ref)
+            _ = try RoomInbox.post(db, room: "\(bus) #\(thread)", session: session, author: name(of: sender),
+                                   text: r["text"] ?? "", now: r["ts"] ?? now, source: "bus", ref: ref, route: note)
             posted += 1
         }
         return posted
     }
 
-    /// True if `session` receives this thread's messages. The thread comes before the scope:
+    /// Where an addressed message goes, seen from the session asking. `why` is written above the message when the
+    /// session gets a thread it did not follow (`RoomInbox.Pending.route`), once per thread.
+    enum Route: Equatable {
+        case mine(_ why: String?)
+        /// To a sleeping session tuned to the topic, rather than to the one asking.
+        case keptFor(_ session: String, _ why: String?)
+        case notMine
+    }
+
+    /// Where this thread's messages go, seen from `session`. The thread comes before the scope:
     /// 1. the session following the thread (`candidates`, the first one) receives it, whatever its scope;
-    /// 2. if that one is closed, only a session in the same folder takes it over, and the log says so (unknown
+    /// 2. if that one is closed but tuned to a channel and among the `rivals`, its messages wait for it; otherwise
+    ///    only a session in the same folder takes it over, warned that the topic was another session's (unknown
     ///    folder: like a thread nobody follows);
     /// 3. a thread nobody follows keeps the old bus's rule: declared scope, a session that may hold it (`mayHold`),
     ///    and among the `rivals`, the elected one (`BusElection`), otherwise the first session to ask.
     static func follows(_ db: Database, bus: String, identity: String, thread: String, holder: String?, session: String,
                         scopes: Set<String>?, scope: String?, cwd: String?, text: String = "",
-                        rivals: [BusElection.Rival]? = nil) throws -> Bool {
+                        rivals: [BusElection.Rival]? = nil) throws -> Route {
         if let first = try candidates(db, bus: bus, identity: identity, thread: thread).first {
-            if first == session { return true }
-            if try live(db, first) { return false }
+            if first == session { return .mine(nil) }
+            if try live(db, first) { return .notMine }
+            if rivals?.contains(where: { $0.session == first && $0.asleep }) == true { return .keptFor(first, nil) }
             // Unknown folder (session missing from the index): nothing restricts, the unfollowed-thread rule applies.
             if let theirs = try self.cwd(db, first).map({ ($0 as NSString).standardizingPath }) {
-                guard let cwd, (cwd as NSString).standardizingPath == theirs else { return false }
+                guard let cwd, (cwd as NSString).standardizingPath == theirs else { return .notMine }
                 AgtLog.shared.info("espace : fil #\(thread) remis à \(session.prefix(8)) (même dossier), sa session \(first.prefix(8)) est fermée")
-                return true
+                return .mine(L(format: "the session that followed this thread (%@) is closed, the message comes to you because you work in the same folder. Do not take over its topic without the user's agreement.",
+                               try title(db, first)))
             }
         }
+        // Addressed to a session of this Mac by name (`Re #xxxxxxxx` at its opening, `agco bus send --to-session`).
+        if let named = try namedSession(db, text: text) {
+            if named == session { return .mine(L("new thread, addressed to you by name.")) }
+            if try live(db, named) { return .notMine }
+            return .keptFor(named, L("new thread, addressed to you by name, kept while you were asleep."))
+        }
         guard let scopes, inScope(scope, scopes),
-              try mayHold(db, bus: bus, identity: identity, thread: thread, holder: holder, session: session) else { return false }
-        guard let rivals else { return true }
-        return BusElection.elect(rivals, scope: scope, text: text) == session
+              try mayHold(db, bus: bus, identity: identity, thread: thread, holder: holder, session: session) else { return .notMine }
+        guard let rivals else { return .mine(nil) }
+        guard let (elected, reason) = BusElection.election(rivals, scope: scope, text: text) else { return .notMine }
+        var why = routeNote(reason, scope: scope)
+        if case .channel(let c) = reason, let wait = rivals.first(where: { $0.session == elected })?.waiting[c] {
+            why += " " + L(format: "This topic waits for the user's decision (%@): report the message to the user, do not act on it.",
+                           wait.isEmpty ? L("no detail given") : wait)
+        }
+        if elected == session { return .mine(why) }
+        if rivals.contains(where: { $0.session == elected && $0.asleep }) {
+            return .keptFor(elected, L(format: "kept for you while you were asleep: %@", why))
+        }
+        return .notMine
+    }
+
+    nonisolated(unsafe) private static let citation = try! NSRegularExpression(pattern: #"(?:#|\bfil\s+#?)([0-9a-f]{8})\b"#)
+
+    /// Session of this Mac named at the opening of a message (`Re #xxxxxxxx`, `[fil xxxxxxxx]`), like `BusStore.cited`.
+    static func namedSession(_ db: Database, text: String) throws -> String? {
+        let head = String(text.prefix(300)) as NSString
+        for m in citation.matches(in: head as String, range: NSRange(location: 0, length: head.length)) {
+            let tag = head.substring(with: m.range(at: 1))
+            if let id = try String.fetchOne(db, sql: """
+                SELECT id FROM sessions WHERE id LIKE ? || '%' ESCAPE '\\' AND deleted_at IS NULL ORDER BY last_message_at DESC LIMIT 1
+                """, arguments: [likeLiteral(tag)]) { return id }
+        }
+        return nil
+    }
+
+    static func routeNote(_ reason: BusElection.Reason, scope: String?) -> String {
+        switch reason {
+        case .channel(let c): return L(format: "new thread, given to you because you listen to the channel “%@”.", c)
+        case .words(let w):
+            return L(format: "new thread, given to you because your title, folder or channels share these words with it: %@. If the topic belongs to another session, tell the user instead of taking it.",
+                     w.joined(separator: ", "))
+        case .scopeOnly:
+            return L(format: "new thread, given to you only because your repository is in its scope (%@), with no word in common. If the topic belongs to another session, tell the user instead of taking it.",
+                     scope ?? "")
+        }
+    }
+
+    /// Title of a session for a routing note, its identifier when it has none.
+    static func title(_ db: Database, _ id: String) throws -> String {
+        let t = try String.fetchOne(db, sql: "SELECT coalesce(cc_custom_title, cc_ai_title) FROM sessions WHERE id=?", arguments: [id])
+        return t.map { "“\($0)”, \(id.prefix(8))" } ?? String(id.prefix(8))
     }
 
     /// True if `session` can hold this thread: it is its own, or nobody's, or a closed session's, with no reply from this

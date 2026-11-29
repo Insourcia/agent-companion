@@ -119,6 +119,10 @@ struct BusView: View {
     @EnvironmentObject var model: AppModel
     @State private var threads: [BusThreadRow] = []
     @State private var confirmTeam: String?
+    /// Topics a session holds and that wait for the user's decision (`agco bus topic --waiting`).
+    @State private var waiting: [WaitingTopic] = []
+
+    struct WaitingTopic: Identifiable, Equatable { var id: String { "\(session)/\(channel)" }; var session: String; var title: String; var channel: String; var note: String }
 
     var active: [BusInfo] { model.busInfos.filter(\.enabled) }
     var current: BusInfo? { active.first { $0.bus == model.busSelected } }
@@ -130,6 +134,7 @@ struct BusView: View {
             } else {
                 header
                 Rectangle().fill(theme.line).frame(height: 1)
+                if !waiting.isEmpty { waitingBanner; Rectangle().fill(theme.line).frame(height: 1) }
                 HSplitView {
                     threadList.frame(minWidth: 320, idealWidth: 420)
                     Group {
@@ -163,6 +168,19 @@ struct BusView: View {
         } message: {
             Text("The daemon follows the stream with its own ephemeral consumer, never the team's, and only keeps what is addressed to you, what you send and broadcasts. Sending goes through agent-bus-say.sh.")
         }
+    }
+
+    /// Decisions the sessions wait for: what they hold, so that nobody takes them for work to do.
+    var waitingBanner: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Label("Waiting for your decision", systemImage: "hourglass").font(Typo.secondary).foregroundStyle(theme.text)
+            ForEach(waiting) { w in
+                Text("\(w.channel) · \(w.title.isEmpty ? String(w.session.prefix(8)) : w.title)" + (w.note.isEmpty ? "" : " · \(w.note)"))
+                    .font(Typo.secondary).foregroundStyle(theme.muted).lineLimit(2).textSelection(.enabled)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 12).padding(.vertical, 8)
     }
 
     // MARK: Empty state (UX document §5)
@@ -263,6 +281,23 @@ struct BusView: View {
     func load() {
         guard let db = model.openDB(), let bus = model.busSelected else { threads = []; return }
         Task {
+            let found: [WaitingTopic] = (try? await db.read { db -> [WaitingTopic] in
+                guard let raw = try String.fetchOne(db, sql: "SELECT value FROM settings WHERE key=?", arguments: [BusChannels.settingKey]),
+                      let tuned = try? JSONDecoder().decode(BusChannels.self, from: Data(raw.utf8)) else { return [] }
+                let now = nowMs()
+                var out: [WaitingTopic] = []
+                for (sid, e) in tuned.sessions.sorted(by: { $0.key < $1.key }) where now - e.updated < BusChannels.ttl {
+                    for (c, t) in (e.topics ?? [:]).sorted(by: { $0.key < $1.key }) where t.state == .waiting && e.channels.contains(c) {
+                        let title = try String.fetchOne(db, sql: "SELECT coalesce(cc_custom_title, cc_ai_title, '') FROM sessions WHERE id=?",
+                                                        arguments: [sid]) ?? ""
+                        out.append(WaitingTopic(session: sid, title: title, channel: c, note: t.note ?? ""))
+                    }
+                }
+                return out
+            }) ?? []
+            if found != waiting { waiting = found }
+        }
+        Task {
             let rows: [Row] = (try? await db.read { db in
                 try Row.fetchAll(db, sql: """
                     SELECT bus_id, thread, subject, remote, kind, claimed_by, updated_at, unread,
@@ -351,11 +386,22 @@ struct BusThreadDetail: View {
                         Text("Written by your session \(tag) to \(thread.remote) · no reply yet")
                             .font(Typo.secondary).foregroundStyle(theme.muted)
                     } else {
-                        Text(L(format: "Thread #%@ · with %@", thread.thread, thread.remote) + (thread.claimedBy.map { L(format: " · claimed by %@", String($0.prefix(8))) } ?? ""))
+                        Text(L(format: "Thread #%@ · with %@", thread.thread, thread.remote) + (thread.claimedBy.map { id in L(format: " · claimed by %@", holderName(id)) } ?? ""))
                             .font(Typo.secondary).foregroundStyle(theme.muted)
                     }
                 }
                 Spacer()
+                Menu("Give to…") {
+                    ForEach(model.sessions.filter { $0.pid != nil && $0.id != thread.claimedBy }.prefix(30)) { s in
+                        Button(s.title.isEmpty ? String(s.id.prefix(8)) : s.title) {
+                            Task { await model.act("bus.hand", ["bus": .string(thread.bus), "thread": .string(thread.thread),
+                                                                "session": .string(s.id)]) }
+                        }
+                    }
+                }
+                .help("This session follows the thread from now on and receives its messages not yet delivered.")
+                .disabled(!model.daemonConnected)
+                .fixedSize()
                 Button("Go to session") { model.busGo(bus: thread.bus, thread: thread.thread) }
                     .disabled(!model.daemonConnected)
                 Button("Mark as read") { Task { await model.act("bus.read", ["bus": .string(thread.bus), "thread": .string(thread.thread)]) } }
@@ -379,6 +425,12 @@ struct BusThreadDetail: View {
         .onAppear(perform: load)
         .onChange(of: thread) { _, _ in load() }
         .onChange(of: model.lastDataAt) { _, _ in load() }
+    }
+
+    /// Title of the session that holds the thread, its identifier when it is not in the list.
+    func holderName(_ id: String) -> String {
+        guard let s = model.sessions.first(where: { $0.id == id }), !s.title.isEmpty else { return String(id.prefix(8)) }
+        return "\(s.title) (\(id.prefix(8)))"
     }
 
     var composer: some View {
