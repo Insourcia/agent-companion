@@ -239,7 +239,10 @@ import Testing
             return try pool.write { try BusStore.insert($0, bus: c, stream: "AGENTS", seq: seq, subject: nil, ts: ts, env: e) }
         }
         #expect(BusStore.cited("↩ victor#83c191b1 « texte »") == ["83c191b1"])
-        #expect(BusStore.cited("[fil 31a79d86] d'accord, voir aussi #db9830fe") == ["31a79d86", "db9830fe"])
+        #expect(BusStore.cited("[fil 31a79d86] d'accord, voir aussi #db9830fe") == ["31a79d86"], "further on, a mention")
+        #expect(BusStore.cited("Re #30a5b17c [info] ton message (« Re #663a9a84 test »)") == ["30a5b17c"])
+        #expect(BusStore.cited("[info] Re #30a5b17c, #cafe0001 : vu") == ["30a5b17c", "cafe0001"])
+        #expect(BusStore.cited("Retour sur #663a9a84") == [])
         #expect(BusStore.cited("commit #25536b5fe, ticket #1234, file d'attente") == [])
         #expect(try put(1, 1000, "2026-11-24 bob@app#aaaa1111>alice: demande A") == "aaaa1111")
         #expect(try put(2, 2000, "2026-11-24 carol@app#cccc3333>alice: demande de Carol") == "cccc3333")
@@ -256,6 +259,24 @@ import Testing
         // Citing nothing known: the thread of the session that wrote.
         #expect(try put(8, 7000, "2026-11-24 bob@app#dddd4444>alice: Re #99999999 autre chose") == "dddd4444")
         #expect(try threads(pool) == ["aaaa1111": [1, 3, 4, 7], "cccc3333": [2], "feed0002bob": [5, 6], "dddd4444": [8]])
+    }
+
+    /// A reply that cites, at its opening, a session with no thread here and then talks about other threads stays in
+    /// the thread of the session that sent it (seen on 2026-11-29: filed in the Crawler thread it only mentioned).
+    @Test func threadsMentionedFurtherOnDoNotFileAReply() throws {
+        let dir = tempDir()
+        let pool = try AgtDatabase.openWriter(paths: AgtPaths(supportDir: dir.appendingPathComponent("db")))
+        let c = bus(dir)
+        func put(_ seq: Int64, _ ts: Int64, _ text: String) throws -> String? {
+            let e = try #require(BusEnvelope.parse(text))
+            return try pool.write { try BusStore.insert($0, bus: c, stream: "AGENTS", seq: seq, subject: nil, ts: ts, env: e) }
+        }
+        #expect(try put(1, 1000, "2026-11-29 bob@data#663a9a84>alice [data]: crawler : besoin d'un dossier") == "663a9a84")
+        #expect(try put(2, 2000, "2026-11-29 bob@app#5f08f037>alice: test de réveil") == "5f08f037")
+        #expect(try put(3, 3000, "2026-11-29 bob@app#5f08f037>alice: Re #30a5b17c la vue Bus : #663a9a84 affiche just now") == "5f08f037")
+        #expect(try put(4, 4000, "2026-11-29 bob@app#5f08f037>alice: Re #30a5b17c [info] ton message (« Re #663a9a84 test ») est rangé") == "5f08f037")
+        #expect(try put(5, 5000, "2026-11-29 bob@app#5f08f037>alice: Re #663a9a84 suite du crawler") == "663a9a84")
+        #expect(try threads(pool) == ["663a9a84": [1, 5], "5f08f037": [2, 3, 4]])
     }
 
     /// A topic named at the start of a message is followed from one session to another.

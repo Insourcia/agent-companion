@@ -127,16 +127,11 @@ public enum BusStore {
 
     // MARK: What the text says about its thread
 
-    nonisolated(unsafe) private static let citation = try! NSRegularExpression(pattern: #"(?:#|\bfil\s+#?)([0-9a-f]{8})\b"#)
     nonisolated(unsafe) private static let subject = try! NSRegularExpression(pattern: #"^\s*\[([a-z0-9]+(?:[-_.][a-z0-9]+)+)\]"#)
     nonisolated(unsafe) private static let reference = try! NSRegularExpression(pattern: #"!([0-9]{2,6})\b"#)
 
-    /// Sessions cited at the opening of a text: `Re #xxxxxxxx`, `↩ nom#xxxxxxxx`, `[fil xxxxxxxx]`. That is how
-    /// agents say what they are replying to, since the format has no field for it.
-    public static func cited(_ text: String) -> [String] {
-        let head = String(text.prefix(300)) as NSString
-        return citation.matches(in: head as String, range: NSRange(location: 0, length: head.length)).map { head.substring(with: $0.range(at: 1)) }
-    }
+    /// Sessions cited at the opening of a text (`BusThreads.openingCitations`).
+    public static func cited(_ text: String) -> [String] { BusThreads.openingCitations(text) }
 
     /// Subject named at the head of a text (`[landing-hero] …`): how agents follow a subject from one session
     /// to another. A one-word tag (`[data]`, `[landing]`, `[info]`, `[urgent]`) gives the domain or the

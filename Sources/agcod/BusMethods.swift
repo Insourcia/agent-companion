@@ -282,7 +282,7 @@ extension Services {
             let c = try svc.config(name)
             let sid = try d.resolveSession(raw)
             let moved = try d.db.write { try BusDelivery.hand($0, bus: c.name, thread: thread, to: sid) }
-            AgtLog.shared.info("espace : fil #\(thread) confié à la main à \(sid.prefix(8)), \(moved) message(s) déplacé(s)")
+            AgtLog.shared.info("space: thread #\(thread) handed to \(sid.prefix(8)), \(moved) undelivered message(s) moved, the others reach it on its next turn")
             d.server.notifyChanged(["bus_threads", "room_inbox"])
             return ["ok": true, "session": .string(sid), "moved": .int(Int64(moved))]
         }

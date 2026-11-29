@@ -3,6 +3,22 @@ import Foundation
 /// Names of bus threads that are not those of a peer's session. In AgtCore because the daemon
 /// creates them and the app names them on screen.
 public enum BusThreads {
+    nonisolated(unsafe) private static let opening = try! NSRegularExpression(
+        pattern: #"^\s*(?:(?:re\b\s*:?|↩|[,/]|\[fil\s+#?[0-9a-f]{8}\]|[\w.@-]*#[0-9a-f]{8}\b|\[[^\]\s]{1,24}\])\s*)+"#,
+        options: [.caseInsensitive])
+    nonisolated(unsafe) private static let citation = try! NSRegularExpression(pattern: #"(?:#|\bfil\s+#?)([0-9a-f]{8})\b"#)
+
+    /// Sessions a text cites at its very opening, the way agents say what they reply to since the format has no
+    /// field for it: `Re #xxxxxxxx`, `↩ name#xxxxxxxx`, `[fil xxxxxxxx]`, possibly with a tag such as `[info]`.
+    /// A citation further on is a mention, not an anchor (seen on 2026-11-29: a reply opening with
+    /// `Re #30a5b17c` that went on to discuss threads #b430d337 and #663a9a84 was filed in #663a9a84).
+    public static func openingCitations(_ text: String) -> [String] {
+        let full = text as NSString
+        guard let m = opening.firstMatch(in: text, range: NSRange(location: 0, length: min(full.length, 300))) else { return [] }
+        let head = full.substring(with: m.range) as NSString
+        return citation.matches(in: head as String, range: NSRange(location: 0, length: head.length)).map { head.substring(with: $0.range(at: 1)) }
+    }
+
     /// Thread of a session on this machine writing to a peer it holds no thread with: its own
     /// tag followed by the peer's name, in letters and digits (a thread name is also a file name
     /// for the scripts). The tag alone is already the thread of its broadcasts to everyone.

@@ -225,13 +225,9 @@ public enum BusDelivery {
         return .notMine
     }
 
-    nonisolated(unsafe) private static let citation = try! NSRegularExpression(pattern: #"(?:#|\bfil\s+#?)([0-9a-f]{8})\b"#)
-
-    /// Session of this Mac named at the opening of a message (`Re #xxxxxxxx`, `[fil xxxxxxxx]`), like `BusStore.cited`.
+    /// Session of this Mac named at the opening of a message (`Re #xxxxxxxx`, `[fil xxxxxxxx]`, `BusThreads.openingCitations`).
     static func namedSession(_ db: Database, text: String) throws -> String? {
-        let head = String(text.prefix(300)) as NSString
-        for m in citation.matches(in: head as String, range: NSRange(location: 0, length: head.length)) {
-            let tag = head.substring(with: m.range(at: 1))
+        for tag in BusThreads.openingCitations(text) {
             if let id = try String.fetchOne(db, sql: """
                 SELECT id FROM sessions WHERE id LIKE ? || '%' ESCAPE '\\' AND deleted_at IS NULL ORDER BY last_message_at DESC LIMIT 1
                 """, arguments: [likeLiteral(tag)]) { return id }
