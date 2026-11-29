@@ -347,7 +347,11 @@ struct BusThreadCell: View {
                         Text("#\(t.thread)").font(Typo.monoSmall).foregroundStyle(theme.muted)
                     }
                     Spacer()
-                    Text(Format.ago(t.updatedAt)).font(Typo.monoSmall).foregroundStyle(theme.muted)
+                    // Relative times ("just now", "12 min ago") are redrawn every minute: drawn once, a thread kept
+                    // saying "just now" long after its last message.
+                    TimelineView(.everyMinute) { _ in
+                        Text(Format.ago(t.updatedAt)).font(Typo.monoSmall).foregroundStyle(theme.muted)
+                    }
                 }
                 Text(t.subject).font(Typo.secondary.weight(t.unread > 0 ? .semibold : .regular)).foregroundStyle(theme.text).lineLimit(2)
                 Text(L(format: "%@ · %lld message%@", kindLabel, t.count, t.count > 1 ? "s" : "") + (t.unread == 1 ? L(" · 1 unread") : t.unread > 1 ? L(format: " · %lld unread", t.unread) : ""))
@@ -572,7 +576,9 @@ struct BusMessageCard: View {
                     if let s = m.scope { Text("[\(s)]").font(Typo.monoSmall).foregroundStyle(theme.muted) }
                     Spacer()
                     Text(m.stream.hasSuffix(".log") ? "\(m.stream):\(m.seq)" : "seq \(m.seq)").font(Typo.monoSmall).foregroundStyle(theme.muted)
-                    Text(Format.ago(m.ts)).font(Typo.monoSmall).foregroundStyle(theme.muted)
+                    TimelineView(.everyMinute) { _ in
+                        Text(Format.ago(m.ts)).font(Typo.monoSmall).foregroundStyle(theme.muted)
+                    }
                 }
                 Text(m.text).font(Typo.body).foregroundStyle(theme.text).textSelection(.enabled).fixedSize(horizontal: false, vertical: true)
             }
