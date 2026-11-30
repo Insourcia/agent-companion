@@ -143,8 +143,9 @@ extension Services {
         }
     }
 
-    /// The sessions that can take a new message now: `me`, and the idle sessions whose watch is running and whose
-    /// process is alive. For each, its scopes, channels, title and folder (`BusElection.Rival`).
+    /// The sessions that can take a new message now: `me`, the idle sessions whose watch is running and whose
+    /// process is alive, and the sessions tuned to a channel (asleep or busy, on their channel only). For each, its
+    /// scopes, channels, title and folder (`BusElection.Rival`).
     static func busRivals(_ db: Database, me: (session: String, cwd: String?), tuned: BusChannels,
                           now: Int64) throws -> [BusElection.Rival] {
         var who = [me]
@@ -153,15 +154,19 @@ extension Services {
                                     arguments: [w.session]) == true else { continue }
             who.append(w)
         }
-        // Sessions tuned to a channel whose process is gone: they keep their topic while asleep (`BusElection`).
-        var asleep = Set<String>()
+        // Sessions tuned to a channel and not watching: they keep their topic while asleep (process gone) or busy with a
+        // turn (`BusElection`). Left out, a busy session lost its channel's messages to whichever session was idle.
+        var asleep = Set<String>(), busy = Set<String>()
         for id in tuned.sessions.keys.sorted() where !who.contains(where: { $0.session == id }) {
             guard !tuned.channels(of: id, now: now).isEmpty,
-                  try Bool.fetchOne(db, sql: "SELECT 1 FROM live_processes WHERE session_id=? LIMIT 1", arguments: [id]) != true,
                   try Bool.fetchOne(db, sql: "SELECT 1 FROM sessions WHERE id=? AND deleted_at IS NULL", arguments: [id]) == true
             else { continue }
             who.append((id, nil))
-            asleep.insert(id)
+            if try Bool.fetchOne(db, sql: "SELECT 1 FROM live_processes WHERE session_id=? LIMIT 1", arguments: [id]) == true {
+                busy.insert(id)
+            } else {
+                asleep.insert(id)
+            }
         }
         return try who.map { s in
             let row = try Row.fetchOne(db, sql: """
@@ -181,7 +186,8 @@ extension Services {
                                          if let t = tuned.topic(of: s.session, channel: c, now: now), t.state == .waiting {
                                              out[c] = t.note ?? ""
                                          }
-                                     })
+                                     },
+                                     busy: busy.contains(s.session))
         }
     }
 

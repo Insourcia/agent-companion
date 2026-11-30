@@ -175,36 +175,72 @@ struct BusStatusCommand: ParsableCommand {
 }
 
 struct BusThreadsCommand: ParsableCommand {
-    static let configuration = CommandConfiguration(commandName: "threads", abstract: L("Threads, newest first."))
+    static let configuration = CommandConfiguration(commandName: "threads", abstract: L("Threads, newest first."),
+        discussion: L("""
+        From a Claude Code session, only the threads this session takes part in: the others belong to other sessions, \
+        which handle them. --all shows every thread of this Mac.
+        """))
     @Option(name: .long, help: "Bus.") var bus: String?
     @Flag(name: .long, help: ArgumentHelp(L("Unread threads only."))) var unread = false
+    @Flag(name: .long, help: ArgumentHelp(L("Every thread of this Mac, including those other sessions follow."))) var all = false
     @Option(name: .long, help: ArgumentHelp(L("Number of threads."))) var limit = 30
     @OptionGroup var opts: JSONOption
     func run() throws {
         let db = openReadOnly()
+        let me = all ? nil : currentSessionID(db)
+        let identities = me == nil ? [:] : busIdentities()
         let rows = try db.read { db in
             try Row.fetchAll(db, sql: """
                 SELECT bus_id, thread, subject, remote, kind, claimed_by, updated_at, unread, last_seq,
                   (SELECT count(*) FROM bus_messages m WHERE m.bus_id=t.bus_id AND m.thread=t.thread) AS n
                 FROM bus_threads t WHERE (?1 IS NULL OR bus_id=?1) AND (?2 = 0 OR unread > 0)
                 ORDER BY updated_at DESC LIMIT ?3
-                """, arguments: [bus, unread ? 1 : 0, limit])
+                """, arguments: [bus, unread ? 1 : 0, me == nil ? limit : 500])
         }
-        let items: [JSONValue] = rows.map { r in
-            ["bus": .string(r["bus_id"]), "thread": .string(r["thread"]), "subject": .string(r["subject"] ?? ""),
-             "remote": .string(r["remote"] ?? ""), "kind": .string(r["kind"] ?? ""), "claimed_by": (r["claimed_by"] as String?).map { .string($0) } ?? .null,
-             "updated_at": .int(r["updated_at"] ?? 0), "unread": .int(r["unread"] ?? 0), "messages": .int(r["n"] ?? 0)]
+        var items: [JSONValue] = []
+        var others = 0, free = 0
+        try db.read { db in
+            for r in rows {
+                let parts = try BusDelivery.participants(db, bus: r["bus_id"], identity: identities[r["bus_id"] as String] ?? "",
+                                                         thread: r["thread"])
+                if let me, !parts.contains(where: { me.hasPrefix($0) || $0.hasPrefix(me) }) {
+                    if parts.isEmpty { free += 1 } else { others += 1 }
+                    continue
+                }
+                guard items.count < limit else { continue }
+                items.append(["bus": .string(r["bus_id"]), "thread": .string(r["thread"]), "subject": .string(r["subject"] ?? ""),
+                              "remote": .string(r["remote"] ?? ""), "kind": .string(r["kind"] ?? ""),
+                              "claimed_by": (r["claimed_by"] as String?).map { .string($0) } ?? .null,
+                              "participants": .array(parts.map { .string($0) }),
+                              "updated_at": .int(r["updated_at"] ?? 0), "unread": .int(r["unread"] ?? 0), "messages": .int(r["n"] ?? 0)])
+            }
         }
         if opts.json { printJSON(.array(items)); return }
-        if items.isEmpty { print(L("No threads.")); return }
+        if items.isEmpty { print(me == nil ? L("No threads.") : L("No thread for this session.")) }
         for i in items {
             let u = i["unread"]?.intValue ?? 0
             let when = formatAgo(i["updated_at"]?.intValue ?? 0)
+            let parts = (i["participants"]?.arrayValue ?? []).compactMap(\.stringValue).map { String($0.prefix(8)) }
             print("\(u > 0 ? "●" : " ") #\(i["thread"]?.stringValue ?? "")  \(i["remote"]?.stringValue ?? "")  \(i["kind"]?.stringValue ?? "")  \(when)  \(i["messages"]?.intValue ?? 0) msg"
-                  + (u > 1 ? L(format: ", %lld unread", u) : u == 1 ? L(", 1 unread") : "") + (i["claimed_by"]?.stringValue.map { "  ↳ \($0.prefix(8))" } ?? ""))
+                  + (u > 1 ? L(format: ", %lld unread", u) : u == 1 ? L(", 1 unread") : "") + (parts.isEmpty ? "" : "  ↳ " + parts.joined(separator: " + ")))
             print("    \(i["subject"]?.stringValue ?? "")")
         }
+        if me != nil, others + free > 0 {
+            print(L(format: "\n%lld other thread(s) followed by other sessions, %lld followed by none: agco bus threads --all. Do not handle them from this session: tell the user which session follows them.",
+                    others, free))
+        }
     }
+}
+
+/// This Mac's identity on each active bus (bus → identity), empty when the daemon does not answer: the threads a
+/// session wrote in are then recognized by their claim and their deliveries only.
+func busIdentities() -> [String: String] {
+    guard let r = try? AgtClient().call("bus.status", nil, timeout: 10) else { return [:] }
+    var out: [String: String] = [:]
+    for b in r["buses"]?.arrayValue ?? [] {
+        if let name = b["bus"]?.stringValue, let id = b["identity"]?.stringValue, !id.isEmpty { out[name] = id }
+    }
+    return out
 }
 
 /// Bus connection state sent by the daemon (`connecte`, `injoignable`, `arrete`), in words.
@@ -266,6 +302,17 @@ struct BusShowCommand: ParsableCommand {
             ["bus": .string(r["bus_id"]), "stream": .string(r["stream"]), "seq": .int(r["seq"]), "sender": .string(r["sender"] ?? ""),
              "recipient": .string(r["recipient"] ?? ""), "scope": (r["scope"] as String?).map { .string($0) } ?? .null,
              "kind": .string(r["kind"] ?? ""), "ts": .int(r["ts"] ?? 0), "text": .string(r["text"] ?? "")]
+        }
+        // Read from a session that does not take part in the thread: say whose it is, before the session acts on it.
+        if let me = currentSessionID(db), let busID = rows.first?["bus_id"] as String? {
+            let identity = busIdentities()[busID] ?? ""
+            if let other = try db.read({ try BusDelivery.followedElsewhere($0, bus: busID, identity: identity, thread: t, session: me) }) {
+                let title = try db.read { try String.fetchOne($0, sql: "SELECT coalesce(cc_custom_title, cc_ai_title) FROM sessions WHERE id=?", arguments: [other]) }
+                let who = title.map { "“\($0)”, \(other.prefix(8))" } ?? String(other.prefix(8))
+                let warning = L(format: "[agco] Thread #%@ is followed by session %@, not this one: read it, but do not reply or act on it from here. Tell the user it belongs to that session (agco bus go #%@).",
+                                t, who, t)
+                if opts.json { FileHandle.standardError.write(Data((warning + "\n").utf8)) } else { print(warning + "\n") }
+            }
         }
         if opts.json { printJSON(.array(items)); return }
         for i in items {
@@ -341,6 +388,7 @@ struct BusSendCommand: ParsableCommand {
         Without --scope, the message takes the first scope the repository declares (.agent-bus-scope): --scope all for everyone.
         --info marks a message that calls for no reply: it is delivered on the next turn, it never wakes a session.
         --to-session names the recipient's session (the 8 characters after # in its label, name@repo#xxxxxxxx): the message opens with "Re #xxxxxxxx", which every version files into that session's thread, and goes to that session on a Mac at 0.5.7 or later.
+        A reply in a thread another open session of this Mac follows is refused: it would take the thread from that session. Reply from it (agco bus go), send on its behalf (--session), or take the thread over (--take).
         """))
     @Argument(help: ArgumentHelp(L("Recipient (name, or all)."))) var to: String
     @Argument(help: "Message.") var text: String = ""
@@ -351,6 +399,7 @@ struct BusSendCommand: ParsableCommand {
     @Option(name: .long, help: ArgumentHelp(L("File to drop (agent-bus-file.sh put)."))) var file: String?
     @Flag(name: .long, help: ArgumentHelp(L("Calls for no reply: does not wake the recipient."))) var info = false
     @Option(name: .customLong("to-session"), help: ArgumentHelp(L("Recipient's session: the 8 characters after # in its label."))) var toSession: String?
+    @Flag(name: .long, help: ArgumentHelp(L("Reply in the thread even though another session follows it: the thread comes to this session."))) var take = false
     @OptionGroup var opts: JSONOption
     func run() throws {
         var text = self.text
@@ -364,6 +413,7 @@ struct BusSendCommand: ParsableCommand {
         var p: [String: JSONValue] = ["bus": .string(defaultBus(bus)), "to": .string(to), "text": .string(text),
                                       "cwd": .string(FileManager.default.currentDirectoryPath)]
         if info { p["info"] = .bool(true) }
+        if take { p["take"] = .bool(true) }
         if let scope { p["scope"] = .string(scope) }
         if let thread { p["thread"] = .string(thread.hasPrefix("#") ? String(thread.dropFirst()) : thread) }
         if let session { p["session"] = .string(session) }

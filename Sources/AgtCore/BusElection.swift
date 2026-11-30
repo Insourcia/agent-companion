@@ -23,11 +23,14 @@ public enum BusElection {
         public var asleep: Bool
         /// Channels whose topic waits for the user's decision, with what it waits for (`agco bus topic --waiting`).
         public var waiting: [String: String]
+        /// Live session tuned to a channel, busy with a turn (its watch is not running): it holds its topic too, and
+        /// takes the message on its next turn or through its watch. Like an asleep one, it only competes on a channel.
+        public var busy: Bool
 
         public init(session: String, scopes: Set<String>?, channels: [String] = [], about: String = "", lastActive: Int64 = 0,
-                    asleep: Bool = false, waiting: [String: String] = [:]) {
+                    asleep: Bool = false, waiting: [String: String] = [:], busy: Bool = false) {
             self.session = session; self.scopes = scopes; self.channels = channels; self.about = about
-            self.lastActive = lastActive; self.asleep = asleep; self.waiting = waiting
+            self.lastActive = lastActive; self.asleep = asleep; self.waiting = waiting; self.busy = busy
         }
     }
 
@@ -54,7 +57,7 @@ public enum BusElection {
         let ranked = rivals.compactMap { r -> (Rival, Int, [String], String?)? in
             guard let scopes = r.scopes, BusDelivery.inScope(scope, scopes) else { return nil }
             let channel = r.channels.first { $0 == scope } ?? r.channels.first { !channelWords($0).isDisjoint(with: words) }
-            if r.asleep, channel == nil { return nil }
+            if r.asleep || r.busy, channel == nil { return nil }
             let topics = r.channels.reduce(self.words(r.about)) { $0.union(channelWords($1)) }
             let shared = topics.intersection(words).sorted()
             return (r, channel == nil ? 0 : 1, shared, channel)
@@ -71,6 +74,18 @@ public enum BusElection {
         let broad = scope == nil || scope == "" || scope == "all"
         return broad ? nil : (best.0.session, .scopeOnly)
     }
+
+    /// Grammar words of four letters or more, French and English, folded like `words`: they say nothing of a topic,
+    /// and one shared "pour" outweighed "PMTiles" when telling two parts of a thread apart (`BusDelivery.topicRoute`).
+    static let stopwords: Set<String> = [
+        "pour", "dans", "avec", "sans", "sous", "mais", "donc", "comme", "plus", "moins", "tout", "tous", "toute", "toutes",
+        "cette", "elle", "elles", "nous", "vous", "leur", "leurs", "sont", "etait", "etre", "fait", "faire", "peut", "alors",
+        "aussi", "encore", "deja", "bien", "tres", "quand", "quoi", "dont", "entre", "apres", "avant", "chez", "ceux", "celle",
+        "celui", "ainsi", "meme", "autre", "autres", "avoir", "suis", "sera", "seront", "faut", "voici", "voila", "salut",
+        "merci", "bonjour", "question", "this", "that", "with", "from", "have", "been", "were", "what", "when", "which",
+        "will", "would", "there", "their", "they", "them", "then", "than", "also", "just", "only", "into", "about", "your",
+        "here", "some", "more", "does", "done", "like", "thanks",
+    ]
 
     /// Words of a channel name (`cadence-inpi`, `ocr`): chosen on purpose to name a topic, so short ones count too.
     static func channelWords(_ channel: String) -> Set<String> {

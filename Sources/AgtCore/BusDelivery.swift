@@ -118,6 +118,32 @@ public enum BusDelivery {
             }
             var note: String?
             if (r["recipient"] as String?) != "all" {
+                // An addressed message goes to one session: once delivered, or waiting in an open session's queue, the
+                // others leave it without routing it again. Routed again at every watch's poll, one message rewrote the
+                // same log line 80 times a minute for 6 hours and kept the database busy (2026-11-30). A message waiting
+                // for a closed session stays open to the session that takes the thread over.
+                if try Bool.fetchOne(db, sql: """
+                    SELECT 1 FROM room_inbox i WHERE i.ref=? AND (i.delivered_at IS NOT NULL
+                        OR EXISTS(SELECT 1 FROM live_processes l WHERE l.session_id=i.session_id)) LIMIT 1
+                    """, arguments: [ref]) == true {
+                    continue
+                }
+                // Another topic inside a followed thread: this message only goes elsewhere, the thread's holder is unchanged.
+                if let part = try topicRoute(db, bus: bus, identity: identity, thread: thread, text: r["text"] ?? "",
+                                             rivals: rivals, now: now) {
+                    if part.session != session {
+                        if part.queue, try Bool.fetchOne(db, sql: "SELECT 1 FROM room_inbox WHERE session_id=? AND ref=?",
+                                                         arguments: [part.session, ref]) != true {
+                            _ = try RoomInbox.post(db, room: "\(bus) #\(thread)", session: part.session, author: name(of: sender),
+                                                   text: r["text"] ?? "", now: r["ts"] ?? now, source: "bus", ref: ref, route: part.why)
+                        }
+                        continue
+                    }
+                    _ = try RoomInbox.post(db, room: "\(bus) #\(thread)", session: session, author: name(of: sender),
+                                           text: r["text"] ?? "", now: r["ts"] ?? now, source: "bus", ref: ref, route: part.why)
+                    posted += 1
+                    continue
+                }
                 let route: Route
                 if let known = held[thread] {
                     route = known
@@ -165,6 +191,117 @@ public enum BusDelivery {
             posted += 1
         }
         return posted
+    }
+
+    /// Sessions of this Mac taking part in a thread: those following it (`candidates`, in that order), then those it
+    /// delivered an addressed message to, most recent first. After a thread was given by hand, only what came after
+    /// counts.
+    public static func participants(_ db: Database, bus: String, identity: String, thread: String) throws -> [String] {
+        var out = try candidates(db, bus: bus, identity: identity, thread: thread)
+        let since = try Int64.fetchOne(db, sql: "SELECT handed_at FROM bus_threads WHERE bus_id=? AND thread=?",
+                                       arguments: [bus, thread]) ?? 0
+        for s in try String.fetchAll(db, sql: """
+            SELECT i.session_id FROM room_inbox i
+            JOIN bus_messages m ON i.ref = m.bus_id || '/' || m.stream || '/' || m.seq
+            WHERE i.room_id=? AND i.source='bus' AND m.recipient != 'all' AND i.created_at >= ?
+            GROUP BY i.session_id ORDER BY max(i.created_at) DESC
+            """, arguments: ["\(bus) #\(thread)", since]) where !out.contains(s) {
+            out.append(s)
+        }
+        return out
+    }
+
+    /// Another open session of this Mac takes part in the thread, while `session` does not: replying or acting from
+    /// `session` would take the thread from it. nil when `session` takes part, or when no participant is open (a
+    /// session that changed identifier after `/clear` keeps its process, so its old identifier is never "open").
+    public static func followedElsewhere(_ db: Database, bus: String, identity: String, thread: String,
+                                         session: String) throws -> String? {
+        let parts = try participants(db, bus: bus, identity: identity, thread: thread)
+        if parts.contains(where: { $0 == session || session.hasPrefix($0) || $0.hasPrefix(session) }) { return nil }
+        return try parts.first { try live(db, $0) }
+    }
+
+    /// Words of a thread on the side of one session: the addressed messages delivered to it, the ones it sent, its title.
+    static func threadWords(_ db: Database, bus: String, identity: String, thread: String, session: String) throws -> Set<String> {
+        var texts = try String.fetchAll(db, sql: """
+            SELECT m.text FROM room_inbox i
+            JOIN bus_messages m ON i.ref = m.bus_id || '/' || m.stream || '/' || m.seq
+            WHERE i.room_id=? AND i.source='bus' AND i.session_id=? AND m.recipient != 'all'
+            """, arguments: ["\(bus) #\(thread)", session])
+        for r in try Row.fetchAll(db, sql: "SELECT sender, text FROM bus_messages WHERE bus_id=? AND thread=?", arguments: [bus, thread]) {
+            let sender: String = r["sender"] ?? ""
+            guard name(of: sender) == identity, let tag = tag(of: sender), session.hasPrefix(tag) else { continue }
+            texts.append(r["text"] ?? "")
+        }
+        texts.append(try String.fetchOne(db, sql: "SELECT coalesce(cc_custom_title, cc_ai_title, '') FROM sessions WHERE id=?",
+                                         arguments: [session]) ?? "")
+        return texts.reduce(into: Set<String>()) { $0.formUnion(BusElection.words($1)) }
+    }
+
+    /// A message of a followed thread that belongs to another topic than the thread's, and the session it goes to.
+    /// A remote session writes all its messages in one thread (the thread is its identifier), whatever the topic: on
+    /// 2026-11-30 a question on the team bus arrived in the thread of a map question, and its session got it.
+    /// 1. The message names a channel (`agco bus topic`) that a session outside the thread holds, that no session of the
+    ///    thread holds, and that the thread's conversation never mentioned: it goes to that session.
+    /// 2. Several sessions take part in the thread: it goes to the one whose part of the conversation shares the most
+    ///    words with it, counting only the words no other part has. The session following the thread keeps it unless
+    ///    another part has more than twice its own words: a topic handed from one session to another is still one topic.
+    /// nil: the thread's usual rule (`follows`). A message naming a session (`Re #xxxxxxxx`) keeps that rule too.
+    /// `queue`: the session is asleep or closed a moment ago, the message waits in its queue; otherwise it takes it on
+    /// its next turn or through its watch.
+    static func topicRoute(_ db: Database, bus: String, identity: String, thread: String, text: String,
+                           rivals: [BusElection.Rival]?, now: Int64) throws -> (session: String, why: String, queue: Bool)? {
+        guard let first = try candidates(db, bus: bus, identity: identity, thread: thread).first,
+              try namedSession(db, text: text) == nil else { return nil }
+        let words = BusElection.words(text).subtracting(BusElection.stopwords)
+        guard !words.isEmpty else { return nil }
+        let rivals = rivals ?? []
+        // Can it receive now (false), later from its queue (true), or not at all (nil)?
+        func reach(_ s: String) throws -> Bool? {
+            if try live(db, s) { return false }
+            if rivals.contains(where: { $0.session == s && $0.asleep }) { return true }
+            if try activeWithinWindow(db, s, now: now) { return true }
+            return nil
+        }
+        let parts = try participants(db, bus: bus, identity: identity, thread: thread)
+        let firstWords = try threadWords(db, bus: bus, identity: identity, thread: thread, session: first)
+        let heldInThread = Set(rivals.filter { parts.contains($0.session) }.flatMap(\.channels))
+        for r in rivals.sorted(by: { $0.session < $1.session }) where !parts.contains(r.session) {
+            for c in r.channels where !heldInThread.contains(c) {
+                let cw = BusElection.channelWords(c)
+                guard !cw.isDisjoint(with: words), cw.isDisjoint(with: firstWords), let queue = try reach(r.session) else { continue }
+                var why = L(format: "this message arrived in thread #%@, which session %@ follows, but it names the channel “%@” you hold: it comes to you, and the rest of the thread stays with that session. Answer this topic only.",
+                            thread, try title(db, first), c)
+                if let wait = r.waiting[c] {
+                    why += " " + L(format: "This topic waits for the user's decision (%@): report the message to the user, do not act on it.",
+                                   wait.isEmpty ? L("no detail given") : wait)
+                }
+                AgtLog.shared.info("espace : fil #\(thread), message remis à \(r.session.prefix(8)) (canal \(c)), le fil reste à \(first.prefix(8))")
+                return (r.session, why, queue)
+            }
+        }
+        let reachable = try parts.compactMap { s in try reach(s).map { (session: s, queue: $0) } }
+        guard reachable.count >= 2 else { return nil }
+        let sides = try reachable.map { try threadWords(db, bus: bus, identity: identity, thread: thread, session: $0.session) }
+        // Words only one part has: a word two parts share sets neither apart. Removing only the words common to every
+        // part let a third participant lower the bar, and a topic handed from one session to another looked like two
+        // topics: the session that handled the OCR the day before outscored the one following it, 13 words to 12, and
+        // took Victor's go (2026-11-30).
+        let own = sides.indices.map { i in
+            sides.indices.filter { $0 != i }.reduce(sides[i]) { $0.subtracting(sides[$1]) }.intersection(words).sorted()
+        }
+        var best: (index: Int, shared: [String])?
+        for (i, shared) in own.enumerated() where shared.count > (best?.shared.count ?? 0) { best = (i, shared) }
+        guard let best, reachable[best.index].session != first else { return nil }
+        // Taking a message from the session that follows the thread takes a clear margin: more than twice its own words.
+        let held = reachable.firstIndex { $0.session == first }.map { own[$0].count } ?? 0
+        guard best.shared.count > 2 * held else { return nil }
+        let target = reachable[best.index]
+        AgtLog.shared.info("espace : fil #\(thread), message remis à \(target.session.prefix(8)) (mots \(best.shared.joined(separator: ","))), le fil reste à \(first.prefix(8))")
+        return (target.session,
+                L(format: "this message continues the part of thread #%@ you handled (words in common: %@); the rest of the thread is followed by session %@.",
+                  thread, best.shared.joined(separator: ", "), try title(db, first)),
+                target.queue)
     }
 
     /// Where an addressed message goes, seen from the session asking. `why` is written above the message when the

@@ -334,7 +334,17 @@ extension Services {
             let thread = p?["thread"]?.stringValue
             var sid = try p?["session"]?.stringValue.map { try d.resolveSession($0) }
             // Session running `agco`: not indexed yet if it just started, hence the tolerated failure.
-            if sid == nil, let current = p?["current_session"]?.stringValue { sid = try? d.resolveSession(current) }
+            if sid == nil, let current = p?["current_session"]?.stringValue {
+                sid = try? d.resolveSession(current)
+                // The writer becomes the thread's session: refused when another open session of this Mac follows it
+                // (2026-11-30: a session asked to "check" read every thread of the bus and offered to act on all of them).
+                if let thread, p?["take"]?.boolValue != true,
+                   let other = try d.db.read({ try BusDelivery.followedElsewhere($0, bus: name, identity: c.identity, thread: thread,
+                                                                                session: sid ?? current) }) {
+                    throw AgtError.invalid(L(format: "thread #%@ is followed by session %@, not this one: reply from that session (agco bus go #%@), send on its behalf (--session %@), or take the thread over from here (--take).",
+                                             thread, String(other.prefix(8)), thread, String(other.prefix(8))))
+                }
+            }
             if sid == nil, let thread {
                 sid = try? resolveThreadSession(d, c, thread)
             }
