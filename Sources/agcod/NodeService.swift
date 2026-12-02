@@ -119,6 +119,21 @@ final class NodeService: @unchecked Sendable {
         } else {
             lock.withLock { lastError = L("the node is not answering on its socket (see logs/node.log)") }
             AgtLog.shared.error("pair à pair : le nœud ne répond pas sur \(socketPath)")
+            scheduleReadyCheck(for: p)
+        }
+    }
+
+    /// The node runs but did not answer in time (busy Mac, daemon restarting): keep checking while this same process
+    /// runs, and restore what it does not keep once it answers. Before, a slow start left the node without its teams
+    /// until the next restart: nothing could be sent peer to peer and nothing said so, for an hour (2026-11-30).
+    private func scheduleReadyCheck(for p: Process) {
+        queue.asyncAfter(deadline: .now() + 5) {
+            guard self.lock.withLock({ self.wanted && self.process === p }), p.isRunning else { return }
+            guard self.waitReady(timeout: 15) else { return self.scheduleReadyCheck(for: p) }
+            guard self.lock.withLock({ self.process === p }) else { return }
+            self.lock.withLock { self.lastError = nil }
+            AgtLog.shared.info("peer to peer: the node answers now (pid \(p.processIdentifier)), restoring its teams and links")
+            self.onReady?()
         }
     }
 

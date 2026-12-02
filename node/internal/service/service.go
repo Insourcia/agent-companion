@@ -293,6 +293,9 @@ type Status struct {
 type RelayStatus struct {
 	ID       string `json:"id"`
 	Reserved bool   `json:"reserved"`
+	// LostSince: while no slot is held, since when (Unix milliseconds); members cannot reach this machine through
+	// this relay meanwhile.
+	LostSince int64 `json:"lost_since,omitempty"`
 	// Full addresses (/…/p2p/<id>), in list order: what goes into an invitation link.
 	Addrs []string `json:"addresses"`
 }
@@ -309,6 +312,9 @@ func (s *Service) Status() Status {
 		Addrs: s.Host.PublicAddrs(), Relays: []RelayStatus{}, Peers: []PeerStatus{}}
 	for _, r := range s.Host.Relays {
 		rs := RelayStatus{ID: r.ID.String(), Reserved: s.Host.Reserved(r.ID), Addrs: []string{}}
+		if t := s.Host.LostSince(r.ID); !rs.Reserved && !t.IsZero() {
+			rs.LostSince = t.UnixMilli()
+		}
 		for _, a := range r.Addrs {
 			rs.Addrs = append(rs.Addrs, a.String()+"/p2p/"+r.ID.String())
 		}

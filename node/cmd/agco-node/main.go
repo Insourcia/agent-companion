@@ -495,14 +495,18 @@ func registerBus(srv *socket.Server, s *service.Service) {
 		if err != nil {
 			return nil, err
 		}
+		started := time.Now()
 		o, err := s.Bus.Send(teambus.Item{ID: q.ID, Team: q.Team, Kind: q.Kind, Payload: q.Payload}, to, time.Duration(q.TTL)*time.Second)
 		if err != nil {
 			return nil, err
 		}
 		end := time.Now().Add(time.Duration(min(max(q.Wait, 0), 15000)) * time.Millisecond)
 		for time.Now().Before(end) {
-			cur, ok := s.Bus.Outgoing(o.Item.ID)
-			if !ok || len(cur.Delivered)+len(cur.Dropped) >= len(cur.To) {
+			st := sendStatus(s, o, started)
+			// Stop waiting once every recipient either has the item or failed an
+			// attempt made after this send: the answer will not change before the
+			// next retry.
+			if len(st["pending"].([]string)) == len(st["unreachable"].(map[string]string)) {
 				break
 			}
 			select {
@@ -511,7 +515,7 @@ func registerBus(srv *socket.Server, s *service.Service) {
 			case <-time.After(100 * time.Millisecond):
 			}
 		}
-		return sendStatus(s, o), nil
+		return sendStatus(s, o, started), nil
 	})
 	srv.Handle("queue", func(_ context.Context, raw json.RawMessage) (any, error) {
 		var q struct {
@@ -563,22 +567,29 @@ func registerBus(srv *socket.Server, s *service.Service) {
 	})
 }
 
-// sendStatus: who already has the item, who is still waited for.
-func sendStatus(s *service.Service, o *teambus.Outgoing) map[string]any {
-	delivered, pending := []string{}, []string{}
+// sendStatus: who already has the item, who is still waited for, and among
+// those, who failed an attempt made since the send (unreachable, with the error):
+// a recipient pending without a failure is still being delivered to.
+func sendStatus(s *service.Service, o *teambus.Outgoing, since time.Time) map[string]any {
+	delivered, pending, unreachable := []string{}, []string{}, map[string]string{}
 	cur, ok := s.Bus.Outgoing(o.Item.ID)
 	if !ok {
 		// Gone from the queue: every recipient has it (or was dropped).
-		return map[string]any{"id": o.Item.ID, "delivered": o.To, "pending": pending}
+		return map[string]any{"id": o.Item.ID, "delivered": o.To, "pending": pending, "unreachable": unreachable}
 	}
 	for _, p := range cur.To {
 		if _, ok := cur.Delivered[p]; ok {
 			delivered = append(delivered, p)
 		} else if _, ok := cur.Dropped[p]; !ok {
 			pending = append(pending, p)
+			if id, err := peer.Decode(p); err == nil {
+				if f, ok := s.Bus.LastFailure(id, since); ok {
+					unreachable[p] = f.Err
+				}
+			}
 		}
 	}
-	return map[string]any{"id": o.Item.ID, "delivered": delivered, "pending": pending}
+	return map[string]any{"id": o.Item.ID, "delivered": delivered, "pending": pending, "unreachable": unreachable}
 }
 
 func cmdQueue([]string) error {

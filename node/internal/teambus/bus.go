@@ -144,6 +144,8 @@ type Bus struct {
 	// retry: peer → when to try reaching it again, and the current backoff.
 	retry   map[peer.ID]time.Time
 	backoff map[peer.ID]time.Duration
+	// failure: peer → the last failed delivery attempt, until one succeeds.
+	failure map[peer.ID]Failure
 	busy    map[peer.ID]bool
 	waiters []chan struct{}
 	kick    chan struct{}
@@ -156,8 +158,8 @@ func Open(dir string, n Network) (*Bus, error) {
 		return nil, err
 	}
 	b := &Bus{net: n, store: st, teams: map[string]Team{}, pushed: map[peer.ID]map[string]string{},
-		retry: map[peer.ID]time.Time{}, backoff: map[peer.ID]time.Duration{}, busy: map[peer.ID]bool{},
-		kick: make(chan struct{}, 1)}
+		retry: map[peer.ID]time.Time{}, backoff: map[peer.ID]time.Duration{}, failure: map[peer.ID]Failure{},
+		busy: map[peer.ID]bool{}, kick: make(chan struct{}, 1)}
 	if b.outbox, err = st.loadOutbox(); err != nil {
 		return nil, err
 	}
@@ -538,7 +540,25 @@ func (b *Bus) failed(p peer.ID, err error) {
 	d = min(max(d*2, retryMin), retryMax)
 	b.backoff[p] = d
 	b.retry[p] = time.Now().Add(d)
-	_ = err
+	b.failure[p] = Failure{At: time.Now(), Err: err.Error()}
+}
+
+// Failure is a failed attempt to deliver to a peer.
+type Failure struct {
+	At  time.Time
+	Err string
+}
+
+// LastFailure returns the last failed attempt to deliver to the peer, if it
+// happened at or after since and no attempt succeeded afterwards.
+func (b *Bus) LastFailure(p peer.ID, since time.Time) (Failure, bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	f, ok := b.failure[p]
+	if !ok || f.At.Before(since) {
+		return Failure{}, false
+	}
+	return f, true
 }
 
 func (b *Bus) deliver(ctx context.Context, p peer.ID, j *job) {
@@ -610,6 +630,7 @@ func (b *Bus) deliver(ctx context.Context, p peer.ID, j *job) {
 	b.mu.Lock()
 	delete(b.backoff, p)
 	delete(b.retry, p)
+	delete(b.failure, p)
 	b.mu.Unlock()
 }
 

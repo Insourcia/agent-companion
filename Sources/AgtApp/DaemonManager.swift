@@ -97,6 +97,8 @@ enum DaemonManager {
         guard !bundleIsStale else { return (.none, staleMessage) }
         if FileManager.default.fileExists(atPath: fallbackPlist.path) {
             retireServiceForFallback()
+            if loadedJobPath() == nil { launchctl(["bootstrap", "gui/\(getuid())", fallbackPlist.path]) }
+            startIfStopped()
             return (.launchctl, nil)
         }
         // Builds without a Developer ID: macOS may refuse to spawn the SMAppService daemon after each replacement or
@@ -208,6 +210,14 @@ enum DaemonManager {
     /// Response of `--reregister-daemon`: without the `ok` prefix, `Launcher` exits with an error.
     static func summary(_ mode: Mode, _ msg: String?) -> String {
         mode == .none ? L(format: "failed %@", msg ?? "") : "ok \(mode.rawValue)" + (msg.map { " — \($0)" } ?? "")
+    }
+
+    /// Starts the daemon if its job is loaded but not running, and leaves a running one alone (`kickstart` without
+    /// `-k`). launchd only restarts it after a failure (`KeepAlive` › `SuccessfulExit` false): a daemon stopped by a
+    /// plain `kill` exits cleanly and stays down, and relaunching the app must bring it back (seen on 2026-12-02).
+    /// Never loads the job: an installer may have unloaded it on purpose while it replaces the app.
+    static func startIfStopped() {
+        launchctl(["kickstart", "gui/\(getuid())/\(AgtIdentity.daemonLabel)"])
     }
 
     /// Restarts the daemon ("Relancer le démon" button).

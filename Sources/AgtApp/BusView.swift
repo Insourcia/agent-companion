@@ -228,10 +228,12 @@ struct BusView: View {
             .frame(width: 200)
             if let c = current {
                 let ok = c.status == "connecte"
-                Image(systemName: ok ? "checkmark.circle.fill" : (c.status == "injoignable" ? "exclamationmark.triangle.fill" : "pause.circle"))
+                let alert = c.status == "injoignable" || c.status == "relay_lost"
+                Image(systemName: ok ? "checkmark.circle.fill" : (alert ? "exclamationmark.triangle.fill" : "pause.circle"))
                     .foregroundStyle(ok ? theme.ok : theme.warn).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(ok ? (c.space ? "Connected, encrypted · \(c.identity)" : "Connected · \(c.identity)")
+                         : c.status == "relay_lost" ? "Relay lost: colleagues cannot reach this Mac"
                          : c.status != "injoignable" ? "Connecting…"
                          : c.space ? "Space unreachable or team registry unreadable" : "NATS unreachable: messages reread from inbox.log and sent.log")
                         .font(Typo.secondary).foregroundStyle(theme.text)

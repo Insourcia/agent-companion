@@ -20,6 +20,7 @@ import (
 	"github.com/libp2p/go-libp2p"
 	"github.com/libp2p/go-libp2p/core/control"
 	"github.com/libp2p/go-libp2p/core/crypto"
+	"github.com/libp2p/go-libp2p/core/event"
 	"github.com/libp2p/go-libp2p/core/host"
 	"github.com/libp2p/go-libp2p/core/network"
 	"github.com/libp2p/go-libp2p/core/peer"
@@ -59,7 +60,16 @@ type Host struct {
 	mu        sync.Mutex
 	temporary map[peer.ID]time.Time // peers allowed for a while (pairing)
 	reserved  map[peer.ID]bool      // relays where a slot is held
+	// lostSince: when the slot on a relay was lost (or first refused), while it is not held.
+	lostSince map[peer.ID]time.Time
+	// renew wakes a relay's reservation loop as soon as the connection to it drops.
+	renew map[peer.ID]chan struct{}
 }
+
+// relayCheckEvery: how often the reservation loop checks that the connection to
+// the relay still holds, between two renewals. The disconnection event normally
+// wakes it first; this check covers a missed event.
+var relayCheckEvery = time.Minute
 
 // Options of the host.
 type Options struct {
@@ -79,7 +89,8 @@ func New(ctx context.Context, o Options) (*Host, error) {
 	// package variable, so it applies to the whole process.
 	observedaddrs.ActivationThresh = 1
 
-	h := &Host{Relays: o.Relays, allowlist: o.Allow, temporary: map[peer.ID]time.Time{}, reserved: map[peer.ID]bool{}}
+	h := &Host{Relays: o.Relays, allowlist: o.Allow, temporary: map[peer.ID]time.Time{}, reserved: map[peer.ID]bool{},
+		lostSince: map[peer.ID]time.Time{}, renew: map[peer.ID]chan struct{}{}}
 	listen := o.Listen
 	if len(listen) == 0 {
 		listen = []string{
@@ -102,6 +113,15 @@ func New(ctx context.Context, o Options) (*Host, error) {
 		return nil, err
 	}
 	h.Host = hh
+	for _, r := range o.Relays {
+		h.renew[r.ID] = make(chan struct{}, 1)
+	}
+	if len(o.Relays) > 0 {
+		if err := h.watchRelays(ctx); err != nil {
+			hh.Close()
+			return nil, err
+		}
+	}
 	for _, r := range o.Relays {
 		hh.Peerstore().AddAddrs(r.ID, r.Addrs, peerstore.PermanentAddrTTL)
 		go h.keepReservation(ctx, r)
@@ -226,14 +246,34 @@ func (h *Host) confirmAccepted(ctx context.Context, p peer.ID) error {
 // what makes the machine reachable behind a home router. We always reserve,
 // without waiting for AutoNAT to judge the machine private: a machine directly
 // reachable one day (hotel Wi-Fi) is not the next.
+//
+// The relay forgets the slot as soon as the connection to it drops (network
+// outage, sleep, a router that resets idle connections), long before the slot's
+// expiry. So the loop does not sleep until the renewal: it wakes up when the
+// connection drops (watchRelays), and checks it every relayCheckEvery anyway.
 func (h *Host) keepReservation(ctx context.Context, r peer.AddrInfo) {
 	wait := time.Duration(0)
 	reported := false
+	var renewAt time.Time
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-time.After(wait):
+		case <-h.renew[r.ID]:
+		}
+		if h.Reserved(r.ID) {
+			if h.Network().Connectedness(r.ID) == network.Connected && time.Now().Before(renewAt) {
+				wait = min(time.Until(renewAt), relayCheckEvery)
+				continue
+			}
+			if h.Network().Connectedness(r.ID) != network.Connected {
+				h.setReserved(r.ID, false)
+				if ctx.Err() == nil {
+					log.Printf("relay %s: connection lost, reserving the slot again", r.ID.ShortString())
+					reported = true
+				}
+			}
 		}
 		c, cancel := context.WithTimeout(ctx, 20*time.Second)
 		err := h.Connect(c, r)
@@ -265,11 +305,45 @@ func (h *Host) keepReservation(ctx context.Context, r peer.AddrInfo) {
 			reported = false
 		}
 		h.setReserved(r.ID, true)
-		wait = time.Until(res.Expiration) - 2*time.Minute
-		if wait < 30*time.Second {
-			wait = 30 * time.Second
+		renewAt = res.Expiration.Add(-2 * time.Minute)
+		if time.Until(renewAt) < 30*time.Second {
+			renewAt = time.Now().Add(30 * time.Second)
 		}
+		wait = min(time.Until(renewAt), relayCheckEvery)
 	}
+}
+
+// watchRelays wakes a relay's reservation loop as soon as the last connection
+// to that relay closes.
+func (h *Host) watchRelays(ctx context.Context) error {
+	sub, err := h.EventBus().Subscribe(new(event.EvtPeerConnectednessChanged))
+	if err != nil {
+		return fmt.Errorf("relay watch: %w", err)
+	}
+	go func() {
+		defer sub.Close()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case e, ok := <-sub.Out():
+				if !ok {
+					return
+				}
+				ev := e.(event.EvtPeerConnectednessChanged)
+				if ev.Connectedness == network.Connected {
+					continue
+				}
+				if ch, ok := h.renew[ev.Peer]; ok {
+					select {
+					case ch <- struct{}{}:
+					default:
+					}
+				}
+			}
+		}
+	}()
+	return nil
 }
 
 func refusedByRelay(err error) bool {
@@ -282,8 +356,20 @@ func refusedByRelay(err error) bool {
 
 func (h *Host) setReserved(r peer.ID, ok bool) {
 	h.mu.Lock()
+	defer h.mu.Unlock()
+	if ok {
+		delete(h.lostSince, r)
+	} else if _, already := h.lostSince[r]; !already {
+		h.lostSince[r] = time.Now()
+	}
 	h.reserved[r] = ok
-	h.mu.Unlock()
+}
+
+// LostSince says since when no slot is held on this relay (zero while one is).
+func (h *Host) LostSince(r peer.ID) time.Time {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.lostSince[r]
 }
 
 // Reserved says whether a slot is held on this relay.

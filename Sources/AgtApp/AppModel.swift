@@ -171,13 +171,27 @@ final class AppModel: ObservableObject {
                 guard let self else { return }
                 self.daemonConnected = ok
                 if ok { self.refreshStatus(); self.reload(); self.checkRestore(); self.refreshLLMStatus(); self.refreshBus(); self.refreshQuotas(); self.refreshUpdater() }
+                else { self.startDaemonIfStillDown() }
             }
         }
+        startDaemonIfStillDown()
         client.onEvent = { [weak self] e in
             Task { @MainActor in self?.handle(e) }
         }
         client.start()
         reload()
+    }
+
+    /// A daemon still unreachable 15 s later is started again if it is stopped: launchd leaves down a daemon that
+    /// exited cleanly (a plain `kill`), and the colleague's natural remedy, relaunching the app, must work.
+    private func startDaemonIfStillDown() {
+        guard !SceneSnapshots.active else { return }
+        Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(15))
+            guard let self, !self.daemonConnected else { return }
+            AgtLog.shared.info("daemon unreachable for 15 s: kickstart")
+            await Task.detached { DaemonManager.startIfStopped() }.value
+        }
     }
 
     // MARK: Reads

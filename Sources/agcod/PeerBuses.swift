@@ -17,6 +17,7 @@ final class PeerBuses: @unchecked Sendable {
     let store: PeerStore
     private let lock = NSLock()
     private var channels: [String: SpaceChannel] = [:]
+    private var relayCache: (at: Date, lost: Date?)?
     private var keys: DeviceKeys?
     private let signal = DispatchSemaphore(value: 0)
 
@@ -65,8 +66,29 @@ final class PeerBuses: @unchecked Sendable {
 
     func state(_ c: BusConfig) -> (status: String, detail: String?) {
         let st = node.status
-        if st.running { return ("connecte", nil) }
-        return ("injoignable", st.error ?? L("peer-to-peer node stopped"))
+        guard st.running else { return ("injoignable", st.error ?? L("peer-to-peer node stopped")) }
+        if let since = relayLostSince() {
+            let f = DateFormatter()
+            f.dateStyle = Calendar.current.isDateInToday(since) ? .none : .short
+            f.timeStyle = .short
+            return ("relay_lost", L(format: "no slot on the relay since %@: colleagues cannot reach this Mac until it gets one back", f.string(from: since)))
+        }
+        return ("connecte", nil)
+    }
+
+    /// Since when the node holds no slot on any relay, nil while it holds one (or does not answer). Cached for a
+    /// few seconds: the bus state is read often, the node's status is a socket round trip.
+    private func relayLostSince() -> Date? {
+        if let c = lock.withLock({ relayCache }), Date().timeIntervalSince(c.at) < 10 { return c.lost }
+        var lost: Date?
+        if let r = try? node.call("status", timeout: 1), let relays = r["relays"] as? [[String: Any]], !relays.isEmpty,
+           !relays.contains(where: { $0["reserved"] as? Bool == true }) {
+            // No date yet: the node is still getting its first slot, which is not a loss.
+            let ms = relays.compactMap { ($0["lost_since"] as? NSNumber)?.int64Value }.min()
+            lost = ms.map { Date(timeIntervalSince1970: TimeInterval($0) / 1000) }
+        }
+        lock.withLock { relayCache = (Date(), lost) }
+        return lost
     }
 
     /// Hands the sealed message to the node's queue for each recipient Mac, and waits a little for the first receipts.
@@ -76,10 +98,13 @@ final class PeerBuses: @unchecked Sendable {
         guard !byPeer.isEmpty else { return .init(delivered: [], pending: []) }
         guard node.running else { throw AgtError.refused(node.status.error ?? L("peer-to-peer node stopped")) }
         let r = try node.call("send", ["team": team, "kind": PeerBusMessage.kind, "to": Array(byPeer.keys).sorted(),
-                                       "payload": try m.encoded().base64EncodedString(), "wait_ms": 3000], timeout: 20)
+                                       "payload": try m.encoded().base64EncodedString(), "wait_ms": 8000], timeout: 25)
         let delivered = (r["delivered"] as? [String] ?? []).compactMap { byPeer[$0] }
         let pending = (r["pending"] as? [String] ?? []).compactMap { byPeer[$0] }
-        return .init(delivered: delivered, pending: pending)
+        // Older nodes do not report failures: their pending recipients read as late, not unreachable.
+        let failures = r["unreachable"] as? [String: String] ?? [:]
+        let unreachable = failures.keys.sorted().compactMap { byPeer[$0] }
+        return .init(delivered: delivered, pending: pending, unreachable: unreachable, reason: failures.keys.sorted().first.flatMap { failures[$0] })
     }
 
     /// Items of a team still waiting in the node's queue, with the recipients' names.

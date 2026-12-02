@@ -27,6 +27,13 @@ import (
 // only breaks this test.
 func testRelay(t *testing.T) peer.AddrInfo {
 	t.Helper()
+	_, r := testRelayHost(t)
+	return r
+}
+
+// testRelayHost: testRelay, with the relay's host, to act on its connections.
+func testRelayHost(t *testing.T) (host.Host, peer.AddrInfo) {
+	t.Helper()
 	h, err := libp2p.New(libp2p.ListenAddrStrings("/ip4/127.0.0.1/tcp/0"), libp2p.ForceReachabilityPublic(), libp2p.EnableRelay())
 	if err != nil {
 		t.Fatal(err)
@@ -65,7 +72,7 @@ func testRelay(t *testing.T) peer.AddrInfo {
 			_ = enc.Encode(map[string]string{"id": p.String()})
 		}
 	})
-	return peer.AddrInfo{ID: h.ID(), Addrs: h.Addrs()}
+	return h, peer.AddrInfo{ID: h.ID(), Addrs: h.Addrs()}
 }
 
 func testNode(t *testing.T, ctx context.Context, name string, relays ...peer.AddrInfo) *Service {
@@ -355,5 +362,40 @@ func TestCircuitRelays(t *testing.T) {
 	})
 	if len(got) != 1 || got[0].String() != r {
 		t.Fatalf("relays %v, want only %s", got, r)
+	}
+}
+
+// The relay forgets a node's slot as soon as the connection to it drops (network
+// outage, sleep). The node must reserve again right away, not at the slot's
+// expiry an hour later: until then no member could reach it through the relay.
+func TestReservationAfterRelayConnectionDrops(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+	rh, r := testRelayHost(t)
+	a := testNode(t, ctx, "a", r)
+	waitReservation(t, a, r.ID)
+
+	if err := rh.Network().ClosePeer(a.ID.ID); err != nil {
+		t.Fatal(err)
+	}
+	// A member that never met a: it only knows the way through the relay.
+	b := testNode(t, ctx, "b", r)
+	a.SetAllowed([]peer.ID{b.ID.ID})
+	b.SetAllowed([]peer.ID{a.ID.ID})
+	deadline := time.Now().Add(20 * time.Second)
+	for {
+		c, stop := context.WithTimeout(ctx, 5*time.Second)
+		_, err := b.Reach(c, a.ID.ID, nil)
+		stop()
+		if err == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("a unreachable through the relay after its connection dropped: %v", err)
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+	if !a.Host.Reserved(r.ID) || !a.Host.LostSince(r.ID).IsZero() {
+		t.Fatalf("reserved %v, lost since %v: the slot is held again", a.Host.Reserved(r.ID), a.Host.LostSince(r.ID))
 	}
 }

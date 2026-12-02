@@ -162,3 +162,30 @@ func TestEventsWait(t *testing.T) {
 		t.Fatalf("long poll: %d events after %s", len(evs), time.Since(start))
 	}
 }
+
+// A failed attempt is reported with its error, but only when it happened after
+// the given time: an older failure says nothing about a send made since.
+func TestLastFailure(t *testing.T) {
+	me, member := newPeer(t), newPeer(t)
+	b, _ := Open(t.TempDir(), offline{me})
+	b.SetTeams([]Team{{ID: "t", Peers: []peer.ID{member}}})
+	start := time.Now()
+	if _, err := b.Send(Item{Team: "t", Kind: KindMessage, Payload: []byte("x")}, []peer.ID{member}, time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	b.work(ctx)
+	var f Failure
+	var ok bool
+	for i := 0; i < 50 && !ok; i++ {
+		time.Sleep(20 * time.Millisecond)
+		f, ok = b.LastFailure(member, start)
+	}
+	if !ok || f.Err != "offline" {
+		t.Fatalf("failure %+v, %v: the attempt failed with the network's error", f, ok)
+	}
+	if _, ok := b.LastFailure(member, time.Now().Add(time.Second)); ok {
+		t.Fatal("a failure older than the send must not be reported")
+	}
+}

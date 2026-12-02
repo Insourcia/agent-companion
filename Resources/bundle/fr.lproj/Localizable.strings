@@ -3704,7 +3704,8 @@
 "Nothing waiting: every message reached its recipients." = "Rien en attente : chaque message est arrivé à ses destinataires.";
 "only an admin can change who is an admin" = "seul un admin peut changer qui est admin";
 "peer-to-peer node stopped" = "nœud pair à pair arrêté";
-"queued for %@: their Mac is offline, the message leaves as soon as it is back (agco bus queue)" = "en file pour %@ : son Mac est hors ligne, le message part dès son retour (agco bus queue)";
+"queued for %@: their Mac cannot be reached right now (%@), the message leaves as soon as it is back (agco bus queue)" = "en file pour %@ : son Mac est injoignable pour l'instant (%@), le message part dès son retour (agco bus queue)";
+"no receipt yet from %@: delivery is still in progress (agco bus queue)" = "pas encore d'accusé de réception de %@ : la remise est en cours (agco bus queue)";
 "REFUSED: files and sessions do not go over a peer-to-peer team yet. Nothing was sent." = "REFUSÉ : les fichiers et les sessions ne passent pas encore par une équipe pair à pair. Rien n'a été envoyé.";
 "several active buses (%@): use --bus, or choose one with agco bus use <bus>" = "plusieurs bus actifs (%@) : utiliser --bus, ou en choisir un avec agco bus use <bus>";
 "signed in the future" = "signé dans le futur";
@@ -3774,3 +3775,6 @@
 "[agco] Thread #%@ is followed by session %@, not this one: read it, but do not reply or act on it from here. Tell the user it belongs to that session (agco bus go #%@)." = "[agco] Le fil #%@ est suivi par la session %@, pas par celle-ci : lis-le, mais n'y réponds pas et n'agis pas dessus d'ici. Dis à l'utilisateur qu'il appartient à cette session (agco bus go #%@).";
 "Reply in the thread even though another session follows it: the thread comes to this session." = "Répondre dans le fil même si une autre session le suit : le fil revient alors à cette session.";
 "thread #%@ is followed by session %@, not this one: reply from that session (agco bus go #%@), send on its behalf (--session %@), or take the thread over from here (--take)." = "le fil #%@ est suivi par la session %@, pas par celle-ci : réponds depuis cette session (agco bus go #%@), envoie en son nom (--session %@), ou reprends le fil d'ici (--take).";
+"relay lost" = "relais perdu";
+"Relay lost: colleagues cannot reach this Mac" = "Relais perdu : tes collègues ne peuvent pas joindre ce Mac";
+"no slot on the relay since %@: colleagues cannot reach this Mac until it gets one back" = "plus de place sur le relais depuis %@ : tes collègues ne peuvent pas joindre ce Mac tant qu'il n'en a pas retrouvé une";

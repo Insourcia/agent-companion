@@ -248,6 +248,7 @@ func busStatusLabel(_ status: String) -> String {
     switch status {
     case "connecte": return L("connected")
     case "injoignable": return L("unreachable")
+    case "relay_lost": return L("relay lost")
     case "arrete": return L("stopped")
     default: return status
     }

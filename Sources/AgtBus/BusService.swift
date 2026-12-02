@@ -46,11 +46,17 @@ public final class BusService: @unchecked Sendable {
     }
     public var peerState: (BusConfig) -> (status: String, detail: String?) = { _ in ("arrete", nil) }
 
-    /// What the node did with a message right away: recipients' Macs that already have it, those it keeps it for.
+    /// What the node did with a message right away: recipients' Macs that already have it, those it keeps it for,
+    /// and among those, the ones an attempt made since the send failed to reach (`reason`: the node's error).
+    /// A pending Mac that is not unreachable is still being delivered to: its receipt is simply late.
     public struct PeerSendStatus: Sendable, Equatable {
         public var delivered: [RegistryDevice]
         public var pending: [RegistryDevice]
-        public init(delivered: [RegistryDevice], pending: [RegistryDevice]) { self.delivered = delivered; self.pending = pending }
+        public var unreachable: [RegistryDevice]
+        public var reason: String?
+        public init(delivered: [RegistryDevice], pending: [RegistryDevice], unreachable: [RegistryDevice] = [], reason: String? = nil) {
+            self.delivered = delivered; self.pending = pending; self.unreachable = unreachable; self.reason = reason
+        }
     }
 
     let q = DispatchQueue(label: "agco.bus")
@@ -478,8 +484,14 @@ public final class BusService: @unchecked Sendable {
         }
         var lines = [L(format: "sent encrypted to %@ on “%@” (%lld chars)", to, c.label, text.count)]
         if !status.delivered.isEmpty { lines.append(L(format: "delivered to %@", who(status.delivered))) }
-        if !status.pending.isEmpty {
-            lines.append(L(format: "queued for %@: their Mac is offline, the message leaves as soon as it is back (agco bus queue)", who(status.pending)))
+        let unreachable = status.pending.filter { status.unreachable.contains($0) }
+        let late = status.pending.filter { !status.unreachable.contains($0) }
+        if !unreachable.isEmpty {
+            lines.append(L(format: "queued for %@: their Mac cannot be reached right now (%@), the message leaves as soon as it is back (agco bus queue)",
+                           who(unreachable), status.reason ?? "?"))
+        }
+        if !late.isEmpty {
+            lines.append(L(format: "no receipt yet from %@: delivery is still in progress (agco bus queue)", who(late)))
         }
         return SendResult(output: lines.joined(separator: "\n"), via: "pair-a-pair")
     }
