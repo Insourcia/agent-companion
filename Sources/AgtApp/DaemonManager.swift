@@ -97,6 +97,7 @@ enum DaemonManager {
         guard !bundleIsStale else { return (.none, staleMessage) }
         if FileManager.default.fileExists(atPath: fallbackPlist.path) {
             retireServiceForFallback()
+            if fallbackNeedsRewrite() { return switchToLaunchAgent() }
             if loadedJobPath() == nil { launchctl(["bootstrap", "gui/\(getuid())", fallbackPlist.path]) }
             startIfStopped()
             return (.launchctl, nil)
@@ -137,6 +138,19 @@ enum DaemonManager {
                 return installFallback(reason: L(format: "SMAppService refused: %@", error.localizedDescription))
             }
         }
+    }
+
+    /// The LaunchAgent runs a daemon that is gone, or another copy than this installed one (`DaemonTarget`).
+    static func fallbackNeedsRewrite() -> Bool {
+        guard let agcod = bundledDaemon else { return false }
+        let registered = (NSDictionary(contentsOf: fallbackPlist)?["ProgramArguments"] as? [String])?.first
+        let resolved = registered.map { URL(fileURLWithPath: $0).resolvingSymlinksInPath().path }
+        let mine = agcod.resolvingSymlinksInPath().path
+        let exists = resolved.map { FileManager.default.isExecutableFile(atPath: $0) } ?? false
+        guard DaemonTarget.needsRewrite(registered: resolved, mine: mine, registeredExists: exists,
+                                        home: FileManager.default.homeDirectoryForCurrentUser.path) else { return false }
+        AgtLog.shared.info("daemon LaunchAgent pointed to \(registered ?? "nothing"): rewritten for \(mine)")
+        return true
     }
 
     /// True when the app is signed with a Developer ID (a team identifier). Local and ad hoc signatures have none.
@@ -192,6 +206,7 @@ enum DaemonManager {
         guard !bundleIsStale else { return L(format: "failed %@", staleMessage) }
         if FileManager.default.fileExists(atPath: fallbackPlist.path) {
             retireServiceForFallback()
+            if fallbackNeedsRewrite() { let (mode, msg) = switchToLaunchAgent(); return summary(mode, msg) }
             launchctl(["bootout", "gui/\(getuid())/\(AgtIdentity.daemonLabel)"])
             waitUntilUnloaded()
             launchctl(["bootstrap", "gui/\(getuid())", fallbackPlist.path])
