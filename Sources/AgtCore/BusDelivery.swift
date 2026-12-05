@@ -1,16 +1,77 @@
 import Foundation
 import GRDB
 
-/// Session to deliver a direct team-space message to: the one holding its thread, if it is open.
+/// Session to deliver a direct team-space message to: the one following its thread (`follower`).
 ///
 /// Only two proofs, in this order: the session that claimed the thread (`bus_threads.claimed_by`), then a
 /// session on this Mac that wrote in the thread (the sender's `#<8 caractères>` tag, when it is
 /// this Mac's identity). Nothing is inferred from the peer's repository: without proof, the message stays in the app.
-/// A closed session (missing from `live_processes`) receives nothing, since its next turn may never
-/// come.
+/// A closed or sleeping follower keeps its thread: the message waits in its queue and the daemon reopens it
+/// (`wakeups`). No other session takes a followed thread over.
 public enum BusDelivery {
-    public static func session(_ db: Database, bus: String, identity: String, thread: String) throws -> String? {
-        try candidates(db, bus: bus, identity: identity, thread: thread).first { try live(db, $0) }
+    /// The session following a thread: the first of `candidates` that is running or still in the index. A session
+    /// missing from it (never indexed, deleted) cannot be reopened and no longer holds the thread.
+    static func follower(_ db: Database, bus: String, identity: String, thread: String) throws -> String? {
+        try candidates(db, bus: bus, identity: identity, thread: thread).first { id in
+            try live(db, id)
+                || Bool.fetchOne(db, sql: "SELECT 1 FROM sessions WHERE id=? AND deleted_at IS NULL", arguments: [id]) == true
+        }
+    }
+
+    /// Where a direct message goes as soon as it arrives, whether that session is open or not: the session of another
+    /// topic inside the thread (`topicRoute`), otherwise the thread's follower. Closed, the session finds the message
+    /// in its queue when the daemon reopens it (`wakeups`). nil: nobody follows the thread, the first session to take
+    /// a turn claims it (`claim`).
+    public static func arrival(_ db: Database, bus: String, identity: String, thread: String, text: String,
+                               rivals: [BusElection.Rival]?, now: Int64 = nowMs()) throws -> (session: String, why: String?)? {
+        guard let first = try follower(db, bus: bus, identity: identity, thread: thread) else { return nil }
+        if let part = try topicRoute(db, bus: bus, identity: identity, thread: thread, text: text, rivals: rivals, now: now) {
+            return (part.session, part.why)
+        }
+        return (first, nil)
+    }
+
+    /// Records the session holding a thread. A hand (`hand`) only stands for the session it was given to: a holder
+    /// chosen by the routing never inherits it. Inherited, it put an unrelated session ahead of the ones that had
+    /// written in the thread (2026-12-05).
+    static func setHolder(_ db: Database, bus: String, thread: String, session: String) throws {
+        try db.execute(sql: """
+            UPDATE bus_threads SET handed_at = CASE WHEN claimed_by=? THEN handed_at END, claimed_by=?
+            WHERE bus_id=? AND thread=?
+            """, arguments: [session, session, bus, thread])
+    }
+
+    /// Team-space messages waiting in the queue of a session that is not running (`Services.runBusWakeups`).
+    public struct Wakeup: Equatable, Sendable {
+        public var session: String
+        /// The newest of these messages: a session is reopened once per new message, not at every pass.
+        public var newest: Int64
+        public var author: String
+        public var room: String
+    }
+
+    /// Delay before reopening a session for its messages: one being resumed by hand (to reload its hooks) is back
+    /// by then, and a session that wrote within it is left alone.
+    public static let wakeGrace: Int64 = 90_000
+
+    /// Sessions to reopen for the team-space messages waiting in their queue: not running, still in the index, idle
+    /// for `grace`, with a message that calls for an answer (not `[info]`, `RoomInbox.wakeContext`) that arrived
+    /// between `grace` and the delivery `window` ago.
+    public static func wakeups(_ db: Database, now: Int64, grace: Int64 = wakeGrace) throws -> [Wakeup] {
+        let rows = try Row.fetchAll(db, sql: """
+            SELECT i.id, i.session_id, i.author, i.room_id FROM room_inbox i
+            JOIN sessions s ON s.id=i.session_id AND s.deleted_at IS NULL
+            WHERE i.source='bus' AND i.delivered_at IS NULL AND substr(i.text, 1, ?) <> ?
+              AND i.created_at BETWEEN ? AND ? AND coalesce(s.last_message_at, 0) <= ?
+              AND NOT EXISTS(SELECT 1 FROM live_processes l WHERE l.session_id=i.session_id)
+            ORDER BY i.id
+            """, arguments: [RoomInbox.infoMarker.count, RoomInbox.infoMarker, now - window, now - grace, now - grace])
+        var out: [Wakeup] = []
+        for r in rows {
+            let w = Wakeup(session: r["session_id"], newest: r["id"], author: r["author"], room: r["room_id"])
+            if let i = out.firstIndex(where: { $0.session == w.session }) { out[i] = w } else { out.append(w) }
+        }
+        return out
     }
 
     /// Sessions following a thread, most reliable first: those on this Mac that wrote in it, from most recent to
@@ -72,14 +133,6 @@ public enum BusDelivery {
         try Bool.fetchOne(db, sql: "SELECT 1 FROM live_processes WHERE session_id=? LIMIT 1", arguments: [id]) == true
     }
 
-    /// Folder of a session: its process's if it is alive, otherwise its project's.
-    static func cwd(_ db: Database, _ id: String) throws -> String? {
-        try String.fetchOne(db, sql: """
-            SELECT coalesce((SELECT cwd FROM live_processes WHERE session_id=s.id LIMIT 1), p.cwd)
-            FROM sessions s LEFT JOIN projects p ON p.id=s.project_id WHERE s.id=?
-            """, arguments: [id])
-    }
-
     /// Window of messages a session can still receive on its turn: beyond it, the message stays in the app.
     /// It is the delay after which the old bus hands a thread back to everyone.
     public static let window: Int64 = 6 * 3_600_000
@@ -99,7 +152,7 @@ public enum BusDelivery {
     /// `rivals`: the sessions that can take a message right now (this one included, `BusElection`). Given, a thread
     /// nobody follows goes to the elected one rather than to the first to ask. nil: the first to ask.
     public static func claim(_ db: Database, bus: String, identity: String, session: String, scopes: Set<String>?,
-                             cwd: String? = nil, rivals: [BusElection.Rival]? = nil, now: Int64 = nowMs()) throws -> Int {
+                             rivals: [BusElection.Rival]? = nil, now: Int64 = nowMs()) throws -> Int {
         let rows = try Row.fetchAll(db, sql: """
             SELECT m.stream, m.seq, m.sender, m.recipient, m.thread, m.ts, m.text, m.scope, t.claimed_by
             FROM bus_messages m LEFT JOIN bus_threads t ON t.bus_id=m.bus_id AND t.thread=m.thread
@@ -118,13 +171,14 @@ public enum BusDelivery {
             }
             var note: String?
             if (r["recipient"] as String?) != "all" {
-                // An addressed message goes to one session: once delivered, or waiting in an open session's queue, the
-                // others leave it without routing it again. Routed again at every watch's poll, one message rewrote the
-                // same log line 80 times a minute for 6 hours and kept the database busy (2026-11-30). A message waiting
-                // for a closed session stays open to the session that takes the thread over.
+                // An addressed message goes to one session: once delivered, or waiting in the queue of a session that
+                // is open or can be reopened, the others leave it without routing it again. Routed again at every
+                // watch's poll, one message rewrote the same log line 80 times a minute for 6 hours and kept the
+                // database busy (2026-11-30). Only a queue nobody can reopen (session gone from the index) is routed again.
                 if try Bool.fetchOne(db, sql: """
                     SELECT 1 FROM room_inbox i WHERE i.ref=? AND (i.delivered_at IS NOT NULL
-                        OR EXISTS(SELECT 1 FROM live_processes l WHERE l.session_id=i.session_id)) LIMIT 1
+                        OR EXISTS(SELECT 1 FROM live_processes l WHERE l.session_id=i.session_id)
+                        OR EXISTS(SELECT 1 FROM sessions s WHERE s.id=i.session_id AND s.deleted_at IS NULL)) LIMIT 1
                     """, arguments: [ref]) == true {
                     continue
                 }
@@ -149,24 +203,22 @@ public enum BusDelivery {
                     route = known
                 } else {
                     route = try follows(db, bus: bus, identity: identity, thread: thread, holder: r["claimed_by"], session: session,
-                                        scopes: scopes, scope: r["scope"], cwd: cwd, text: r["text"] ?? "", rivals: rivals, now: now)
+                                        scopes: scopes, scope: r["scope"], text: r["text"] ?? "", rivals: rivals)
                     let holder: String?
                     switch route {
                     case .mine: holder = session
                     case .keptFor(let other, _): holder = other
                     case .notMine: holder = nil
                     }
-                    if let holder {
-                        try db.execute(sql: "UPDATE bus_threads SET claimed_by=? WHERE bus_id=? AND thread=?",
-                                       arguments: [holder, bus, thread])
-                    }
+                    if let holder { try setHolder(db, bus: bus, thread: thread, session: holder) }
                 }
                 switch route {
                 case .notMine:
                     held[thread] = route
                     continue
                 case .keptFor(let other, let why):
-                    // The thread's holder sleeps: the message waits in its queue, read when it is resumed.
+                    // The thread's holder is closed or asleep: the message waits in its queue, read when the daemon
+                    // reopens it (`wakeups`) or when it is resumed by hand.
                     if try Bool.fetchOne(db, sql: "SELECT 1 FROM room_inbox WHERE session_id=? AND ref=?",
                                          arguments: [other, ref]) != true {
                         _ = try RoomInbox.post(db, room: "\(bus) #\(thread)", session: other, author: name(of: sender),
@@ -182,7 +234,7 @@ public enum BusDelivery {
                 // A broadcast in a thread a live session of this Mac follows goes to that session only: it is the
                 // conversation's next message, and every other woken session could reply and take the thread over
                 // (seen on 2026-11-29: a broadcast in a followed thread woke a second session, which replied).
-                if let first = try candidates(db, bus: bus, identity: identity, thread: thread).first,
+                if let first = try follower(db, bus: bus, identity: identity, thread: thread),
                    first != session, try live(db, first) { continue }
                 guard let scopes, inScope(r["scope"], scopes) else { continue }
             }
@@ -247,18 +299,21 @@ public enum BusDelivery {
     ///    words with it, counting only the words no other part has. The session following the thread keeps it unless
     ///    another part has more than twice its own words: a topic handed from one session to another is still one topic.
     /// nil: the thread's usual rule (`follows`). A message naming a session (`Re #xxxxxxxx`) keeps that rule too.
-    /// `queue`: the session is asleep or closed a moment ago, the message waits in its queue; otherwise it takes it on
-    /// its next turn or through its watch.
+    /// `queue`: the session is not running (the follower, asleep or closed a moment ago), the message waits in its queue;
+    /// otherwise it takes it on its next turn or through its watch.
     static func topicRoute(_ db: Database, bus: String, identity: String, thread: String, text: String,
                            rivals: [BusElection.Rival]?, now: Int64) throws -> (session: String, why: String, queue: Bool)? {
-        guard let first = try candidates(db, bus: bus, identity: identity, thread: thread).first,
+        guard let first = try follower(db, bus: bus, identity: identity, thread: thread),
               try namedSession(db, text: text) == nil else { return nil }
         let words = BusElection.words(text).subtracting(BusElection.stopwords)
         guard !words.isEmpty else { return nil }
         let rivals = rivals ?? []
-        // Can it receive now (false), later from its queue (true), or not at all (nil)?
+        // Can it receive now (false), later from its queue (true), or not at all (nil)? The follower always competes,
+        // closed or not: it is reopened for its messages. Left out, its part of the thread no longer counted, and any
+        // open participant with a word of its own took the message.
         func reach(_ s: String) throws -> Bool? {
             if try live(db, s) { return false }
+            if s == first { return true }
             if rivals.contains(where: { $0.session == s && $0.asleep }) { return true }
             if try activeWithinWindow(db, s, now: now) { return true }
             return nil
@@ -308,37 +363,26 @@ public enum BusDelivery {
     /// session gets a thread it did not follow (`RoomInbox.Pending.route`), once per thread.
     enum Route: Equatable {
         case mine(_ why: String?)
-        /// To a sleeping session tuned to the topic, rather than to the one asking.
+        /// To a session that is closed or asleep, rather than to the one asking: the message waits in its queue and the
+        /// daemon reopens it (`wakeups`).
         case keptFor(_ session: String, _ why: String?)
         case notMine
     }
 
     /// Where this thread's messages go, seen from `session`. The thread comes before the scope:
-    /// 1. the session following the thread (`candidates`, the first one) receives it, whatever its scope;
-    /// 2. if that one is closed but tuned to a channel and among the `rivals`, or wrote within the delivery `window`,
-    ///    its messages wait for it; otherwise only a session in the same folder takes it over, warned that the topic
-    ///    was another session's (unknown folder: like a thread nobody follows);
+    /// 1. the session following the thread (`follower`) receives it, whatever its scope;
+    /// 2. closed or asleep, however long ago, it keeps the thread: its messages wait in its queue and the daemon reopens
+    ///    it. No other session takes it over, not even one in the same folder: that fallback gave a topic to unrelated
+    ///    sessions, twice in a row on 2026-11-29 and 2026-12-05 (a crawler question reached a DNS session);
     /// 3. a thread nobody follows keeps the old bus's rule: declared scope, a session that may hold it (`mayHold`),
     ///    and among the `rivals`, the elected one (`BusElection`), otherwise the first session to ask.
     static func follows(_ db: Database, bus: String, identity: String, thread: String, holder: String?, session: String,
-                        scopes: Set<String>?, scope: String?, cwd: String?, text: String = "",
-                        rivals: [BusElection.Rival]? = nil, now: Int64 = nowMs()) throws -> Route {
-        if let first = try candidates(db, bus: bus, identity: identity, thread: thread).first {
+                        scopes: Set<String>?, scope: String?, text: String = "",
+                        rivals: [BusElection.Rival]? = nil) throws -> Route {
+        if let first = try follower(db, bus: bus, identity: identity, thread: thread) {
             if first == session { return .mine(nil) }
             if try live(db, first) { return .notMine }
-            if rivals?.contains(where: { $0.session == first && $0.asleep }) == true { return .keptFor(first, nil) }
-            // Closed a moment ago (resumed to reload its hooks, quit for the evening): the thread stays with it and its
-            // messages wait for its return. Giving them to another session of the same folder handed a conversation to an
-            // unrelated session (seen on 2026-11-29: a message meant for the session following the thread reached a
-            // study session open in the same folder while the first one was being resumed).
-            if try activeWithinWindow(db, first, now: now) { return .keptFor(first, nil) }
-            // Unknown folder (session missing from the index): nothing restricts, the unfollowed-thread rule applies.
-            if let theirs = try self.cwd(db, first).map({ ($0 as NSString).standardizingPath }) {
-                guard let cwd, (cwd as NSString).standardizingPath == theirs else { return .notMine }
-                AgtLog.shared.info("espace : fil #\(thread) remis à \(session.prefix(8)) (même dossier), sa session \(first.prefix(8)) est fermée")
-                return .mine(L(format: "the session that followed this thread (%@) is closed, the message comes to you because you work in the same folder. Do not take over its topic without the user's agreement.",
-                               try title(db, first)))
-            }
+            return .keptFor(first, nil)
         }
         // Addressed to a session of this Mac by name (`Re #xxxxxxxx` at its opening, `agco bus send --to-session`).
         if let named = try namedSession(db, text: text) {

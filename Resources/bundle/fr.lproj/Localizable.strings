@@ -3503,6 +3503,9 @@
 /* agcod/LimitMethods.swift */
 "%@ can resume" = "%@ peut reprendre";
 "%@ woken up" = "%@ réveillée";
+"A message from %@ was waiting for it in thread %@: the session resumed in a new tab." = "Un message de %@ l'attendait dans le fil %@ : la session a repris dans un nouvel onglet.";
+"%@ could not be reopened" = "%@ n'a pas pu être rouverte";
+"A message from %@ is waiting for it in thread %@: %@" = "Un message de %@ l'attend dans le fil %@ : %@";
 "The limit has reset, but the session could not be reopened: %@" = "La limite est réinitialisée, mais la session n'a pas pu être rouverte : %@";
 "The limit has reset." = "La limite est réinitialisée.";
 "The limit has reset: the session resumed in a new tab." = "La limite est réinitialisée : la session a repris dans un nouvel onglet.";
@@ -3735,7 +3738,6 @@
 "Routing: %@" = "Routage : %@";
 "(truncated, the full text is in the room)" = "(tronqué, le texte complet est dans la salle)";
 "(truncated, full text: agco bus show %@ --bus %@)" = "(tronqué, texte complet : agco bus show %@ --bus %@)";
-"the session that followed this thread (%@) is closed, the message comes to you because you work in the same folder. Do not take over its topic without the user's agreement." = "la session qui suivait ce fil (%@) est fermée, le message t'arrive parce que tu travailles dans le même dossier. Ne reprends pas son sujet sans l'accord de l'utilisateur.";
 "kept for you while you were asleep: %@" = "gardé pour toi pendant ton sommeil : %@";
 "new thread, given to you because you listen to the channel “%@”." = "nouveau fil, confié à toi parce que tu écoutes le canal « %@ ».";
 "new thread, given to you because your title, folder or channels share these words with it: %@. If the topic belongs to another session, tell the user instead of taking it." = "nouveau fil, confié à toi parce que ton titre, ton dossier ou tes canaux partagent ces mots avec lui : %@. Si le sujet appartient à une autre session, dis-le à l'utilisateur au lieu de le prendre.";

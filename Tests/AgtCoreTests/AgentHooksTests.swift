@@ -184,13 +184,13 @@ struct AgentHooksTests {
         #expect(try q.read { try RoomInbox.pending($0, session: "s1") }.first?.source == "bus")
     }
 
-    /// Delivery of a space message: only to an open session holding the thread, never guessed.
-    @Test func teamSpaceMessagesGoOnlyToTheOpenSessionThatHoldsTheThread() throws {
+    /// Delivery of a space message: to the session following the thread, open or not, never guessed.
+    @Test func teamSpaceMessagesGoOnlyToTheSessionThatFollowsTheThread() throws {
         let q = try DatabaseQueue()
         try AgtSchema.migrator.migrate(q)
         let bus = "espace-acme"
         func who(_ thread: String) throws -> String? {
-            try q.read { try BusDelivery.session($0, bus: bus, identity: "alice", thread: thread) }
+            try q.read { try BusDelivery.follower($0, bus: bus, identity: "alice", thread: thread) }
         }
         try q.write { db in
             for (id, at) in [("aaaa1111-0000", 30), ("bbbb2222-0000", 20), ("cccc3333-0000", 10)] {
@@ -207,7 +207,7 @@ struct AgentHooksTests {
         }
         #expect(try who("t1") == "bbbb2222-0000")
         #expect(try who("t2") == "aaaa1111-0000")
-        #expect(try who("t3") == nil)
+        #expect(try who("t3") == "cccc3333-0000", "closed, it keeps its thread: it is reopened for its messages")
         #expect(try who("t4") == nil, "l'étiquette d'un autre poste ne désigne pas une session de ce Mac")
         #expect(try who("inconnu") == nil)
     }
@@ -244,14 +244,15 @@ struct AgentHooksTests {
         #expect(try claim("s2", ["app", "data"]) == 2)
         #expect(try texts("s2") == ["pour la data", "à tous"])
         #expect(try claim("s1", ["app"]) == 0, "un message n'est remis qu'une fois")
-        // The session that held the thread is closed: another one takes it over.
+        // The session that held the thread is closed and missing from the index, so it cannot be reopened: another
+        // one takes it over.
         try q.write { try $0.execute(sql: "DELETE FROM live_processes WHERE session_id='s1'") }
         #expect(try claim("s3", ["app"]) == 2)
         #expect(try texts("s3") == ["question", "à tous"])
-        #expect(try q.read { try BusDelivery.session($0, bus: bus, identity: "alice", thread: "t1") } == nil,
-                "s3 n'est pas dans live_processes")
+        #expect(try q.read { try BusDelivery.follower($0, bus: bus, identity: "alice", thread: "t1") } == nil,
+                "s3 is neither running nor indexed")
         try q.write { try $0.execute(sql: "INSERT INTO live_processes(pid, proc_start, session_id) VALUES(3, 1, 's3')") }
-        #expect(try q.read { try BusDelivery.session($0, bus: bus, identity: "alice", thread: "t1") } == "s3",
+        #expect(try q.read { try BusDelivery.follower($0, bus: bus, identity: "alice", thread: "t1") } == "s3",
                 "les messages suivants du fil vont à la session qui l'a réservé")
     }
 
@@ -285,14 +286,14 @@ struct AgentHooksTests {
     }
 
     /// The thread comes before the scope: the session that wrote in a thread gets the follow-up, even with no scope;
-    /// a session that only claimed the thread does not take it from it; once it is closed, only a session in the same
-    /// folder takes it over.
+    /// a session that only claimed the thread does not take it from it; once it is closed, no other session takes it
+    /// over, not even one in the same folder: the message waits for it.
     @Test func theThreadComesBeforeTheScope() throws {
         let q = try DatabaseQueue()
         try AgtSchema.migrator.migrate(q)
         let bus = "espace-acme", now: Int64 = 100_000_000
-        func claim(_ sid: String, _ scopes: Set<String>?, cwd: String? = nil) throws -> Int {
-            try q.write { try BusDelivery.claim($0, bus: bus, identity: "alice", session: sid, scopes: scopes, cwd: cwd, now: now) }
+        func claim(_ sid: String, _ scopes: Set<String>?) throws -> Int {
+            try q.write { try BusDelivery.claim($0, bus: bus, identity: "alice", session: sid, scopes: scopes, now: now) }
         }
         try q.write { db in
             try db.execute(sql: "INSERT INTO projects(id, cwd) VALUES(1, '/w/app'), (2, '/w/site')")
@@ -309,11 +310,12 @@ struct AgentHooksTests {
         }
         #expect(try claim("cccc3333-0000", ["data"]) == 0, "réserver le fil ne prend pas la conversation de celle qui y a écrit")
         #expect(try claim("aaaa1111-0000", nil) == 1, "sans périmètre, et la réponse porte [data] : elle la reçoit quand même")
-        // It closes: a session in another folder does not take over the thread, one in the same folder does.
+        // It closes: neither a session in another folder nor one in the same folder takes over the thread.
         try q.write { try $0.execute(sql: "DELETE FROM live_processes WHERE session_id='aaaa1111-0000'") }
         try q.write { try $0.execute(sql: "DELETE FROM room_inbox") }
-        #expect(try claim("cccc3333-0000", ["data"], cwd: "/w/site") == 0)
-        #expect(try claim("dddd4444-0000", nil, cwd: "/w/app") == 1)
+        #expect(try claim("cccc3333-0000", ["data"]) == 0)
+        #expect(try claim("dddd4444-0000", nil) == 0)
+        #expect(try q.read { try RoomInbox.pending($0, session: "aaaa1111-0000") }.map(\.text) == ["réponse"])
     }
 
     /// A session following a thread that closed a moment ago (resumed to reload its hooks) keeps the thread: the
@@ -334,7 +336,7 @@ struct AgentHooksTests {
                 (?, 'S', 2, 'bob@app#bbbb2222', 'alice', 't1', ?, 'reply')
                 """, arguments: [bus, now - 60_000, bus, now - 1000])
         }
-        let got = try q.write { try BusDelivery.claim($0, bus: bus, identity: "alice", session: "dddd4444-0000", scopes: nil, cwd: "/w/app", now: now) }
+        let got = try q.write { try BusDelivery.claim($0, bus: bus, identity: "alice", session: "dddd4444-0000", scopes: nil, now: now) }
         #expect(got == 0, "the session of the same folder does not take the thread")
         #expect(try q.read { try RoomInbox.pending($0, session: "aaaa1111-0000") }.map(\.text) == ["reply"])
         #expect(try q.read { try String.fetchOne($0, sql: "SELECT claimed_by FROM bus_threads WHERE thread='t1'") } == "aaaa1111-0000")

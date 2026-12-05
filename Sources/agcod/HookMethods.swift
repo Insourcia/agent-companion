@@ -130,8 +130,7 @@ extension Services {
             let n = try d.db.write { db in
                 let rivals = try busRivals(db, me: (sid, cwd), tuned: tuned, now: now)
                 return try configs.reduce(0) { sum, c in
-                    sum + (try BusDelivery.claim(db, bus: c.name, identity: c.identity, session: sid, scopes: scopes, cwd: cwd,
-                                                 rivals: rivals))
+                    sum + (try BusDelivery.claim(db, bus: c.name, identity: c.identity, session: sid, scopes: scopes, rivals: rivals))
                 }
             }
             if n > 0 {
@@ -143,13 +142,13 @@ extension Services {
         }
     }
 
-    /// The sessions that can take a new message now: `me`, the idle sessions whose watch is running and whose
-    /// process is alive, and the sessions tuned to a channel (asleep or busy, on their channel only). For each, its
-    /// scopes, channels, title and folder (`BusElection.Rival`).
-    static func busRivals(_ db: Database, me: (session: String, cwd: String?), tuned: BusChannels,
+    /// The sessions that can take a new message now: `me` (the session asking, none when a message arrives), the idle
+    /// sessions whose watch is running and whose process is alive, and the sessions tuned to a channel (asleep or busy,
+    /// on their channel only). For each, its scopes, channels, title and folder (`BusElection.Rival`).
+    static func busRivals(_ db: Database, me: (session: String, cwd: String?)?, tuned: BusChannels,
                           now: Int64) throws -> [BusElection.Rival] {
-        var who = [me]
-        for w in busWatchers.active(now: now) where w.session != me.session {
+        var who: [(session: String, cwd: String?)] = me.map { [$0] } ?? []
+        for w in busWatchers.active(now: now) where w.session != me?.session {
             guard try Bool.fetchOne(db, sql: "SELECT 1 FROM live_processes WHERE session_id=? LIMIT 1",
                                     arguments: [w.session]) == true else { continue }
             who.append(w)

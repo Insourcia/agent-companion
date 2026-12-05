@@ -54,23 +54,29 @@ extension Services {
         let arrivals = SpaceArrivals(d)
         spaceArrivals = arrivals
         arrivals.start()
+        startBusWakeups(d)
     }
 
-    /// Direct message from the team space, delivered to the open session that holds its thread: the one that claimed
-    /// it, or the one on this Mac that wrote to it (the sender's session label). The UserPromptSubmit hook hands it
-    /// over on the next turn (`RoomInbox`, source "bus"). No reliable session (new thread, closed session): nothing
-    /// is guessed here, the first turn of a session in the right scope will claim it (`BusDelivery.claim`,
-    /// UserPromptSubmit hook). A session in auto-reply mode does not get it: it would reply
-    /// twice. The legacy bus has its own delivery scripts: only the space goes through here.
+    /// Direct message from the team space, delivered as soon as it arrives to the session that follows its thread: the
+    /// one it was handed to, the one on this Mac that wrote to it (the sender's session label), or the one that claimed
+    /// it; or to the session of another topic inside the thread (`BusDelivery.arrival`). Open, the session gets it from
+    /// its watch or on its next turn (`RoomInbox`, source "bus"); closed or asleep, the message waits in its queue and
+    /// the session is reopened (`runBusWakeups`). Nobody follows the thread: nothing is guessed here, the first turn of
+    /// a session in the right scope will claim it (`BusDelivery.claim`). A session in auto-reply mode does not get it:
+    /// it would reply twice. The legacy bus has its own delivery scripts: only the space goes through here.
     static func deliverToSession(_ d: Daemon, _ c: BusConfig, _ thread: String, _ env: BusEnvelope, sentAt: Int64, ref: String) {
         guard c.isTeamChannel, env.recipient == c.identity else { return }
+        let now = nowMs()
+        let tuned = d.setting(BusChannels.settingKey, as: BusChannels.self) ?? BusChannels()
         let posted = try? d.db.write { db -> Bool in
-            guard let sid = try BusDelivery.session(db, bus: c.name, identity: c.identity, thread: thread),
-                  try BusAutoReply.mode(db, session: sid) == .off,
-                  try Bool.fetchOne(db, sql: "SELECT 1 FROM room_inbox WHERE session_id=? AND ref=?", arguments: [sid, ref]) != true
+            let rivals = try busRivals(db, me: nil, tuned: tuned, now: now)
+            guard let to = try BusDelivery.arrival(db, bus: c.name, identity: c.identity, thread: thread, text: env.text,
+                                                   rivals: rivals, now: now),
+                  try BusAutoReply.mode(db, session: to.session) == .off,
+                  try Bool.fetchOne(db, sql: "SELECT 1 FROM room_inbox WHERE ref=?", arguments: [ref]) != true
             else { return false }
-            _ = try RoomInbox.post(db, room: "\(c.name) #\(thread)", session: sid, author: env.senderName, text: env.text,
-                                   now: sentAt, source: "bus", ref: ref)
+            _ = try RoomInbox.post(db, room: "\(c.name) #\(thread)", session: to.session, author: env.senderName, text: env.text,
+                                   now: sentAt, source: "bus", ref: ref, route: to.why)
             return true
         }
         if posted == true { d.server.notifyChanged(["room_inbox"]) }
