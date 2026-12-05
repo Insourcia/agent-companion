@@ -743,31 +743,6 @@ public enum QuotaAlerts {
     }
 }
 
-/// Profile for a new session (the shell's `claude` function, `agco profiles pick`): the pinned profile if there
-/// is one, otherwise the one with the most headroom. A profile's headroom is the smallest remainder of its 5 h
-/// and weekly windows (a plan without a 5 h window only has the week). A reading older than one hour does not
-/// count: better to let Claude Code start as before than to choose on a stale value.
-public enum ProfilePicker {
-    public struct Candidate: Sendable {
-        public var id: Int64; public var configDir: String
-        public init(id: Int64, configDir: String) { self.id = id; self.configDir = configDir }
-    }
-
-    public static func headroom(_ c: QuotaQueries.Current) -> Double? {
-        let five = c.windows.first { $0.window == "five_hour" }?.utilization
-        guard let week = c.windows.first(where: { $0.window == "seven_day" })?.utilization ?? five else { return nil }
-        return max(0, 100 - max(five ?? 0, week))
-    }
-
-    public static func pick(_ candidates: [Candidate], current: [QuotaQueries.Current], pinned: Int64?, now: Int64 = nowMs()) -> Candidate? {
-        if let pinned, let p = candidates.first(where: { $0.id == pinned }) { return p }
-        let fresh = Dictionary(current.filter { now - $0.readAt < 3_600_000 }.map { ($0.profileID, $0) }, uniquingKeysWith: { a, _ in a })
-        return candidates.compactMap { c in fresh[c.id].flatMap(headroom).map { (c, $0) } }
-            .sorted { $0.1 != $1.1 ? $0.1 > $1.1 : $0.0.id < $1.0.id }
-            .first?.0
-    }
-}
-
 /// Direct quota reading: reads Claude Code's OAuth token from the keychain and calls the undocumented usage
 /// endpoint. It is the default source: a fresh install turns it on, and the written setting no longer
 /// changes on its own. Claude Code's legal page forbids third-party developers to "collect, store, or

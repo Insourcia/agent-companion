@@ -208,6 +208,10 @@ struct SessionsList: View {
                 if !r.isSubagent, r.session.state.isLive, r.session.isWaiting {
                     Text(Waiting.short(since: r.session.statusSince)).font(Typo.numbers.weight(.medium)).cellForeground(tone: .warn).lineLimit(1)
                         .help(Waiting.label(r.session.waitingFor ?? "", since: r.session.statusSince))
+                } else if !r.isSubagent, r.session.isStalled, let since = r.session.noOutputSince {
+                    // Says it is working while nothing comes out: maybe stuck.
+                    Text(StallDetector.short(since: since)).font(Typo.numbers.weight(.medium)).cellForeground(tone: .warn).lineLimit(1)
+                        .help(L("Working, but nothing has come out and its processes are idle: it may be stuck.") + " " + StallDetector.label(since: since))
                 } else {
                     Text(Format.ago(r.lastActivity)).font(Typo.numbers).cellForeground().lineLimit(1)
                 }

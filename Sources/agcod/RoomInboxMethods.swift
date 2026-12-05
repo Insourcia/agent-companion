@@ -11,8 +11,16 @@ extension Services {
         let s = d.server
         s.register("rooms.inbox.ack") { p in
             let ids = (p?["ids"]?.arrayValue ?? []).compactMap(\.intValue)
-            try d.db.write { try RoomInbox.markDelivered($0, ids: ids) }
+            let now = nowMs()
+            try d.db.write { try RoomInbox.markDelivered($0, ids: ids, now: now) }
             if !ids.isEmpty { d.server.notifyChanged(["room_inbox"]) }
+            // Acknowledged by the watch: check in the transcript that Claude Code turned the messages into a turn.
+            if let w = p?["wake_check"], let sid = w["session"]?.stringValue, let path = w["transcript"]?.stringValue,
+               let marker = w["marker"]?.stringValue, !marker.isEmpty, !ids.isEmpty,
+               let offset = w["offset"]?.intValue, offset >= 0 {
+                checkWakeDelivery(d, WakeCheck(session: sid, ids: ids, deliveredAt: now, transcript: path,
+                                               offset: UInt64(offset), marker: marker))
+            }
             return ["ok": true, "delivered": .int(Int64(ids.count))]
         }
         s.register("rooms.inbox.post") { p in

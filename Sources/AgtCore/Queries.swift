@@ -110,6 +110,10 @@ public struct SessionSummary: Codable, Sendable, Identifiable, Hashable {
     }
     public var hook: HookFlags? = nil
     public var isUnread: Bool { hook?.unread == true }
+    /// Live session that says it is working while nothing comes out: its last output (ms), otherwise nil.
+    public var noOutputSince: Int64? = nil
+    /// Looks stuck, and is not waiting for the user.
+    public var isStalled: Bool { noOutputSince != nil && !isWaiting && state.isLive }
     public var projectName: String { project.map { ($0 as NSString).lastPathComponent } ?? "—" }
 
     /// Typed filter: display name, other names, project, identifier prefix; ignoring case and accents.
@@ -262,12 +266,13 @@ public enum Queries {
           (lp.rss_bytes + COALESCE(lp.children_rss_bytes, 0)) AS lp_rss,
           ss.slept_at AS ss_slept_at,
           sh.stop_at AS sh_stop, sh.focused_at AS sh_focus, sh.prompt_at AS sh_prompt, sh.failure AS sh_failure,
-          sh.background_tasks AS sh_bg
+          sh.background_tasks AS sh_bg, st.last_output_at AS st_last_output
         FROM sessions s
         LEFT JOIN projects p ON p.id=s.project_id
         LEFT JOIN live_processes lp ON lp.session_id=s.id
         LEFT JOIN sleep_states ss ON ss.session_id=s.id
         LEFT JOIN session_hooks sh ON sh.session_id=s.id
+        LEFT JOIN session_stalls st ON st.session_id=s.id
         """
 
     static func summary(_ r: Row, now: Int64 = nowMs()) -> SessionSummary {
@@ -306,7 +311,7 @@ public enum Queries {
             pid: (pid).map { Int32($0) }, tty: r["lp_tty"], itermSessionID: r["lp_iterm"], itermWindow: r["lp_iwin"], itermTab: r["lp_itab"], liveStatus: r["lp_status"],
             sleptAt: r["ss_slept_at"], cwd: r["cwd"], otherNames: names.isEmpty ? nil : names,
             waitingFor: r["lp_waiting"], statusSince: r["lp_since"],
-            hook: pid == nil ? nil : hookFlags(r))
+            hook: pid == nil ? nil : hookFlags(r), noOutputSince: pid == nil ? nil : r["st_last_output"])
     }
 
     /// What the hooks say about a live session (unread, blocked by quota, background tasks).

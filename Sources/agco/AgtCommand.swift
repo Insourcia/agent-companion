@@ -17,7 +17,7 @@ struct AgtCommand: ParsableCommand {
         subcommands: [SessionsCommand.self, ShowCommand.self, SearchCommand.self, ResumeCommandCommand.self,
                       OpenCommand.self, SleepCommand.self, WakeCommand.self, KeepCommand.self, UnkeepCommand.self,
                       RestoreCommand.self, MoveCommand.self, DeleteCommand.self, MoveProjectCommand.self,
-                      HibernateCommand.self, ITermCommand.self, TerminalCommand.self, EditCommand.self, PointCommand.self, AnalyzeCommand.self,
+                      HibernateCommand.self, LeftoversCommand.self, RecapCommand.self, StallAlertCommand.self, ITermCommand.self, TerminalCommand.self, EditCommand.self, PointCommand.self, AnalyzeCommand.self,
                       TasksCommand.self, LLMCommand.self, MergeCommand.self, BusCommand.self, QuotasCommand.self, ProfilesCommand.self, ShellCommand.self, StatuslineReportCommand.self, ExportCommand.self, DestCommand.self, CostsCommand.self, MCPCommand.self, MCPRelayCommand.self, HooksCommand.self, HookCommand.self, RoomCommand.self, AskCommand.self, TeamCommand.self, KitCommand.self, SendCommand.self, IntegrationsCommand.self, EventsCommand.self, DaemonCommand.self])
 }
 

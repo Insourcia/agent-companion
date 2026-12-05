@@ -129,6 +129,9 @@ struct SessionCard: View {
                 // A waiting session says so instead of "Vivante": that is what calls for an action.
                 if s.state.isLive, let w = s.waitingFor {
                     Text(Waiting.label(w, since: s.statusSince)).font(Typo.secondary.weight(.semibold)).foregroundStyle(theme.warn)
+                } else if s.isStalled, let since = s.noOutputSince {
+                    Text(StallDetector.label(since: since)).font(Typo.secondary.weight(.semibold)).foregroundStyle(theme.warn)
+                        .help("Working, but nothing has come out and its processes are idle: it may be stuck.")
                 } else {
                     Text(SessionStateIcon.label(s.state, lastMessageAt: s.lastMessageAt)).font(Typo.secondary).foregroundStyle(theme.muted)
                 }

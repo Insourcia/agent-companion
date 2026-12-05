@@ -23,6 +23,7 @@ enum Services {
         let interval = Double(ProcessInfo.processInfo.environment["AGT_SCAN_INTERVAL"] ?? "") ?? 60
         svc.start(scanInterval: interval)
         startLifecycle(d, ingest: svc)
+        startSessionMonitor(d)
         startLLM(d)
         startMerge(d)
         startBus(d)

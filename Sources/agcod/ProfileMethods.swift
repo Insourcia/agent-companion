@@ -89,24 +89,89 @@ extension Services {
         }
 
         s.register("profiles.pick") { p in
-            let rows = try d.db.read { try ProfileRow.fetchAll($0) }.filter { $0.enabled && $0.agent == "claude-code" }
-            // `claude --resume <id>`: the session only reopens in the folder that keeps its transcript.
+            let all = try d.db.read { try ProfileRow.fetchAll($0) }.filter { $0.agent == "claude-code" }
+            let candidates = all.map { ProfilePicker.Candidate(id: $0.id, configDir: $0.configDir, label: $0.label, enabled: $0.enabled,
+                                                               account: $0.accountUUID) }
+            let cwd = p?["cwd"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 }
+            var holder: Int64?
+            var holderReason = ProfilePicker.Reason.resume
             if let sid = p?["resume"]?.stringValue, !sid.isEmpty {
-                let owner = try d.db.read { db in
-                    try Int64.fetchOne(db, sql: """
-                        SELECT profile_id FROM session_copies WHERE session_id = ? AND is_subagent = 0 AND state IS NOT 'gone'
-                        ORDER BY last_ingested_at DESC LIMIT 1
-                        """, arguments: [sid])
-                }
-                if let owner, let row = rows.first(where: { $0.id == owner }) {
-                    return ["config_dir": .string(row.configDir), "label": .string(row.displayLabel), "pinned": .bool(false), "resume": .bool(true)]
-                }
+                holder = try d.db.read { try ProfilePicker.resumeHolder($0, session: sid) }
+            } else if p?["continue"]?.boolValue == true, let cwd {
+                holderReason = .continue
+                holder = try d.db.read { try ProfilePicker.continueHolder($0, cwd: cwd) }
             }
             let current = try d.db.read { try QuotaQueries.current($0) }
             let pinned = d.setting("profiles.pinned", as: Int64.self)
-            let choice = ProfilePicker.pick(rows.map { .init(id: $0.id, configDir: $0.configDir) }, current: current, pinned: pinned)
-            guard let c = choice, let row = rows.first(where: { $0.id == c.id }) else { return ["config_dir": .null] }
-            return ["config_dir": .string(c.configDir), "label": .string(row.displayLabel), "pinned": .bool(pinned == c.id)]
+            let rules = FolderRules.decode(try d.db.read { try String.fetchOne($0, sql: "SELECT value FROM settings WHERE key=?", arguments: [FolderRules.key]) })
+            let outcome = ProfilePicker.choose(candidates, account: p?["account"]?.stringValue, holder: holder, holderReason: holderReason,
+                                               pinned: pinned, rules: rules, cwd: cwd, current: current)
+            switch outcome {
+            case .none:
+                return ["config_dir": .null]
+            case .unknownAccount(let name):
+                throw AgtError.notFound(ProfilePicker.unknownAccountMessage(name, candidates))
+            case .chosen(let c):
+                let label = all.first { $0.id == c.profile.id }?.displayLabel ?? c.profile.accountName
+                var o: [String: JSONValue] = ["config_dir": .string(c.profile.configDir), "label": .string(label), "name": .string(c.profile.accountName),
+                                              "reason": .string(c.reason.rawValue), "pinned": .bool(c.reason == .pinned),
+                                              "resume": .bool(c.reason == .resume || c.reason == .continue)]
+                if let r = c.rule { o["rule"] = .string(r.folder) }
+                if let l = c.limit {
+                    o["limit"] = ["window": l.window.map { .string($0) } ?? .null, "resets_at": .int(l.resetsAt)]
+                    if let a = c.alternative { o["alternative"] = .string(a.accountName) }
+                }
+                return .object(o)
+            }
+        }
+
+        // Folder rules (`FolderRules`): one profile per folder, kept in the settings next to the pinned profile.
+        func rules() throws -> [FolderRule] {
+            FolderRules.decode(try d.db.read { try String.fetchOne($0, sql: "SELECT value FROM settings WHERE key=?", arguments: [FolderRules.key]) })
+        }
+        func saveRules(_ list: [FolderRule]) throws -> JSONValue {
+            try d.db.write { db in
+                try db.execute(sql: "INSERT INTO settings(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                               arguments: [FolderRules.key, FolderRules.encode(list)])
+            }
+            d.server.notifyChanged(["settings"])
+            return try rulesJSON(list)
+        }
+        func rulesJSON(_ list: [FolderRule]) throws -> JSONValue {
+            let rows = try d.db.read { try ProfileRow.fetchAll($0) }
+            return ["rules": .array(list.map { r in
+                let row = rows.first { $0.id == r.profile }
+                var o: [String: JSONValue] = ["folder": .string(r.folder), "profile_id": .int(r.profile),
+                                              "followed": .bool(row?.enabled ?? false)]
+                if let row { o["label"] = .string(row.displayLabel); o["config_dir"] = .string(row.configDir) }
+                return .object(o)
+            })]
+        }
+
+        s.register("profiles.rules") { _ in try rulesJSON(try rules()) }
+
+        s.register("profiles.rule_add") { p in
+            guard let raw = p?["folder"]?.stringValue, !raw.isEmpty, let id = p?["profile"]?.intValue else {
+                throw AgtError.invalid(L("folder and profile expected"))
+            }
+            let folder = normalizeCwd(raw)
+            var isDir: ObjCBool = false
+            guard ((raw as NSString).expandingTildeInPath as NSString).isAbsolutePath, FileManager.default.fileExists(atPath: folder, isDirectory: &isDir), isDir.boolValue else {
+                throw AgtError.invalid(L(format: "%@ is not an existing folder", raw))
+            }
+            let row = try profileRow(id)
+            guard row.agent == "claude-code" else { throw AgtError.invalid(L(format: "%@ is not a Claude Code profile", row.displayLabel)) }
+            AgtLog.shared.info("folder rule: \(folder) → \(row.configDir)")
+            return try saveRules(FolderRules.adding(FolderRule(folder: folder, profile: id), to: try rules()))
+        }
+
+        s.register("profiles.rule_remove") { p in
+            guard let raw = p?["folder"]?.stringValue, !raw.isEmpty else { throw AgtError.invalid(L("folder expected")) }
+            guard let list = FolderRules.removing(raw, from: try rules()) else {
+                throw AgtError.notFound(L(format: "no folder rule for %@", raw))
+            }
+            AgtLog.shared.info("folder rule removed: \(raw)")
+            return try saveRules(list)
         }
 
         s.register("profiles.pin") { p in

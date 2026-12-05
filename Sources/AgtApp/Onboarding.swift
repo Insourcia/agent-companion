@@ -379,8 +379,8 @@ private struct CommandStep: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Choose the account when you type claude")
                     Paragraph(shellInstalled
-                        ? "Installed. In a new terminal, claude starts on the account with the most quota left (or the one you pin), and claude --resume <id> reopens the session in the account that holds it. To remove it: Settings › Profiles › Remove."
-                        : "Without it, claude always starts on the same account. With it, it starts on the one with the most quota left, or the one you pin. Adds a few lines to \(rcName), removable in one click.")
+                        ? "Installed. In a new terminal, claude starts on the account you pin, the one a folder rule gives, or the one with the most quota left. claude --resume <id> reopens the session in the account that holds it, and claude --account <name> starts on the account you name. Rules and removal: Settings › Profiles."
+                        : "Without it, claude always starts on the same account. With it, it starts on the one you pin, the one set for the folder, or the one with the most quota left. Adds a few lines to \(rcName), removable in one click.")
                     if !shellInstalled, let line = conflict {
                         Paragraph("Warning: \(rcName) already defines its own claude command (“\(line)”). Installing would replace it, so the button is disabled.")
                     }

@@ -35,6 +35,8 @@ public final class LiveService: @unchecked Sendable {
     let lock = NSLock()
     /// Performance view measurements, one per minute.
     let perf = PerfSampler()
+    /// What closed sessions left running, fed by each scan with its process table.
+    public let leftovers = LeftoverTracker()
     /// Last instant the process used a noticeable amount of CPU, per (pid, start).
     var cpuSeen: [String: (cpuMs: Int64, at: Int64, activeAt: Int64)] = [:]
     /// Activity threshold: more than 3 s of CPU since the previous sample taken at least 60 s earlier.
@@ -181,7 +183,10 @@ public final class LiveService: @unchecked Sendable {
     func refresh() {
         tick += 1
         guard let profiles = try? db.read({ try ProfileRow.fetchAll($0) }) else { return }
-        var live = Registry.live(profiles: profiles).filter { !isExcluded($0.entry.cwd) }
+        let table = Processes.all()
+        let all = Registry.live(profiles: profiles, table: table)
+        leftovers.observe(table: table, sessions: all)
+        var live = all.filter { !isExcluded($0.entry.cwd) }
         let hookStates = (try? db.read { db in
             try HookState.fetchAll(db, keys: live.map(\.entry.sessionId))
         }) ?? []
@@ -250,6 +255,7 @@ public final class LiveService: @unchecked Sendable {
                     if liveIDs.contains(sid), let s = live.first(where: { $0.entry.sessionId == sid }),
                        Int64(s.startSec) * 1000 > at - 1000, now - at > 10_000 {
                         try db.execute(sql: "DELETE FROM sleep_states WHERE session_id=?", arguments: [sid])
+                        try SleepHistory.record(db, sessionID: sid, event: .wake, at: now)
                         woke.append(sid)
                     }
                 }

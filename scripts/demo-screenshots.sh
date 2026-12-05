@@ -66,6 +66,8 @@ cp "$BIN/agcod" "$APP/Contents/Helpers/"
 # Un binaire de SwiftPM cherche Sparkle à côté de lui.
 [ ! -d "$BIN/Sparkle.framework" ] || ln -s "$BIN/Sparkle.framework" "$APP/Contents/MacOS/Sparkle.framework"
 cp -R Resources/bundle/fr.lproj Resources/bundle/en.lproj "$APP/Contents/Resources/"
+# L'icône : le récap de la semaine la reprend dans son image.
+cp Resources/bundle/AppIcon.icns "$APP/Contents/Resources/"
 VERSION=$(sed -n 's/.*static let version = "\(.*\)".*/\1/p' Sources/AgtCore/Paths.swift)
 sed -e "s/__VERSION__/$VERSION/" -e "s/__BUILD__/0/" Resources/bundle/Info.plist > "$APP/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier app.agentcompanion.demo" "$APP/Contents/Info.plist"

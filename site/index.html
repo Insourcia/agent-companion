@@ -111,7 +111,8 @@
   .faq details p { color: var(--muted); margin: 10px 0 0; }
 
   footer { border-top: 1px solid var(--line); padding-block: 34px calc(34px + env(safe-area-inset-bottom)); color: var(--muted); font-size: 14px; }
-  footer .wrap { display: flex; flex-wrap: wrap; gap: 12px 28px; justify-content: space-between; }
+  footer .wrap { display: flex; flex-wrap: wrap; gap: 12px 28px; justify-content: space-between; align-items: center; }
+  footer .badge img { display: block; width: 182px; height: auto; border-radius: 8px; }
 
   @media (max-width: 800px) {
     nav .links a:not(.gh) { display: none; }
@@ -240,6 +241,7 @@
     <span>Agent Companion is an <a href="https://insourcia.io">Insourcia</a> project, released under the MIT license.</span>
     <span>Not affiliated with or endorsed by Anthropic.</span>
     <span><a href="https://github.com/Insourcia/agent-companion">GitHub</a> · <a href="https://github.com/Insourcia/agent-companion/releases">Releases</a> · <a href="https://github.com/Insourcia/agent-companion/blob/main/docs/privacy.md">Privacy</a></span>
+    <a class="badge" href="https://macmenubar.com/agent-companion/"><img src="assets/macmenubar-badge.png" alt="Featured on MacMenuBar" width="182" height="42"></a>
   </div>
 </footer>
 

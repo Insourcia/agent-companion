@@ -176,7 +176,12 @@ struct MenuBarPopover: View {
                             Text(s.projectName).font(.system(size: 10.5)).foregroundStyle(theme.muted).lineLimit(1)
                         }
                         Spacer(minLength: 8)
-                        Text(Format.ago(s.lastMessageAt)).font(.system(size: 11)).foregroundStyle(theme.muted).monospacedDigit()
+                        if s.isStalled, let since = s.noOutputSince {
+                            Text(StallDetector.short(since: since)).font(.system(size: 11)).foregroundStyle(theme.warn).monospacedDigit()
+                                .help(StallDetector.label(since: since))
+                        } else {
+                            Text(Format.ago(s.lastMessageAt)).font(.system(size: 11)).foregroundStyle(theme.muted).monospacedDigit()
+                        }
                     }
                 }
                 .buttonStyle(PopoverRowStyle())

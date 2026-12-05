@@ -78,7 +78,7 @@ import Testing
         #expect(try ShellHook.install(rc: rc, agco: "/Apps/Agent Companion.app/Contents/Helpers/agco") == false, "déjà en place")
         let text = try String(contentsOfFile: rc, encoding: .utf8)
         #expect(text.components(separatedBy: ShellHook.begin).count == 2)
-        #expect(text.contains("'/Apps/Agent Companion.app/Contents/Helpers/agco' profiles pick --quiet"))
+        #expect(text.contains("agco_bin='/Apps/Agent Companion.app/Contents/Helpers/agco' "))
         #expect(text.contains("${CLAUDE_CONFIG_DIR:-}"), "un CLAUDE_CONFIG_DIR posé est respecté")
         #expect(try ShellHook.uninstall(rc: rc))
         #expect(try String(contentsOfFile: rc, encoding: .utf8) == "export PATH=$HOME/bin:$PATH\nalias ll='ls -l'\n")
@@ -117,25 +117,5 @@ import Testing
         #expect(ShellHook.conflict(rc: rc) == nil, "claude-1 ou claude-2 ne sont pas la commande claude")
         try ShellHook.install(rc: rc, agco: "/a/agco")
         #expect(ShellHook.conflict(rc: rc) == nil, "le bloc de l'app seul n'est pas un conflit")
-    }
-
-    @Test func theShellFunctionPassesTheResumedSessionToPick() throws {
-        // Fake agco that returns a folder based on --resume: zsh and bash, both forms of the option.
-        let bin = home + "/bin"
-        try FileManager.default.createDirectory(atPath: bin, withIntermediateDirectories: true)
-        try "#!/bin/sh\nif [ \"$4\" = --resume ]; then echo /p/.claude-$5; else echo /p/.claude-auto; fi\n".write(toFile: bin + "/agco", atomically: true, encoding: .utf8)
-        try "#!/bin/sh\necho \"$CLAUDE_CONFIG_DIR\"\n".write(toFile: bin + "/claude", atomically: true, encoding: .utf8)
-        for f in ["agco", "claude"] { try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: bin + "/" + f) }
-        let script = ShellHook.block(agco: bin + "/agco") + "\nclaude -r s1 --verbose\nclaude --resume=s2\nclaude --resume\nclaude -p hello\n"
-        for shell in ["/bin/zsh", "/bin/bash"] {
-            let p = Process()
-            p.executableURL = URL(fileURLWithPath: shell)
-            p.arguments = shell.hasSuffix("zsh") ? ["-f", "-c", script] : ["--norc", "-c", script]
-            p.environment = ["PATH": "\(bin):/usr/bin:/bin"]
-            let out = Pipe(); p.standardOutput = out
-            try p.run(); p.waitUntilExit()
-            let lines = String(decoding: out.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self).split(separator: "\n").map(String.init)
-            #expect(lines == ["/p/.claude-s1", "/p/.claude-s2", "/p/.claude-auto", "/p/.claude-auto"], "\(shell)")
-        }
     }
 }

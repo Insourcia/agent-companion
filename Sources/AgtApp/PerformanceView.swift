@@ -26,6 +26,10 @@ struct PerformanceView: View {
                             QuotaText.format(data.domain.lowerBound, "EEE d HH:mm")), systemImage: "clock.arrow.circlepath")
                         .font(Typo.secondary).foregroundStyle(theme.muted)
                 }
+                // What the app did this week, with an image to share; then what closed sessions left running. Both
+                // shown even before the first measurements, when nothing is open.
+                WeeklyRecapCard()
+                LeftoversCard()
                 if data.samples.isEmpty {
                     EmptyState(symbol: "chart.xyaxis.line", title: loading ? "Reading measurements…" : "No measurements yet",
                                message: "The daemon measures each live session once a minute: the first curves arrive within two minutes.") { EmptyView() }

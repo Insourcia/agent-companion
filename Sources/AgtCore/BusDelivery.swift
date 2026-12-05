@@ -293,20 +293,27 @@ public enum BusDelivery {
     /// A message of a followed thread that belongs to another topic than the thread's, and the session it goes to.
     /// A remote session writes all its messages in one thread (the thread is its identifier), whatever the topic: on
     /// 2026-11-30 a question on the team bus arrived in the thread of a map question, and its session got it.
-    /// 1. The message names a channel (`agco bus topic`) that a session outside the thread holds, that no session of the
-    ///    thread holds, and that the thread's conversation never mentioned: it goes to that session.
+    /// 1. The message names a channel (`agco bus topic`), all its words, that a session outside the thread holds, that no
+    ///    session of the thread holds, and that the thread's conversation never mentioned: it goes to that session.
     /// 2. Several sessions take part in the thread: it goes to the one whose part of the conversation shares the most
     ///    words with it, counting only the words no other part has. The session following the thread keeps it unless
     ///    another part has more than twice its own words: a topic handed from one session to another is still one topic.
-    /// nil: the thread's usual rule (`follows`). A message naming a session (`Re #xxxxxxxx`) keeps that rule too.
+    /// nil: the thread's usual rule (`follows`). A message naming a session or the thread itself (`Re #xxxxxxxx`) keeps
+    /// that rule too.
     /// `queue`: the session is not running (the follower, asleep or closed a moment ago), the message waits in its queue;
     /// otherwise it takes it on its next turn or through its watch.
     static func topicRoute(_ db: Database, bus: String, identity: String, thread: String, text: String,
                            rivals: [BusElection.Rival]?, now: Int64) throws -> (session: String, why: String, queue: Bool)? {
         guard let first = try follower(db, bus: bus, identity: identity, thread: thread),
               try namedSession(db, text: text) == nil else { return nil }
+        // `Re #<thread>`: the sender answers this very thread, its topic is the thread's (2026-12-05: Victor's
+        // "Re #6b7601bc … l'essai staging" went to the session holding the channel "essai-reveil").
+        if BusThreads.openingCitations(text).contains(where: { thread.hasPrefix($0) || $0.hasPrefix(thread) }) { return nil }
         let words = BusElection.words(text).subtracting(BusElection.stopwords)
         guard !words.isEmpty else { return nil }
+        // A channel is named when all its words appear: one common word of a two-word channel ("essai" of
+        // "essai-reveil") is not its topic.
+        let tokens = BusElection.channelWords(text)
         let rivals = rivals ?? []
         // Can it receive now (false), later from its queue (true), or not at all (nil)? The follower always competes,
         // closed or not: it is reopened for its messages. Left out, its part of the thread no longer counted, and any
@@ -324,7 +331,7 @@ public enum BusDelivery {
         for r in rivals.sorted(by: { $0.session < $1.session }) where !parts.contains(r.session) {
             for c in r.channels where !heldInThread.contains(c) {
                 let cw = BusElection.channelWords(c)
-                guard !cw.isDisjoint(with: words), cw.isDisjoint(with: firstWords), let queue = try reach(r.session) else { continue }
+                guard !cw.isEmpty, cw.isSubset(of: tokens), !cw.isDisjoint(with: words), cw.isDisjoint(with: firstWords), let queue = try reach(r.session) else { continue }
                 var why = L(format: "this message arrived in thread #%@, which session %@ follows, but it names the channel “%@” you hold: it comes to you, and the rest of the thread stays with that session. Answer this topic only.",
                             thread, try title(db, first), c)
                 if let wait = r.waiting[c] {

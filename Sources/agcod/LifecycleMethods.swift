@@ -66,6 +66,8 @@ extension Services {
         snaps.start()
         startRoomGuard(d, lc)
         registerLifecycleMethods(d)
+        startLeftovers(d)
+        registerRecapMethods(d)
     }
 
     static func ids(_ p: JSONValue?) throws -> [String] {

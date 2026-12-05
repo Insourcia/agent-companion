@@ -1,5 +1,6 @@
 import AgtCore
 import AgtQuota
+import AppKit
 import GRDB
 import ServiceManagement
 import SwiftUI
@@ -9,7 +10,7 @@ import UniformTypeIdentifiers
 /// 640-point window overflowed and did not say what goes together. The stored key (`settingsTab`)
 /// stays that of the former tabs, and the names those cited by the README and the docs ("Réglages › Profils").
 enum SettingsPane: String, CaseIterable, Identifiable {
-    case appearance = "apparence", profiles = "profils", hibernation, terminal, notifications, llm, projects = "projets", integrations, team = "equipe", daemon = "demon", updates = "misesajour"
+    case appearance = "apparence", profiles = "profils", hibernation, leftovers, terminal, notifications, llm, projects = "projets", integrations, team = "equipe", daemon = "demon", updates = "misesajour"
     var id: String { rawValue }
 
     enum Group: CaseIterable {
@@ -28,7 +29,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
     var group: Group {
         switch self {
         case .appearance, .profiles: .general
-        case .hibernation, .terminal, .notifications: .sessions
+        case .hibernation, .leftovers, .terminal, .notifications: .sessions
         case .llm, .projects: .analyses
         case .integrations, .team: .collaboration
         case .daemon, .updates: .system
@@ -40,6 +41,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .appearance: L("Appearance")
         case .profiles: L("Profiles")
         case .hibernation: L("Hibernation")
+        case .leftovers: L("Leftover processes")
         case .terminal: L("Terminal")
         case .notifications: L("Notifications")
         case .llm: L("LLM engine")
@@ -56,6 +58,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .appearance: "paintpalette.fill"
         case .profiles: "person.2.fill"
         case .hibernation: "moon.zzz.fill"
+        case .leftovers: "memorychip.fill"
         case .terminal: "terminal.fill"
         case .notifications: "bell.badge.fill"
         case .llm: "sparkles"
@@ -73,6 +76,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .appearance: .indigo
         case .profiles: .blue
         case .hibernation: .purple
+        case .leftovers: .pink
         case .terminal: Color(white: 0.28)
         case .notifications: .red
         case .llm: .orange
@@ -90,6 +94,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .appearance: "thème graphite braise clair sombre système densité liste barre des menus icône raccourci global theme dark light density menu bar hotkey shortcut"
         case .profiles: "compte claude profil dossier libellé statusline jeton relevé quotas fonction shell zshrc partager configuration ajouter nouvelles sessions account profile token share"
         case .hibernation: "veille endormir mémoire budget pression ram inactivité récentes réactivité observer sleep memory pressure idle"
+        case .leftovers: "processus restants orphelins serveur dev watcher navigateur playwright arrêter tuer nettoyer automatique mots protégés portly tmux mémoire leftover processes orphan kill stop clean auto protected words memory"
         case .terminal: "iterm iterm2 terminal onglet fenêtre autorisation automatisation applescript tab window permission"
         case .notifications: "notification bannière hook hooks permission tour fini inactivité doublon settings.json claude code alert banner turn idle duplicate"
         case .llm: "fournisseur clé api openrouter anthropic openai claude -p routage chaîne modèle journal titre plafond tâche de fond provider key routing model"
@@ -154,6 +159,7 @@ struct SettingsView: View {
         case .appearance: AppearanceSettings()
         case .profiles: ProfilesSettings()
         case .hibernation: HibernationSettings()
+        case .leftovers: LeftoverSettings()
         case .terminal: TerminalSettings()
         case .notifications: NotificationSettings()
         case .llm: LLMSettings()
@@ -444,7 +450,11 @@ struct ProfilesSettings: View {
     /// "compte de nouveau disponible" notification (`quota.recovery.enabled`, on by default).
     @State private var recovery = true
     @State private var shellConflict: String?
+    @State private var shellOutdated = false
     @State private var addingAccount = false
+    @State private var rules: [FolderRule] = []
+    /// Profile of the next folder rule; the first followed profile until one is chosen.
+    @State private var ruleProfile: Int64?
 
     private var rc: String { ShellHook.rcFile(home: NSHomeDirectory()) }
     private var agco: String { Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/agco").path }
@@ -453,8 +463,12 @@ struct ProfilesSettings: View {
     private func load() {
         shellInstalled = ShellHook.installed(rc: rc)
         shellConflict = ShellHook.conflict(rc: rc)
+        shellOutdated = ShellHook.outdated(rc: rc)
         let v = (try? model.openDB()?.read { try String.fetchOne($0, sql: "SELECT value FROM settings WHERE key='profiles.pinned'") }) ?? nil
         pinned = v.flatMap { Int64($0) }
+        rules = FolderRules.decode((try? model.openDB()?.read {
+            try String.fetchOne($0, sql: "SELECT value FROM settings WHERE key=?", arguments: [FolderRules.key])
+        }) ?? nil)
         direct = model.quotaCards.first?.direct ?? false
         let r = (try? model.openDB()?.read { try String.fetchOne($0, sql: "SELECT value FROM settings WHERE key='quota.recovery.enabled'") }) ?? nil
         recovery = r != "false"
@@ -474,15 +488,19 @@ struct ProfilesSettings: View {
                 pinned = v < 0 ? nil : v
                 Task { await model.act("profiles.pin", v < 0 ? [:] : ["id": .int(v)], onRefused: { message = .failure($0) }) }
             })) {
-                Text("Automatic: the most headroom").tag(Int64(-1))
+                Text("Automatic: folder rule, otherwise the most headroom").tag(Int64(-1))
                 ForEach(claudeProfiles.filter(\.enabled), id: \.id) { p in Text(p.displayLabel).tag(p.id) }
             }
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Shell claude function")
-                    Text(shellInstalled ? "Installed in \(Format.path(rc)): claude starts on this profile, unless CLAUDE_CONFIG_DIR is already set."
-                                        : "Makes claude start on this profile. Adds a block to \(Format.path(rc)), removed in one click.")
+                    Text(shellInstalled ? "Installed in \(Format.path(rc)): claude picks the account as described below, and claude --account <name> starts on the one you name."
+                                        : "Makes claude pick the account: the pinned one, a folder rule, or the most headroom. Adds a block to \(Format.path(rc)), removed in one click.")
                         .font(Typo.secondary).foregroundStyle(.secondary)
+                    if shellInstalled && shellOutdated {
+                        Label("Installed by an earlier version: update it to get folder rules and claude --account.", systemImage: "arrow.triangle.2.circlepath")
+                            .font(Typo.secondary).foregroundStyle(.orange)
+                    }
                     if !shellInstalled, let line = shellConflict {
                         Label("\((rc as NSString).lastPathComponent) already defines its own claude command (“\(line)”): installing would replace it.",
                               systemImage: "exclamationmark.triangle.fill")
@@ -490,6 +508,15 @@ struct ProfilesSettings: View {
                     }
                 }
                 Spacer()
+                if shellInstalled && shellOutdated {
+                    Button("Update") {
+                        do {
+                            try ShellHook.install(rc: rc, agco: agco, force: true)
+                            message = .ok(L("Function updated: it applies to new terminals."))
+                        } catch { message = .failure(L(format: "Failed: %@", "\(error)")) }
+                        load()
+                    }
+                }
                 Button(shellInstalled ? "Remove" : "Install") {
                     do {
                         if shellInstalled { try ShellHook.uninstall(rc: rc) } else { try ShellHook.install(rc: rc, agco: agco) }
@@ -500,6 +527,72 @@ struct ProfilesSettings: View {
                 }
                 .disabled(!shellInstalled && shellConflict != nil)
             }
+        }
+    }
+
+    private var followedProfiles: [ProfileRow] { claudeProfiles.filter(\.enabled) }
+
+    /// Folder rules (`FolderRules`): claude started in a folder, or below it, uses its profile.
+    private var folderRules: some View {
+        Section {
+            ForEach(rules, id: \.folder) { r in
+                let p = claudeProfiles.first { $0.id == r.profile }
+                HStack(spacing: 8) {
+                    Text(Format.path(r.folder)).font(Typo.mono).lineLimit(1).truncationMode(.middle).help(r.folder)
+                    Image(systemName: "arrow.right").foregroundStyle(.secondary)
+                    Text(p?.displayLabel ?? L(format: "profile %lld", r.profile))
+                    if p?.enabled != true {
+                        Text("not followed: ignored").font(Typo.secondary).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button { removeRule(r) } label: { Image(systemName: "minus.circle") }
+                        .buttonStyle(.borderless)
+                        .help("Remove this rule")
+                }
+            }
+            HStack {
+                Picker("New rule for", selection: Binding(get: { ruleProfile ?? followedProfiles.first?.id ?? -1 }, set: { ruleProfile = $0 })) {
+                    ForEach(followedProfiles, id: \.id) { p in Text(p.displayLabel).tag(p.id) }
+                }
+                .fixedSize()
+                Spacer()
+                Button("Choose a folder…") { chooseRuleFolder() }
+                    .disabled(followedProfiles.isEmpty)
+            }
+            if !shellInstalled && !rules.isEmpty {
+                Label("Rules apply through the shell claude function, above.", systemImage: "info.circle")
+                    .font(Typo.secondary).foregroundStyle(.secondary)
+            }
+        } header: {
+            Text("Folder rules")
+        } footer: {
+            SettingsNote {
+                Text("Order: claude --account <name> or CLAUDE_CONFIG_DIR, then the account that holds a resumed session, the pinned profile, the folder rule, the most headroom.")
+            }
+        }
+    }
+
+    private func chooseRuleFolder() {
+        guard let id = ruleProfile ?? followedProfiles.first?.id, let p = claudeProfiles.first(where: { $0.id == id }) else { return }
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true; panel.canChooseFiles = false; panel.allowsMultipleSelection = false
+        panel.prompt = L("Add the rule")
+        panel.message = L(format: "claude started in this folder, or below it, will use %@.", p.displayLabel)
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        Task {
+            if await model.act("profiles.rule_add", ["folder": .string(url.path), "profile": .int(id)], onRefused: { message = .failure($0) }) != nil {
+                message = .ok(L(format: "Rule added: %@ → %@", Format.path(url.path), p.displayLabel))
+            }
+            load()
+        }
+    }
+
+    private func removeRule(_ r: FolderRule) {
+        Task {
+            if await model.act("profiles.rule_remove", ["folder": .string(r.folder)], onRefused: { message = .failure($0) }) != nil {
+                message = .ok(L(format: "Rule removed: %@", Format.path(r.folder)))
+            }
+            load()
         }
     }
 
@@ -551,6 +644,7 @@ struct ProfilesSettings: View {
                 }
             }
             newSessions
+            folderRules
             ForEach(tracked, id: \.id) { trackedSection($0) }
             Section {
                 Button { addingAccount = true } label: { Label("Add a Claude account…", systemImage: "plus.circle") }

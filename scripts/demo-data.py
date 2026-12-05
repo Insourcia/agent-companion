@@ -518,6 +518,7 @@ def seed_db(home):
                               VALUES(?,?,?,?,?,?,?)""",
                            (session, at + 20 * 60_000, f"cd '{cwd}' && CLAUDE_CONFIG_DIR='{config}' claude --resume '{session}'",
                             cwd, profile_id[s["profile"]], s["state"].split(":")[1], s["freed"] * 1_000_000))
+        seed_week(db, now_ms)
         db.execute("DELETE FROM quota_readings")
         rng = random.Random("quotas")
         curves = dict(work=quota_curve(rng, now_ms, 9, weekly_now=61.0, session_now=72.0, weekly_reset_in_h=64, session_reset_in_min=96),
@@ -527,6 +528,33 @@ def seed_db(home):
                               VALUES(?,?,?,?,'endpoint',?,?)""",
                            [(profile_id[key], w, round(u, 1), reset, at, PROFILES[key]["account"]) for at, w, u, reset in rows])
     print(f"base garnie : {len(SESSIONS)} fiches, {sum(len(r) for r in curves.values())} relevés")
+
+
+def seed_week(db, now_ms):
+    """Récap de la semaine : endormissements, réveils et processus restants arrêtés, inventés sur sept jours."""
+    tables = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
+    if not {"sleep_history", "leftover_kills"} <= tables:
+        return
+    day = 86_400_000
+    rng = random.Random("semaine")
+    db.execute("DELETE FROM sleep_history")
+    db.execute("DELETE FROM leftover_kills")
+    db.execute("INSERT OR REPLACE INTO settings(key, value) VALUES('sleep_history.since', ?)", (str(now_ms - 30 * day),))
+    ids = [sid(s["slug"]) for s in all_sessions()]
+    for i in range(14):
+        at = now_ms - int(rng.uniform(0.1, 6.8) * day)
+        reason = "manual" if i % 3 == 0 else "auto"
+        db.execute("INSERT INTO sleep_history(at, session_id, event, reason, freed_bytes) VALUES(?,?,'sleep',?,?)",
+                   (at, ids[i % len(ids)], reason, int(rng.uniform(0.9, 3.4) * 1024 ** 3)))
+    for i in range(9):
+        db.execute("INSERT INTO sleep_history(at, session_id, event) VALUES(?,?,'wake')",
+                   (now_ms - int(rng.uniform(0.1, 6.5) * day), ids[i % len(ids)]))
+    for i, (name, procs, mb) in enumerate([("node", 4, 1450), ("vite", 3, 620), ("chrome-headless-shell", 9, 2100),
+                                            ("python3", 1, 180), ("esbuild", 2, 240), ("next-server", 4, 1310)]):
+        db.execute("""INSERT INTO leftover_kills(at, pid, proc_start, name, command, session_id, freed_bytes, rss_bytes, processes, reason)
+                      VALUES(?,?,?,?,?,?,?,?,?,?)""",
+                   (now_ms - int(rng.uniform(0.2, 6.6) * day), 41000 + i, 1000 + i, name, name, ids[i % len(ids)],
+                    mb * 1024 ** 2, mb * 1024 ** 2, procs, "manual" if i % 2 else "auto"))
 
 
 def trim(png, limit=None):

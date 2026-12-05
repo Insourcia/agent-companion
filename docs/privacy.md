@@ -12,7 +12,7 @@ The app reads data only from the profiles you choose to follow (Settings › Pro
 | Registry of open sessions | `~/.claude*/sessions/` | Knowing which sessions are running |
 | Signed-in account | `~/.claude.json`, `<profile>/.claude.json` | Identifier and email address of the account (`oauthAccount`), nothing else |
 | Claude Code settings | `<profile>/settings.json` | Statusline, hooks, declared MCP servers |
-| Processes | the macOS process table | Memory and activity of live sessions |
+| Processes | the macOS process table | Memory and activity of live sessions. For processes adopted by launchd: their command line and the variables Claude Code sets (`CLAUDECODE`, `CLAUDE_CODE_SESSION_ID`, `CLAUDE_PID`), to find what closed sessions left running |
 | Terminal tabs | iTerm2 or Terminal, through AppleScript | Going to the tab of a session, only with your macOS authorization |
 | Claude Code's token | the macOS keychain | Reading usage limits, on by default. Turn it off in Settings › Profiles |
 
@@ -22,7 +22,7 @@ No transcript is ever modified.
 
 Everything stays on your Mac, in `~/Library/Application Support/AgentCompanion/`:
 
-- the SQLite database: index of sessions and messages, titles and summaries, usage readings, accounts seen in each folder
+- the SQLite database: index of sessions and messages, titles and summaries, usage readings, accounts seen in each folder, and the processes left by closed sessions that it stopped (name, short command line, memory freed, kept 14 days), and when sessions were put to sleep and woken up (with the memory freed, kept 14 days, for the weekly recap)
 - the logs of the daemon and of the app
 - the keys for LLM providers, destinations and the team space, which are in the keychain, never in the database or in a file.
 
@@ -35,7 +35,7 @@ Deleting that folder erases everything the app produced. Your Claude Code folder
 | Statusline relay for usage limits | `<profile>/settings.json` (a backup copy is kept) |
 | Hooks editor | `<profile>/settings.json` (a `settings.json.agt-bak` copy before the first write) |
 | Adding an account, sharing configuration | a new `~/.claude-<name>` folder, with links to the shared configuration |
-| `claude` shell function | a marked block in `~/.zshrc` or `~/.bashrc`, removed in one click |
+| `claude` shell function | a marked block in `~/.zshrc` or `~/.bashrc`, rewritten in place when an update of the app changes it, removed in one click |
 | `agco` command | a link in `~/.local/bin` |
 | Deleting a session | the transcript goes to the macOS Trash |
 | Sending to Obsidian | a note in the vault you chose |

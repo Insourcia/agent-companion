@@ -125,7 +125,8 @@ import Testing
             #expect(try Self.column(db, "SELECT kind FROM team_matches ORDER BY id") == ["ticket", "branch", "files", "words"])
             #expect(try Self.column(db, "SELECT verdict FROM team_matches ORDER BY id") == ["true", "false", nil, nil])
 
-            let settings = Dictionary(uniqueKeysWithValues: try Row.fetchAll(db, sql: "SELECT key, value FROM settings").map {
+            // `sleep_history.since` is written by v31 (start of the sleep history), not carried over from v26.
+            let settings = Dictionary(uniqueKeysWithValues: try Row.fetchAll(db, sql: "SELECT key, value FROM settings WHERE key != 'sleep_history.since'").map {
                 ($0["key"] as String, $0["value"] as String)
             })
             #expect(settings == [

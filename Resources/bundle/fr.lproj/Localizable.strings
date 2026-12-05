@@ -649,7 +649,7 @@
 "Finish" = "Terminer";
 "For example a personal account and a work account. Instead of signing out and in again, give each account its own folder: you sign in once, and both stay signed in. The “Add a Claude account” button, in Settings › Profiles, prepares the folder and opens the sign-in." = "Par exemple un compte perso et un compte de travail. Plutôt que de te déconnecter et reconnecter, donne à chaque compte son dossier : tu t'y connectes une fois, et les deux restent connectés. Le bouton « Ajouter un compte Claude », dans Réglages › Profils, prépare le dossier et ouvre la connexion.";
 "Idle sessions" = "Sessions inactives";
-"Installed. In a new terminal, claude starts on the account with the most quota left (or the one you pin), and claude --resume <id> reopens the session in the account that holds it. To remove it: Settings › Profiles › Remove." = "Installé. Dans un nouveau terminal, claude part sur le compte qui a le plus de quota restant (ou celui que tu épingles), et claude --resume <id> rouvre la session dans le compte qui la garde. Pour l'enlever : Réglages › Profils › Retirer.";
+"Installed. In a new terminal, claude starts on the account you pin, the one a folder rule gives, or the one with the most quota left. claude --resume <id> reopens the session in the account that holds it, and claude --account <name> starts on the account you name. Rules and removal: Settings › Profiles." = "Installé. Dans un nouveau terminal, claude part sur le compte que tu épingles, celui qu'une règle de dossier désigne, ou celui qui a le plus de quota restant. claude --resume <id> rouvre la session dans le compte qui la garde, et claude --account <nom> part sur le compte que tu nommes. Règles et retrait : Réglages › Profils.";
 "Installed. Type agco sessions in a terminal to see your sessions; agco --help lists the rest." = "Installée. Tape agco sessions dans un terminal pour voir tes sessions ; agco --help liste le reste.";
 "It reads the transcripts and account files of the ~/.claude* folders you choose to follow." = "Il lit les transcripts et les fichiers de compte des dossiers ~/.claude* que tu choisis de suivre.";
 "Later" = "Plus tard";
@@ -680,7 +680,7 @@
 "Welcome" = "Bienvenue";
 "When sessions take more than %lld%% of the Mac's memory, those idle for at least %@ are put to sleep, the most idle first. On a Mac with plenty of memory, this almost never happens." = "Quand les sessions occupent plus de %lld %% de la mémoire du Mac, celles qui sont inactives depuis au moins %@ sont endormies, les plus inactives d'abord. Sur un Mac bien pourvu en mémoire, cela n'arrive presque jamais.";
 "With Terminal, a resumed session opens in a new window, and the resume command of a sleeping session shows in its tab. Recreating tabs after a restart requires iTerm2." = "Avec Terminal, une session reprise s'ouvre dans une nouvelle fenêtre, et la commande de reprise d'une session endormie s'affiche dans son onglet. La recréation des onglets après un redémarrage demande iTerm2.";
-"Without it, claude always starts on the same account. With it, it starts on the one with the most quota left, or the one you pin. Adds a few lines to %@, removable in one click." = "Sans ça, claude part toujours sur le même compte. Avec, il part sur celui qui a le plus de quota restant, ou celui que tu épingles. Ajoute quelques lignes à %@, qu'on retire d'un clic.";
+"Without it, claude always starts on the same account. With it, it starts on the one you pin, the one set for the folder, or the one with the most quota left. Adds a few lines to %@, removable in one click." = "Sans ça, claude part toujours sur le même compte. Avec, il part sur celui que tu épingles, celui choisi pour le dossier, ou celui qui a le plus de quota restant. Ajoute quelques lignes à %@, qu'on retire d'un clic.";
 "Yes" = "Oui";
 "Your accounts already have their own folders: nothing to create. The claude shell function, in the last step, picks the account at each launch." = "Tes comptes ont déjà chacun leur dossier : rien à créer. La fonction claude du shell, à la dernière étape, choisit le compte à chaque lancement.";
 "Your terminal won't find it yet: add this line to %@:" = "Ton terminal ne la trouvera pas encore : ajoute cette ligne à %@ :";
@@ -1167,6 +1167,7 @@
 "Account" = "Compte";
 "Add a Claude account" = "Ajouter un compte Claude";
 "Add a Claude account…" = "Ajouter un compte Claude…";
+"Add the rule" = "Ajouter la règle";
 "After %@ idle" = "Après %@ d'inactivité";
 "After a fixed delay" = "Après un délai fixe";
 "Also never put to sleep: pinned or busy sessions, and those with a running command or a scheduled wakeup." = "Jamais endormies non plus : les sessions épinglées, occupées, ou avec une commande en cours ou un réveil programmé.";
@@ -1174,12 +1175,13 @@
 "At this pressure: sleep after %@ idle, keep the %lld most recent, one pass %@." = "À cette pression : endormir après %@ d'inactivité, garder les %lld plus récentes, une passe %@.";
 "Automatic sleep" = "Mise en veille automatique";
 "Automatic sleep is off: nothing will be put to sleep" = "Mise en veille désactivée : rien ne sera endormi";
-"Automatic: the most headroom" = "Automatique : le plus de marge";
+"Automatic: folder rule, otherwise the most headroom" = "Automatique : règle de dossier, sinon le plus de marge";
 "Automation permissions" = "Autorisations d'automatisation";
 "Balanced" = "Équilibré";
 "Based on memory" = "Selon la mémoire";
 "Calm" = "Au calme";
 "Chained to: %@" = "Enchaîné à : %@";
+"Choose a folder…" = "Choisir un dossier…";
 "Claude %@" = "Claude %@";
 "Collaboration" = "Collaboration";
 "Comfortable" = "Confortable";
@@ -1202,11 +1204,13 @@
 "Export a diagnostic…" = "Exporter un diagnostic…";
 "File: %@/settings.json" = "Fichier : %@/settings.json";
 "First launch: choose below the profiles to follow. The others are ignored, with nothing read." = "Premier lancement : choisis plus bas les profils à suivre. Les autres restent ignorés, sans rien lire.";
+"Folder rules" = "Règles de dossier";
 "Follow this profile" = "Suivre ce profil";
 "Free memory unknown: macOS does not report it." = "Mémoire libre inconnue : macOS ne la donne pas.";
 "Full pressure" = "Pression maximale";
 "Function installed: it applies to new terminals." = "Fonction installée : elle vaut pour les nouveaux terminaux.";
 "Function removed. Terminals already open keep it until they close." = "Fonction retirée. Les terminaux déjà ouverts la gardent jusqu'à leur fermeture.";
+"Function updated: it applies to new terminals." = "Fonction mise à jour : elle s'applique aux nouveaux terminaux.";
 "Generous" = "Large";
 "Gentle" = "Douce";
 "Global shortcut ⌃⌥Space" = "Raccourci global ⌃⌥Espace";
@@ -1215,7 +1219,8 @@
 "Icon in the menu bar" = "Icône dans la barre des menus";
 "Idle sessions are put to sleep to free their memory, following the rules below." = "Les sessions inactives sont endormies pour libérer leur mémoire, selon les règles ci-dessous.";
 "Install the statusline reading on %@?" = "Installer le relevé par la statusline sur %@ ?";
-"Installed in %@: claude starts on this profile, unless CLAUDE_CONFIG_DIR is already set." = "Installée dans %@ : claude part sur ce profil, sauf si CLAUDE_CONFIG_DIR est déjà posé.";
+"Installed by an earlier version: update it to get folder rules and claude --account." = "Installée par une version précédente : mets-la à jour pour avoir les règles de dossier et claude --account.";
+"Installed in %@: claude picks the account as described below, and claude --account <name> starts on the one you name." = "Installée dans %@ : claude choisit le compte comme décrit plus bas, et claude --account <nom> part sur celui que tu nommes.";
 "Installed: the original statusline still shows, behind the reading." = "Installé : la statusline d'origine s'affiche toujours, derrière le relevé.";
 "Integrations" = "Intégrations";
 "Keep the %lld most recent sessions" = "Garder les %lld sessions les plus récentes";
@@ -1227,9 +1232,10 @@
 "Last pass: %@, %lld would have been put to sleep (report: agco hibernate --report)" = "Dernière passe : %@, %lld auraient été endormies (bilan : agco hibernate --report)";
 "MCP added: %@" = "MCP ajoutés : %@";
 "Maintenance" = "Maintenance";
-"Makes claude start on this profile. Adds a block to %@, removed in one click." = "Fait partir claude sur ce profil. Ajoute un bloc à %@, retiré d'un clic.";
+"Makes claude pick the account: the pinned one, a folder rule, or the most headroom. Adds a block to %@, removed in one click." = "Fait choisir le compte à claude : l'épinglé, une règle de dossier, ou le plus de marge. Ajoute un bloc à %@, retiré d'un clic.";
 "Memory budget" = "Budget mémoire";
 "Name (folder ~/.claude-<name>)" = "Nom (dossier ~/.claude-<nom>)";
+"New rule for" = "Nouvelle règle pour";
 "New sessions" = "Nouvelles sessions";
 "No Claude Code profile detected. The daemon looks in ~/.claude, ~/.claude-* and the CLAUDE_CONFIG_DIR of the sessions seen." = "Aucun profil Claude Code détecté. Le démon cherche ~/.claude, ~/.claude-* et les CLAUDE_CONFIG_DIR des sessions vues.";
 "No account signed in in this folder" = "Aucun compte connecté dans ce dossier";
@@ -1248,6 +1254,7 @@
 "On" = "Activée";
 "One folder per account: each keeps its sign-in, the configuration is shared." = "Un dossier par compte : chacun garde sa connexion, la configuration est partagée.";
 "Open System Settings" = "Ouvrir les Réglages Système";
+"Order: claude --account <name> or CLAUDE_CONFIG_DIR, then the account that holds a resumed session, the pinned profile, the folder rule, the most headroom." = "Ordre : claude --account <nom> ou CLAUDE_CONFIG_DIR, puis le compte qui garde une session reprise, le profil épinglé, la règle de dossier, le plus de marge.";
 "Original statusline restored." = "Statusline d'origine remise en place.";
 "Other folders, not followed" = "Autres dossiers, non suivis";
 "Over this budget, sessions idle for at least %@ are put to sleep, most idle first, until usage is back to 80%% of the budget. Under it, nothing is put to sleep." = "Au-delà de ce budget, les sessions inactives depuis au moins %@ sont endormies, les plus inactives d'abord, jusqu'à revenir à 80 %% du budget. En dessous, rien n'est endormi.";
@@ -1268,9 +1275,13 @@
 "Reindex finished: %lld files reread, %lld errors, in %@ s." = "Réindexation terminée : %lld fichiers relus, %lld erreurs, en %@ s.";
 "Reindexing…" = "Réindexation…";
 "Remove the reading and restore the original statusline?" = "Retirer le relevé et remettre la statusline d'origine ?";
+"Remove this rule" = "Retirer cette règle";
 "Rereads from the start the transcripts still on disk. Sessions whose file has disappeared keep their archive." = "Relit depuis le début les transcripts encore présents sur le disque. Les sessions dont le fichier a disparu gardent leur archive.";
 "Responsiveness" = "Réactivité";
 "Right now" = "En ce moment";
+"Rule added: %@ → %@" = "Règle ajoutée : %@ → %@";
+"Rule removed: %@" = "Règle retirée : %@";
+"Rules apply through the shell claude function, above." = "Les règles passent par la fonction claude du shell, plus haut.";
 "Rules" = "Règles";
 "Schema" = "Schéma";
 "Second channel, in case reading by token stops. Adds a relay to this profile's settings.json that keeps your statusline (a backup copy is kept). Quotas then arrive with each Claude Code reply." = "Second canal, si le relevé par jeton s'arrête. Ajoute un relais dans settings.json de ce profil, qui garde ta statusline (copie de sauvegarde gardée). Les quotas arrivent alors à chaque réponse de Claude Code.";
@@ -1302,6 +1313,7 @@
 "Transcript lines the indexer could not read, grouped by reason." = "Lignes des transcripts que l'indexeur n'a pas su lire, regroupées par raison.";
 "Under memory pressure" = "Sous pression mémoire";
 "Unread transcript lines" = "Lignes de transcript non lues";
+"Update" = "Mettre à jour";
 "Updates" = "Mises à jour";
 "Used to go to a session's tab, wake a sleeping session and add an account. With Terminal, a resumed session opens in a new window, and the resume command of a sleeping session is shown instead of being typed." = "Sert à aller à l'onglet d'une session, réveiller une session endormie et ajouter un compte. Avec Terminal, une session reprise s'ouvre dans une nouvelle fenêtre, et la commande de reprise d'une session endormie est affichée au lieu d'être tapée.";
 "Version" = "Version";
@@ -1311,6 +1323,7 @@
 "What these settings produce right now, given the Mac's current memory." = "Ce que ces réglages donnent à l'instant, avec la mémoire actuelle du Mac.";
 "When the Mac runs low on memory, the rules above get stricter: sessions are put to sleep sooner, and more of them." = "Quand le Mac manque de mémoire, les règles ci-dessus se durcissent : les sessions sont endormies plus tôt et en plus grand nombre.";
 "When to put to sleep" = "Quand endormir";
+"claude started in this folder, or below it, will use %@." = "claude lancé dans ce dossier, ou en dessous, utilisera %@.";
 "denied" = "refusée";
 "denied (System Settings › Privacy › Automation)" = "refusée (Réglages Système › Confidentialité › Automatisation)";
 "every %lld min" = "toutes les %lld min";
@@ -1319,6 +1332,7 @@
 "macOS asks for consent once per application, and only while it is running. Without permission for the daemon, the app runs the scripts itself, with its own." = "macOS demande l'accord une fois par application, et seulement quand elle est lancée. Sans autorisation pour le démon, l'app exécute elle-même les scripts, avec la sienne.";
 "macOS is waiting for your approval to launch the daemon at login (General › Login Items)." = "macOS attend ton accord pour lancer le démon à l'ouverture de session (Général › Ouverture).";
 "no account signed in" = "aucun compte connecté";
+"not followed: ignored" = "non suivi : ignorée";
 "not requested yet" = "pas encore demandée";
 "not running, cannot check" = "pas lancé, impossible à vérifier";
 "nothing new to link" = "rien de nouveau à lier";
@@ -1920,6 +1934,7 @@
 
 /* AgtCore/ShellHook.swift */
 "%@ already defines its own claude command (“%@”). The app's function would replace it: nothing was added." = "%@ définit déjà sa propre commande claude (« %@ »). La fonction de l'app la remplacerait : rien n'a été ajouté.";
+"claude: the account “%@” could not be found (Agent Companion is not answering): Claude Code was not started." = "claude : compte « %@ » introuvable (Agent Companion ne répond pas) : Claude Code n'a pas été lancé.";
 
 /* AgtCore/Space.swift */
 "device keys unreadable in the keychain" = "clés d'appareil illisibles dans le trousseau";
@@ -2399,6 +2414,14 @@
 "The weekly limit runs out around %@." = "La limite hebdomadaire s'épuise vers %@.";
 "Weekly limit reached." = "Limite hebdomadaire atteinte.";
 "−%@ pts behind" = "−%@ pts de retard";
+
+/* AgtQuota/ProfilePicker.swift */
+"<name>" = "<nom>";
+"claude: %1$@ has reached a usage limit, until %2$@. Started anyway, because of the rule for %3$@; claude --account %4$@ starts on another account." = "claude : %1$@ a atteint une limite d'usage, jusqu'à %2$@. Lancé quand même, à cause de la règle de %3$@ ; claude --account %4$@ part sur un autre compte.";
+"claude: %1$@ has reached its 5-hour limit, until %2$@. Started anyway, because of the rule for %3$@; claude --account %4$@ starts on another account." = "claude : %1$@ a atteint sa limite de 5 h, jusqu'à %2$@. Lancé quand même, à cause de la règle de %3$@ ; claude --account %4$@ part sur un autre compte.";
+"claude: %1$@ has reached its weekly limit, until %2$@. Started anyway, because of the rule for %3$@; claude --account %4$@ starts on another account." = "claude : %1$@ a atteint sa limite de la semaine, jusqu'à %2$@. Lancé quand même, à cause de la règle de %3$@ ; claude --account %4$@ part sur un autre compte.";
+"--account needs a profile name. Profiles: %@" = "--account attend un nom de profil. Profils : %@";
+"unknown account “%@”. Profiles: %@" = "compte « %@ » inconnu. Profils : %@";
 
 /* AgtQuota/Quota.swift */
 "%1$@ is down to %2$@, %3$@ still has %4$@%5$@ over the week: move sessions to %3$@." = "%1$@ n'a plus que %2$@, %3$@ garde %4$@%5$@ sur la semaine : déplacer des sessions vers %3$@.";
@@ -2997,20 +3020,32 @@
 "“%@”" = "« %@ »";
 
 /* agco/ProfileCommands.swift */
+"%@ is not an existing folder" = "%@ n'est pas un dossier existant";
 "Add a Claude account: create ~/.claude-<name>, share the configuration, open a tab to sign in." = "Ajoute un compte Claude : crée ~/.claude-<nom>, partage la configuration, ouvre un onglet pour la connexion.";
+"Add or remove a folder rule." = "Ajoute ou retire une règle de dossier.";
 "Add the claude function to the shell startup file." = "Ajoute la fonction claude au fichier de démarrage du shell.";
 "Automatic choice: the profile with the most headroom." = "Choix automatique : le profil qui garde le plus de marge.";
 "Claude Code profiles: one per account, shared configuration, choice of the profile for new sessions." = "Profils Claude Code : un par compte, configuration partagée, choix du profil des nouvelles sessions.";
+"Continued session (claude --continue): the profile that holds the latest session of the folder." = "Session continuée (claude --continue) : le profil qui garde la dernière session du dossier.";
 "Do not open a tab: only show the sign-in command." = "Ne pas ouvrir d'onglet : afficher seulement la commande de connexion.";
+"Folder (it must exist)." = "Dossier (il doit exister).";
+"Folder of the rule." = "Dossier de la règle.";
+"Folder rules: claude started in a folder, or below it, uses its profile." = "Règles de dossier : claude lancé dans un dossier, ou en dessous, utilise son profil.";
+"Folder where Claude Code starts, for the folder rules (default: the current folder)." = "Dossier où Claude Code démarre, pour les règles de dossier (par défaut : le dossier courant).";
 "MCP servers added: %@" = "serveurs MCP ajoutés : %@";
 "Only print the folder (shell claude function); nothing if the app does not know." = "N'écrire que le dossier (fonction claude du shell) ; rien si l'app ne sait pas.";
+"Order: claude --account or CLAUDE_CONFIG_DIR, then the session being resumed, the pinned profile, the folder rule, the most headroom." = "Ordre : claude --account ou CLAUDE_CONFIG_DIR, puis la session reprise, le profil épinglé, la règle de dossier, le plus de marge.";
+"Output for the shell claude function: the folder on the first line, then the messages to show; exit code 4 when nothing must start." = "Sortie pour la fonction claude du shell : le dossier en première ligne, puis les messages à afficher ; code de sortie 4 quand rien ne doit partir.";
 "Pin the profile for new sessions, or go back to the automatic choice (--auto)." = "Épingle le profil des nouvelles sessions, ou revient au choix automatique (--auto).";
-"Profile for a new session: the pinned one, otherwise the one with the most headroom." = "Profil d'une nouvelle session : l'épinglé, sinon celui qui garde le plus de marge.";
+"Profile for a new session: --account, the session being resumed, the pinned profile, the folder rule, otherwise the most headroom." = "Profil d'une nouvelle session : --account, la session reprise, le profil épinglé, la règle de dossier, sinon le plus de marge.";
 "Profile name (folder ~/.claude-<name>)." = "Nom du profil (dossier ~/.claude-<nom>).";
+"Profile named on the command line (claude --account <name>): its label or its folder." = "Profil nommé sur la ligne de commande (claude --account <nom>) : son libellé ou son dossier.";
 "Profile to pin." = "Profil à épingler.";
 "Profile whose configuration to share (skills, CLAUDE.md, agents, commands, memory, MCP servers)." = "Profil dont partager la configuration (skills, CLAUDE.md, agents, commandes, mémoire, serveurs MCP).";
+"Profile: its label, its folder or its number." = "Profil : son libellé, son dossier ou son numéro.";
 "Profiles, the account of each, pinned profile." = "Profils, compte de chacun, profil épinglé.";
 "Remove the claude function." = "Retire la fonction claude.";
+"Remove the rule of a folder." = "Retire la règle d'un dossier.";
 "Replace a claude command already defined in the file." = "Remplacer une commande claude déjà définie dans le fichier.";
 "Resumed session: the profile that holds its transcript." = "Session reprise : le profil qui garde son transcript.";
 "Share the configuration of one profile with another, without overwriting anything." = "Partage la configuration d'un profil avec un autre, sans rien écraser.";
@@ -3024,17 +3059,27 @@
 "automatic choice: the profile with the most headroom" = "choix automatique : le profil qui garde le plus de marge";
 "claude function added to %1$@: open a new terminal (or source %1$@)" = "fonction claude ajoutée à %1$@ : ouvre un nouveau terminal (ou source %1$@)";
 "claude function removed from %@" = "fonction claude retirée de %@";
+"claude function updated in %1$@: open a new terminal (or source %1$@)" = "fonction claude mise à jour dans %1$@ : ouvre un nouveau terminal (ou source %1$@)";
+"claude started in %@ now uses %@" = "claude lancé dans %@ utilise désormais %@";
+"claude started in this folder, or below it, uses this profile." = "claude lancé dans ce dossier, ou en dessous, utilise ce profil.";
+"folder rule for %@" = "règle de dossier pour %@";
+"folder rule removed: %@" = "règle de dossier retirée : %@";
+"holds the latest session of this folder" = "garde la dernière session de ce dossier";
 "holds this session" = "garde cette session";
 "installed in %@" = "installée dans %@";
+"installed in %@, from an earlier version: agco shell install updates it" = "installée dans %@, par une version précédente : agco shell install la met à jour";
 "left as is (different on both sides): %@" = "laissés tels quels (différents des deux côtés) : %@";
 "most headroom" = "le plus de marge";
+"named with --account" = "nommé par --account";
 "new sessions on %@" = "nouvelles sessions sur %@";
+"no folder rule (agco profiles rule add <folder> <profile>)" = "aucune règle de dossier (agco profiles rule add <dossier> <profil>)";
 "no profile with a recent reading: claude will start on ~/.claude" = "aucun profil avec un relevé récent : claude partira sur ~/.claude";
 "not installed (agco shell install)" = "non installée (agco shell install)";
 "not signed in yet" = "pas encore connecté";
 "nothing to remove in %@" = "rien à retirer dans %@";
 "pinned profile" = "épinglé";
 "profile %@ created: %@" = "profil %@ créé : %@";
+"profile not followed: rule ignored" = "profil non suivi : règle ignorée";
 "same account as %@" = "même compte que %@";
 "settings.json copied" = "settings.json copié";
 "shared memory: %lld project(s)" = "mémoire partagée : %lld projet(s)";
@@ -3042,6 +3087,7 @@
 "specify a profile or --auto" = "indiquer un profil ou --auto";
 "tab open: sign in with the other account when Claude Code offers it." = "onglet ouvert : connecte-toi avec l'autre compte quand Claude Code le propose.";
 "this folder has also seen %@: agco profiles add <name> --share-from %@ to give it its own folder" = "ce dossier a aussi vu %@ : agco profiles add <nom> --share-from %@ pour lui donner son dossier";
+"this profile is not followed: the rule applies once it is (Settings › Profiles)" = "ce profil n'est pas suivi : la règle s'appliquera quand il le sera (Réglages › Profils)";
 "unknown profile %@ (agco profiles for the list)" = "profil %@ inconnu (agco profiles pour la liste)";
 
 /* agco/QuotaCommand.swift */
@@ -3574,8 +3620,12 @@
 "unreadable peer-to-peer invitation link" = "lien d'invitation pair à pair illisible";
 
 /* agcod/ProfileMethods.swift */
+"%@ is not a Claude Code profile" = "%@ n'est pas un profil Claude Code";
 "%lld session(s) running on %@: MCP servers not shared" = "%lld session(s) en cours sur %@ : serveurs MCP non partagés";
+"folder and profile expected" = "dossier et profil attendus";
+"folder expected" = "dossier attendu";
 "name expected" = "name attendu";
+"no folder rule for %@" = "aucune règle de dossier pour %@";
 "profile expected" = "profile attendu";
 "source and target are the same" = "source et cible identiques";
 
@@ -3780,3 +3830,136 @@
 "relay lost" = "relais perdu";
 "Relay lost: colleagues cannot reach this Mac" = "Relais perdu : tes collègues ne peuvent pas joindre ce Mac";
 "no slot on the relay since %@: colleagues cannot reach this Mac until it gets one back" = "plus de place sur le relais depuis %@ : tes collègues ne peuvent pas joindre ce Mac tant qu'il n'en a pas retrouvé une";
+
+/* Leftover processes: what closed sessions left running (Performance, Settings, agco leftovers) */
+"%@ freed." = "%@ libérés.";
+"Left running by closed sessions" = "Laissés en marche par des sessions fermées";
+"Stop all %lld" = "Tout arrêter (%lld)";
+"Stop it" = "L'arrêter";
+"Auto-clean on: stopped after %@ left behind." = "Nettoyage automatique activé : arrêt après %@ d'abandon.";
+"Auto-clean off: nothing is stopped unless you click." = "Nettoyage automatique désactivé : rien n'est arrêté sans ton clic.";
+"Stop these %lld processes?" = "Arrêter ces %lld processus ?";
+"Stop this process?" = "Arrêter ce processus ?";
+"They hold %@. Protected processes are not listed and keep running." = "Ils occupent %@. Les processus protégés ne sont pas listés et continuent de tourner.";
+"%@ held by 1 process that a closed session left running." = "%@ occupés par 1 processus qu'une session fermée a laissé en marche.";
+"%@ held by %lld processes that closed sessions left running." = "%@ occupés par %lld processus que des sessions fermées ont laissés en marche.";
+"Stop these %lld" = "Arrêter ces %lld";
+"Stops this process and the ones it started." = "Arrête ce processus et ceux qu'il a lancés.";
+"Stops this process." = "Arrête ce processus.";
+"pid %lld" = "pid %lld";
+"port %lld" = "port %lld";
+"ports %@" = "ports %@";
+"+%lld processes" = "+%lld processus";
+"+1 process" = "+1 processus";
+"Unknown session" = "Session inconnue";
+"open again" = "rouverte";
+"Nothing left running by closed sessions. %@" = "Rien n'a été laissé en marche par des sessions fermées. %@";
+"Nothing left running by closed sessions." = "Rien n'a été laissé en marche par des sessions fermées.";
+"Leftover processes" = "Processus restants";
+"Stop them automatically" = "Les arrêter automatiquement";
+"After" = "Après";
+"Each process is stopped once it has been left behind this long. What a session open again left before is kept: stop it by hand." = "Chaque processus est arrêté une fois laissé à l'abandon aussi longtemps. Ce qu'une session rouverte avait laissé avant est gardé : arrête-le à la main.";
+"Off: nothing is stopped unless you click Stop in Performance." = "Désactivé : rien n'est arrêté tant que tu ne cliques pas sur Arrêter dans Performance.";
+"Auto-clean" = "Nettoyage automatique";
+"Dev servers, watchers, browsers and scripts that closed sessions left running. Each one gets SIGTERM, then SIGKILL after 3 seconds." = "Serveurs de dev, watchers, navigateurs et scripts que des sessions fermées ont laissés en marche. Chacun reçoit SIGTERM, puis SIGKILL après 3 secondes.";
+"Remove %@" = "Retirer %@";
+"Add a word" = "Ajouter un mot";
+"Restore the default list" = "Revenir à la liste par défaut";
+"A process whose command line contains one of these words is never listed or stopped, by hand or automatically. Case is ignored." = "Un processus dont la ligne de commande contient l'un de ces mots n'est jamais listé ni arrêté, à la main ou automatiquement. Majuscules et minuscules sont confondues.";
+"Protected words" = "Mots protégés";
+"1 process holds %@." = "1 processus occupe %@.";
+"%lld processes hold %@." = "%lld processus occupent %@.";
+"Stopped over 14 days: %lld, %@ freed." = "Arrêtés sur 14 jours : %lld, %@ libérés.";
+"Details and Stop buttons: Performance. Command line: agco leftovers." = "Détail et boutons Arrêter : Performance. En ligne de commande : agco leftovers.";
+"Open Performance" = "Ouvrir Performance";
+"What closed sessions have left running at this moment." = "Ce que des sessions fermées ont laissé en marche en ce moment.";
+"process %lld is not left over by a closed session" = "le processus %lld n'a pas été laissé par une session fermée";
+"no leftover process for session %@" = "aucun processus laissé par la session %@";
+"%lld leftover processes stopped" = "%lld processus restants arrêtés";
+"Leftover process stopped" = "Processus restant arrêté";
+"Left running by closed sessions: %@. %@ freed." = "Laissés en marche par des sessions fermées : %@. %@ libérés.";
+"delay out of range: %lld to %lld minutes" = "délai hors limites : de %lld à %lld minutes";
+"empty protected word" = "mot protégé vide";
+"“%@” is not a protected word" = "« %@ » n'est pas un mot protégé";
+"pid, session or all expected" = "pid, session ou all attendu";
+"Never stop a process whose command line contains this word; without a word, list the protected words." = "Ne jamais arrêter un processus dont la ligne de commande contient ce mot ; sans mot, liste les mots protégés.";
+"Word (case ignored)." = "Mot (majuscules et minuscules confondues).";
+"no protected word" = "aucun mot protégé";
+"protected: %@" = "protégés : %@";
+"Remove protected words." = "Retirer des mots protégés.";
+"Words to remove." = "Mots à retirer.";
+"Go back to the default list." = "Revenir à la liste par défaut.";
+"give a word, or --reset" = "donne un mot, ou --reset";
+"Auto-clean: stop leftover processes on their own after a delay (off by default)." = "Nettoyage automatique : arrêter les processus restants d'eux-mêmes après un délai (désactivé par défaut).";
+"on or off; without a value, shows the setting." = "on ou off ; sans valeur, affiche le réglage.";
+"Minutes a process stays left behind before it is stopped (1 to 1440)." = "Minutes d'abandon avant qu'un processus soit arrêté (de 1 à 1440).";
+"expected value: on or off" = "valeur attendue : on ou off";
+"What was stopped, and why (14 days at most)." = "Ce qui a été arrêté, et pourquoi (14 jours au plus).";
+"Number of days (1 to 14)." = "Nombre de jours (de 1 à 14).";
+"Nothing stopped over this period." = "Rien d'arrêté sur cette période.";
+"auto" = "auto";
+"by hand" = "à la main";
+"unknown session" = "session inconnue";
+"%lld stops · %@ freed" = "%lld arrêts · %@ libérés";
+"auto-clean on, after %lld min" = "nettoyage automatique activé, après %lld min";
+"auto-clean off (agco leftovers auto on)" = "nettoyage automatique désactivé (agco leftovers auto on)";
+"Processes left running by closed sessions, grouped by session." = "Processus laissés en marche par des sessions fermées, regroupés par session.";
+"1 process left running by a closed session · %@" = "1 processus laissé en marche par une session fermée · %@";
+"%lld processes left running by closed sessions · %@" = "%lld processus laissés en marche par des sessions fermées · %@";
+"Stop: agco leftovers kill <pid> | --session <id> | --all" = "Arrêter : agco leftovers kill <pid> | --session <id> | --all";
+"Stop leftover processes: SIGTERM, then SIGKILL after 3 s, with what they started." = "Arrêter des processus restants : SIGTERM, puis SIGKILL après 3 s, avec ce qu'ils ont lancé.";
+"Process (pid) to stop, with what it started." = "Processus (pid) à arrêter, avec ce qu'il a lancé.";
+"Stop what this session left running (id, prefix, or unknown)." = "Arrêter ce que cette session a laissé en marche (id, préfixe, ou unknown).";
+"Stop everything closed sessions left running (protected processes are never listed)." = "Arrêter tout ce que des sessions fermées ont laissé en marche (les processus protégés ne sont jamais listés).";
+"give a pid, --session or --all" = "donne un pid, --session ou --all";
+"Processes that closed sessions left running: list, stop, auto-clean, protected words." = "Processus que des sessions fermées ont laissés en marche : liste, arrêt, nettoyage automatique, mots protégés.";
+"stopped %@ (pid %lld): %@" = "%@ arrêté (pid %lld) : %@";
+"%lld processes" = "%lld processus";
+"%lld still running" = "%lld encore en marche";
+
+/* Weekly recap */
+"This week" = "Cette semaine";
+"This week (%@)" = "Cette semaine (%@)";
+"Memory freed" = "Mémoire libérée";
+"%@ from sleeping sessions, %@ from leftover processes" = "%@ par les sessions endormies, %@ par les processus restants";
+"Sessions put to sleep" = "Sessions endormies";
+"%lld by hand, %lld automatically" = "%lld à la main, %lld automatiquement";
+"Leftover processes stopped" = "Processus restants arrêtés";
+"in 1 process tree left by a closed session" = "dans 1 arbre de processus laissé par une session fermée";
+"in %lld process trees left by closed sessions" = "dans %lld arbres de processus laissés par des sessions fermées";
+"Sessions woken up" = "Sessions réveillées";
+"resumed where they left off" = "reprises là où elles en étaient";
+"Counted since %@" = "Compté depuis le %@";
+"Nothing put to sleep or stopped over the last 7 days." = "Rien d'endormi ni d'arrêté ces 7 derniers jours.";
+"Every Claude Code session on your Mac, in your menu bar." = "Toutes les sessions Claude Code de votre Mac, dans la barre des menus.";
+"Share image…" = "Partager l'image…";
+"Agent Companion: this week" = "Agent Companion : cette semaine";
+"Share…" = "Partager…";
+"Copy image" = "Copier l'image";
+"Save image…" = "Enregistrer l'image…";
+"A 1200 × 675 picture of these numbers, the size X and Reddit show whole." = "Une image de ces chiffres en 1200 × 675, la taille que X et Reddit montrent en entier.";
+"Image copied." = "Image copiée.";
+"Image saved." = "Image enregistrée.";
+"The image holds numbers only: no session title, folder, project or account name." = "L'image ne contient que des chiffres : aucun titre de session, dossier, projet ni nom de compte.";
+"This week: sessions put to sleep, leftover processes stopped and memory freed over the last 7 days." = "Cette semaine : sessions endormies, processus restants arrêtés et mémoire libérée ces 7 derniers jours.";
+"The image to share is made in the app: Performance › This week › Share image…" = "L'image à partager se fait dans l'app : Performance › Cette semaine › Partager l'image…";
+"unexpected answer from the daemon" = "réponse inattendue du démon";
+"Working, but nothing has come out and its processes are idle: it may be stuck." = "Au travail, mais rien n'en sort et ses processus ne font rien : elle est peut-être bloquée.";
+"Session that may be stuck" = "Session peut-être bloquée";
+"After %lld min with no output" = "Après %lld min sans rien produire";
+"Stuck sessions" = "Sessions bloquées";
+"A session that says it is working, whose transcript has not moved for that long while its processes use almost no CPU: a hung connection, or a tool waiting for something that never comes. A long build or test run keeps the CPU busy and does not count. One notification per episode; the list shows “No output for…” until something comes out." = "Une session qui se dit au travail, dont le transcript n'a pas bougé depuis ce délai alors que ses processus n'utilisent presque pas de CPU : une connexion figée, ou un outil qui attend quelque chose qui ne vient pas. Une longue compilation ou une suite de tests occupe le CPU et ne compte pas. Une notification par épisode ; la liste affiche « Muette depuis… » jusqu'à ce que quelque chose sorte.";
+"No output for %lld min" = "Muette depuis %lld min";
+"No output for %lld h" = "Muette depuis %lld h";
+"no output · %lld min" = "muette · %lld min";
+"no output · %lld h" = "muette · %lld h";
+"on or off; without a value, shows the setting." = "on ou off ; sans valeur, affiche le réglage.";
+"Minutes with no output before notifying (5 to 60, default 15)." = "Minutes sans rien produire avant de notifier (de 5 à 60, 15 par défaut).";
+"expected value: on or off" = "valeur attendue : on ou off";
+"--minutes: from %lld to %lld" = "--minutes : de %lld à %lld";
+"stall alert: off" = "alerte de session bloquée : coupée";
+"stall alert: on · after %lld min with no output" = "alerte de session bloquée : active · après %lld min sans rien produire";
+"No session looks stuck." = "Aucune session ne semble bloquée.";
+"Notification when a working session produces nothing: setting, and sessions that look stuck." = "Notification quand une session au travail ne produit rien : réglage, et sessions qui semblent bloquées.";
+"%@ may be stuck" = "%@ est peut-être bloquée";
+"Working for %lld min with no output." = "Au travail depuis %lld min sans rien produire.";

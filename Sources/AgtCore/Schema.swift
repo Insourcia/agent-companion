@@ -4,11 +4,11 @@ import GRDB
 /// Database schema (spec §3). Each migration is versioned; the schema version is the number
 /// of known migrations. Never modify a published migration: add a new one.
 public enum AgtSchema {
-    public static let migrationIDs = ["v1-socle", "v2-ingestion", "v3-interface", "v4-moteur", "v5-bus", "v6-destinations", "v7-cache", "v8-comptes", "v9-comptes-vus", "v10-conso", "v11-salles", "v12-budget-salles", "v13-questions", "v14-reponses-bus", "v15-agregats", "v16-performance", "v17-pression", "v18-equipe", "v19-salles-collegues", "v20-attente", "v21-effort", "v22-sous-agents", "v23-taches", "v24-hooks", "v25-remise-bus", "v26-premier-message", "v27-english-values", "v28-bus-route", "v29-bus-thread-handed"]
+    public static let migrationIDs = ["v1-socle", "v2-ingestion", "v3-interface", "v4-moteur", "v5-bus", "v6-destinations", "v7-cache", "v8-comptes", "v9-comptes-vus", "v10-conso", "v11-salles", "v12-budget-salles", "v13-questions", "v14-reponses-bus", "v15-agregats", "v16-performance", "v17-pression", "v18-equipe", "v19-salles-collegues", "v20-attente", "v21-effort", "v22-sous-agents", "v23-taches", "v24-hooks", "v25-remise-bus", "v26-premier-message", "v27-english-values", "v28-bus-route", "v29-bus-thread-handed", "v30-leftover-kills", "v31-sleep-history", "v32-session-stalls"]
     public static var version: Int { migrationIDs.count }
 
     /// Live state tables, emptied when the daemon starts (recomputed, never taken as ground truth).
-    public static let liveTables = ["live_processes"]
+    public static let liveTables = ["live_processes", "session_stalls"]
 
     public static var migrator: DatabaseMigrator { migrator(upTo: migrationIDs.count) }
 
@@ -23,7 +23,7 @@ public enum AgtSchema {
     }
 
     /// Subsequent migrations, in order; their identifiers must appear in `migrationIDs`.
-    static let extraMigrations: [(String, String)] = [("v2-ingestion", v2), ("v3-interface", v3), ("v4-moteur", v4), ("v5-bus", v5), ("v6-destinations", v6), ("v7-cache", v7), ("v8-comptes", v8), ("v9-comptes-vus", v9), ("v10-conso", v10), ("v11-salles", v11), ("v12-budget-salles", v12), ("v13-questions", v13), ("v14-reponses-bus", v14), ("v15-agregats", v15), ("v16-performance", v16), ("v17-pression", v17), ("v18-equipe", v18), ("v19-salles-collegues", v19), ("v20-attente", v20), ("v21-effort", v21), ("v22-sous-agents", v22), ("v23-taches", v23), ("v24-hooks", v24), ("v25-remise-bus", v25), ("v26-premier-message", v26), ("v27-english-values", v27), ("v28-bus-route", v28), ("v29-bus-thread-handed", v29)]
+    static let extraMigrations: [(String, String)] = [("v2-ingestion", v2), ("v3-interface", v3), ("v4-moteur", v4), ("v5-bus", v5), ("v6-destinations", v6), ("v7-cache", v7), ("v8-comptes", v8), ("v9-comptes-vus", v9), ("v10-conso", v10), ("v11-salles", v11), ("v12-budget-salles", v12), ("v13-questions", v13), ("v14-reponses-bus", v14), ("v15-agregats", v15), ("v16-performance", v16), ("v17-pression", v17), ("v18-equipe", v18), ("v19-salles-collegues", v19), ("v20-attente", v20), ("v21-effort", v21), ("v22-sous-agents", v22), ("v23-taches", v23), ("v24-hooks", v24), ("v25-remise-bus", v25), ("v26-premier-message", v26), ("v27-english-values", v27), ("v28-bus-route", v28), ("v29-bus-thread-handed", v29), ("v30-leftover-kills", v30), ("v31-sleep-history", v31), ("v32-session-stalls", v32)]
 
     /// Covering index for a session's aggregates (`Ingester.updateAggregates`): without it, each end of file
     /// reread all of the session's rows, text included (38,000 messages, about twenty seconds cold,
@@ -162,6 +162,44 @@ public enum AgtSchema {
     /// sessions of this Mac that wrote in it.
     static let v29 = """
     ALTER TABLE bus_threads ADD COLUMN handed_at INTEGER;
+    """
+
+    /// Processes left running by closed sessions and stopped by the daemon (`LeftoverCleaner`), kept 14 days for
+    /// the history and the weekly recap: one row per tree stopped (its root: process name and short command line),
+    /// with the memory its processes held just before the signal (footprint as in Activity Monitor, and resident
+    /// size), counted only for the processes that ended.
+    static let v30 = """
+    CREATE TABLE leftover_kills(
+      id INTEGER PRIMARY KEY, at INTEGER NOT NULL, pid INTEGER NOT NULL, proc_start INTEGER NOT NULL,
+      name TEXT NOT NULL, command TEXT, session_id TEXT, freed_bytes INTEGER NOT NULL, rss_bytes INTEGER NOT NULL,
+      processes INTEGER NOT NULL, reason TEXT NOT NULL CHECK(reason IN ('manual','auto'))
+    );
+    CREATE INDEX leftover_kills_at ON leftover_kills(at);
+    """
+
+    /// Sleeps and wakes, append-only (`SleepHistory`): `sleep_states` only holds the sessions asleep right now and
+    /// loses its row when a session wakes up, so it cannot say what happened over a week. Kept 14 days for the
+    /// weekly recap. The sessions asleep at migration time are carried over (those with a measured memory: a session
+    /// left asleep after a restart freed nothing). `sleep_history.since` dates the start of the history.
+    static let v31 = """
+    CREATE TABLE sleep_history(
+      id INTEGER PRIMARY KEY, at INTEGER NOT NULL, session_id TEXT NOT NULL,
+      event TEXT NOT NULL CHECK(event IN ('sleep','wake')), reason TEXT CHECK(reason IN ('manual','auto')),
+      freed_bytes INTEGER
+    );
+    CREATE INDEX sleep_history_at ON sleep_history(at);
+    INSERT INTO sleep_history(at, session_id, event, reason, freed_bytes)
+      SELECT slept_at, session_id, 'sleep', reason, freed_bytes FROM sleep_states
+      WHERE slept_at IS NOT NULL AND freed_bytes IS NOT NULL AND reason IN ('manual','auto');
+    INSERT OR REPLACE INTO settings(key, value) VALUES('sleep_history.since', CAST(CAST((julianday('now') - 2440587.5) * 86400000 AS INTEGER) AS TEXT));
+    """
+
+    /// Live sessions that say they are working while nothing comes out (`StallDetector`): last write to their
+    /// transcript, and when the daemon noticed. Live state, emptied when the daemon starts.
+    static let v32 = """
+    CREATE TABLE session_stalls(
+      session_id TEXT PRIMARY KEY, last_output_at INTEGER NOT NULL, detected_at INTEGER NOT NULL, notified_at INTEGER
+    );
     """
 
     static let v27 = #"""

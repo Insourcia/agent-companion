@@ -228,9 +228,13 @@ public final class Lifecycle: @unchecked Sendable {
         return t
     }
 
+    /// Forgets the sleeping state; a session that was asleep counts as woken up in the history.
     public func clearSleep(_ ids: [String]) {
         _ = try? db.write { db in
-            for id in ids { try db.execute(sql: "DELETE FROM sleep_states WHERE session_id=?", arguments: [id]) }
+            for id in ids {
+                try db.execute(sql: "DELETE FROM sleep_states WHERE session_id=?", arguments: [id])
+                if db.changesCount > 0 { try SleepHistory.record(db, sessionID: id, event: .wake) }
+            }
         }
         for id in ids { legacy.removeSleeping(id) }
         onChange(["sleep_states"])
@@ -355,6 +359,7 @@ public final class Lifecycle: @unchecked Sendable {
                 INSERT OR REPLACE INTO sleep_states(session_id, slept_at, resume_command, cwd, profile_id, note, reason, freed_bytes, tty, name)
                 VALUES(?,?,?,?,?,?,?,?,?,?)
                 """, arguments: [t.id, now, resume, l.entry.cwd ?? t.cwd, l.profileID, note, reason.rawValue, freed, l.tty, l.entry.name])
+            try SleepHistory.record(db, sessionID: t.id, event: .sleep, reason: reason.rawValue, freedBytes: freed, at: now)
         }
         legacy.writeSleeping(.init(
             session_id: t.id, profile: (l.configDir as NSString).lastPathComponent.trimmingCharacters(in: CharacterSet(charactersIn: ".")),

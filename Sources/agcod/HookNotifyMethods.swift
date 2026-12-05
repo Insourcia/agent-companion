@@ -32,9 +32,15 @@ extension Services {
         }
         let body = HookNotice.body(cat, outcome: outcome, state: state, event: e)
         AgtLog.shared.info("hook \(e.event) : notification « \(cat.rawValue) » pour \(e.sessionID.prefix(8))")
+        notifySession(d, title: title, body: body, session: e.sessionID, category: cat.rawValue)
+    }
+
+    /// Notification about a live session: a click brings up its tab. One per session and category in the app (the
+    /// next one replaces the previous one).
+    static func notifySession(_ d: Daemon, title: String, body: String, session: String, category: String) {
         if d.server.hasSubscribers {
-            d.server.broadcast(AgtEvent(event: "notify", data: ["title": .string(title), "body": .string(body), "session": .string(e.sessionID),
-                                                               "action": "focus", "category": .string(cat.rawValue)]))
+            d.server.broadcast(AgtEvent(event: "notify", data: ["title": .string(title), "body": .string(body), "session": .string(session),
+                                                               "action": "focus", "category": .string(category)]))
         } else {
             // Without the app to show it (and answer it with a click): plain notification.
             let script = "display notification \(Scripts.q(body)) with title \(Scripts.q(title))"

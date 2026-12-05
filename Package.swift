@@ -30,12 +30,14 @@ let package = Package(
         .target(name: "AgtMCPBridge", dependencies: ["AgtCore"]),
         .target(name: "AgtDest", dependencies: ["AgtCore", "AgtLLM", .product(name: "GRDB", package: "GRDB.swift")]),
         .target(name: "AgtInterop", dependencies: ["AgtCore"]),
+        // The weekly recap's image (SwiftUI): kept out of `agco`, which runs in every hook and stays light.
+        .target(name: "AgtRecapImage", dependencies: ["AgtCore"]),
         .executableTarget(name: "agcod", dependencies: ["AgtCore", "AgtInterop", "AgtIngest", "AgtLive", "AgtLifecycle", "AgtLLM", "AgtBus", "AgtQuota", "AgtDest", "AgtTools", "AgtMCPBridge", .product(name: "GRDB", package: "GRDB.swift")]),
         .executableTarget(name: "agco", dependencies: [
             "AgtCore", "AgtLive", "AgtLifecycle", "AgtLLM", "AgtQuota", "AgtMCPBridge", "AgtTools", .product(name: "GRDB", package: "GRDB.swift"),
             .product(name: "ArgumentParser", package: "swift-argument-parser"),
         ]),
-        .executableTarget(name: "AgtApp", dependencies: ["AgtCore", "AgtLLM", "AgtQuota", .product(name: "GRDB", package: "GRDB.swift"),
+        .executableTarget(name: "AgtApp", dependencies: ["AgtCore", "AgtLLM", "AgtQuota", "AgtRecapImage", .product(name: "GRDB", package: "GRDB.swift"),
                                                          .product(name: "Sparkle", package: "Sparkle")]),
         .testTarget(name: "AgtCoreTests", dependencies: ["AgtCore"]),
         .testTarget(name: "AgtIngestTests", dependencies: ["AgtCore", "AgtIngest"]),
@@ -46,7 +48,9 @@ let package = Package(
         .testTarget(name: "AgtMCPBridgeTests", dependencies: ["AgtCore", "AgtMCPBridge"], exclude: ["fake_mcp_server.py"]),
         .testTarget(name: "AgtBusTests", dependencies: ["AgtCore", "AgtBus", .product(name: "GRDB", package: "GRDB.swift")]),
         .testTarget(name: "AgtInteropTests", dependencies: ["AgtCore", "AgtInterop"]),
-        .testTarget(name: "agcoTests", dependencies: ["agco", .product(name: "ArgumentParser", package: "swift-argument-parser")]),
+        .testTarget(name: "AgtRecapImageTests", dependencies: ["AgtCore", "AgtRecapImage"]),
+        .testTarget(name: "AgtLiveTests", dependencies: ["AgtCore", "AgtLive"]),
+        .testTarget(name: "agcoTests", dependencies: ["agco", "AgtCore", .product(name: "ArgumentParser", package: "swift-argument-parser")]),
         .testTarget(name: "AgtLifecycleTests", dependencies: ["AgtCore", "AgtLive", "AgtLifecycle", "AgtIngest", .product(name: "GRDB", package: "GRDB.swift")]),
     ],
     swiftLanguageModes: [.v5]

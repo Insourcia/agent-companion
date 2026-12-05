@@ -79,9 +79,9 @@ public enum Registry {
     }
 
     /// Live sessions of all the given profiles: the process exists and its start time
-    /// matches `procStart`.
-    public static func live(profiles: [ProfileRow]) -> [LiveSession] {
-        let table = Processes.all()
+    /// matches `procStart`. `table`: process table already read by the caller for the same pass.
+    public static func live(profiles: [ProfileRow], table given: [Processes.Info]? = nil) -> [LiveSession] {
+        let table = given ?? Processes.all()
         let byPID = Dictionary(table.map { ($0.pid, $0) }, uniquingKeysWith: { a, _ in a })
         var out: [LiveSession] = []
         for p in profiles where p.enabled {

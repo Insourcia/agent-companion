@@ -1,4 +1,5 @@
 import AgtCore
+import AgtQuota
 import ArgumentParser
 import Foundation
 import GRDB
@@ -7,7 +8,8 @@ import GRDB
 struct ProfilesCommand: ParsableCommand {
     static let configuration = CommandConfiguration(commandName: "profiles",
         abstract: L("Claude Code profiles: one per account, shared configuration, choice of the profile for new sessions."),
-        subcommands: [ProfilesListCommand.self, ProfilesAddCommand.self, ProfilesShareCommand.self, ProfilesPickCommand.self, ProfilesPinCommand.self],
+        subcommands: [ProfilesListCommand.self, ProfilesAddCommand.self, ProfilesShareCommand.self, ProfilesPickCommand.self, ProfilesPinCommand.self,
+                      ProfilesRulesCommand.self, ProfilesRuleCommand.self],
         defaultSubcommand: ProfilesListCommand.self)
 }
 
@@ -102,22 +104,91 @@ struct ProfilesShareCommand: ParsableCommand {
 
 struct ProfilesPickCommand: ParsableCommand {
     static let configuration = CommandConfiguration(commandName: "pick",
-        abstract: L("Profile for a new session: the pinned one, otherwise the one with the most headroom."))
+        abstract: L("Profile for a new session: --account, the session being resumed, the pinned profile, the folder rule, otherwise the most headroom."))
     @Flag(name: .long, help: ArgumentHelp(L("Only print the folder (shell claude function); nothing if the app does not know."))) var quiet = false
+    @Flag(name: .long, help: ArgumentHelp(L("Output for the shell claude function: the folder on the first line, then the messages to show; exit code 4 when nothing must start."))) var shell = false
+    @Option(name: .long, help: ArgumentHelp(L("Profile named on the command line (claude --account <name>): its label or its folder."))) var account: String?
     @Option(name: .long, help: ArgumentHelp(L("Resumed session: the profile that holds its transcript."))) var resume: String?
+    @Flag(name: .customLong("continue"), help: ArgumentHelp(L("Continued session (claude --continue): the profile that holds the latest session of the folder."))) var continueLatest = false
+    @Option(name: .long, help: ArgumentHelp(L("Folder where Claude Code starts, for the folder rules (default: the current folder)."))) var cwd: String?
     @OptionGroup var opts: JSONOption
+
     func run() throws {
-        let params: JSONValue = .object(resume.map { ["resume": .string($0)] } ?? [:])
-        if quiet {
-            // Called on every claude launch: never an error displayed, never a wait on a missing daemon.
-            guard let r = try? AgtClient().call("profiles.pick", params), let dir = r["config_dir"]?.stringValue else { return }
-            print(dir)
-            return
-        }
-        let r = daemonCall("profiles.pick", params)
+        let here = cwd.map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath).path } ?? FileManager.default.currentDirectoryPath
+        var params: [String: JSONValue] = ["cwd": .string(here)]
+        if let account { params["account"] = .string(account) }
+        if let resume { params["resume"] = .string(resume) }
+        if continueLatest { params["continue"] = true }
+        if quiet || shell { forShell(.object(params)) }
+        let r = daemonCall("profiles.pick", .object(params))
         if opts.json { printJSON(r); return }
         guard let dir = r["config_dir"]?.stringValue else { print(L("no profile with a recent reading: claude will start on ~/.claude")); return }
-        print("\(r["label"]?.stringValue ?? "?") (\(dir))\(" · " + (r["resume"]?.boolValue == true ? L("holds this session") : r["pinned"]?.boolValue == true ? L("pinned profile") : L("most headroom")))")
+        let reason = r["reason"]?.stringValue
+            ?? (r["resume"]?.boolValue == true ? "resume" : r["pinned"]?.boolValue == true ? "pinned" : "headroom")
+        let why = switch reason {
+        case "account": L("named with --account")
+        case "resume": L("holds this session")
+        case "continue": L("holds the latest session of this folder")
+        case "pinned": L("pinned profile")
+        case "rule": L(format: "folder rule for %@", AccountSwitch.shorten(r["rule"]?.stringValue ?? ""))
+        default: L("most headroom")
+        }
+        print("\(r["label"]?.stringValue ?? "?") (\(dir)) · \(why)")
+        if let w = Self.limitWarning(r) { print(w) }
+    }
+
+    /// Called on every claude launch: never an error from agco itself, never a long wait on a daemon that does not
+    /// answer. `--quiet` (block of version 1): the folder alone. `--shell`: the folder on the first line, then the
+    /// messages for the terminal, and exit code `ShellHook.refusedCode` when nothing must start.
+    func forShell(_ params: JSONValue) -> Never {
+        var lines: [String] = []
+        do {
+            let r = try AgtClient().call("profiles.pick", params, timeout: 5)
+            if account != nil && r["reason"] == nil {
+                // A daemon from before --account ignores it: its choice would not be the one asked for.
+                lines = [localAccount(account ?? "")]
+            } else if let dir = r["config_dir"]?.stringValue {
+                lines = [dir]
+                if shell, let w = Self.limitWarning(r) { lines.append(w) }
+            }
+        } catch AgtClient.Failure.remote(let e) where account != nil && e.code == "not_found" {
+            refuse("claude: " + e.message)
+        } catch {
+            if let account { lines = [localAccount(account)] }
+        }
+        if !lines.isEmpty { print(lines.joined(separator: "\n")) }
+        Foundation.exit(0)
+    }
+
+    /// `--account` while the daemon does not answer: the name is looked up in the database, then as a
+    /// `~/.claude-<name>` folder.
+    func localAccount(_ name: String) -> String {
+        let paths = AgtPaths()
+        if FileManager.default.fileExists(atPath: paths.database.path), let db = try? AgtDatabase.openReader(paths: paths),
+           let rows = try? db.read({ try ProfileRow.fetchAll($0) }) {
+            let candidates = rows.filter { $0.agent == "claude-code" }
+                .map { ProfilePicker.Candidate(id: $0.id, configDir: $0.configDir, label: $0.label, enabled: $0.enabled) }
+            guard let c = ProfilePicker.named(name, in: candidates) else { refuse("claude: " + ProfilePicker.unknownAccountMessage(name, candidates)) }
+            return c.configDir
+        }
+        var isDir: ObjCBool = false
+        let dir = NSHomeDirectory() + "/.claude-" + name
+        guard !name.isEmpty, !name.contains("/"), FileManager.default.fileExists(atPath: dir, isDirectory: &isDir), isDir.boolValue else {
+            refuse(L(format: "claude: the account “%@” could not be found (Agent Companion is not answering): Claude Code was not started.", name))
+        }
+        return dir
+    }
+
+    func refuse(_ message: String) -> Never {
+        if shell { print("\n" + message) }
+        Foundation.exit(ShellHook.refusedCode)
+    }
+
+    /// Warning for a folder rule that starts on an account whose limit is reached.
+    static func limitWarning(_ r: JSONValue) -> String? {
+        guard let limit = r["limit"], let resets = limit["resets_at"]?.intValue, let rule = r["rule"]?.stringValue else { return nil }
+        return ProfilePicker.limitWarning(account: r["label"]?.stringValue ?? "?", window: limit["window"]?.stringValue,
+                                          resetsAt: resets, rule: rule, alternative: r["alternative"]?.stringValue)
     }
 }
 
@@ -131,6 +202,64 @@ struct ProfilesPinCommand: ParsableCommand {
         let p = profile.map(resolveProfile)
         _ = daemonCall("profiles.pin", p.map { ["id": .int($0.id)] } ?? .object([:]))
         print(p.map { "📌 " + L(format: "new sessions on %@", $0.label) } ?? L("automatic choice: the profile with the most headroom"))
+    }
+}
+
+/// Folder rules: `claude` started in a folder, or below it, uses its profile (after `--account`, the session being
+/// resumed and the pinned profile).
+struct ProfilesRulesCommand: ParsableCommand {
+    static let configuration = CommandConfiguration(commandName: "rules",
+        abstract: L("Folder rules: claude started in a folder, or below it, uses its profile."))
+    @OptionGroup var opts: JSONOption
+    func run() throws {
+        let r = daemonCall("profiles.rules")
+        if opts.json { printJSON(r); return }
+        let rules = r["rules"]?.arrayValue ?? []
+        guard !rules.isEmpty else { print(L("no folder rule (agco profiles rule add <folder> <profile>)")); return }
+        let folders = rules.map { AccountSwitch.shorten($0["folder"]?.stringValue ?? "") }
+        let width = folders.map(\.count).max() ?? 0
+        for (rule, folder) in zip(rules, folders) {
+            var line = "\(folder.padding(toLength: width, withPad: " ", startingAt: 0))  →  \(rule["label"]?.stringValue ?? L(format: "profile %lld", rule["profile_id"]?.intValue ?? 0))"
+            if rule["followed"]?.boolValue != true { line += "  (" + L("profile not followed: rule ignored") + ")" }
+            print(line)
+        }
+        print(L("Order: claude --account or CLAUDE_CONFIG_DIR, then the session being resumed, the pinned profile, the folder rule, the most headroom."))
+    }
+}
+
+struct ProfilesRuleCommand: ParsableCommand {
+    static let configuration = CommandConfiguration(commandName: "rule", abstract: L("Add or remove a folder rule."),
+        subcommands: [ProfilesRuleAddCommand.self, ProfilesRuleRemoveCommand.self])
+}
+
+/// Absolute path of a folder typed by the user, relative to the current folder.
+func absoluteFolder(_ s: String) -> String { URL(fileURLWithPath: (s as NSString).expandingTildeInPath).standardizedFileURL.path }
+
+struct ProfilesRuleAddCommand: ParsableCommand {
+    static let configuration = CommandConfiguration(commandName: "add",
+        abstract: L("claude started in this folder, or below it, uses this profile."))
+    @Argument(help: ArgumentHelp(L("Folder (it must exist)."))) var folder: String
+    @Argument(help: ArgumentHelp(L("Profile: its label, its folder or its number."))) var profile: String
+    func run() throws {
+        let path = absoluteFolder(folder)
+        var isDir: ObjCBool = false
+        guard FileManager.default.fileExists(atPath: path, isDirectory: &isDir), isDir.boolValue else {
+            fail(L(format: "%@ is not an existing folder", folder), code: ExitCode.validationFailure.rawValue)
+        }
+        let p = resolveProfile(profile)
+        let r = daemonCall("profiles.rule_add", ["folder": .string(path), "profile": .int(p.id)])
+        let stored = (r["rules"]?.arrayValue ?? []).first { $0["profile_id"]?.intValue == p.id && $0["folder"]?.stringValue == normalizeCwd(path) }
+        print(L(format: "claude started in %@ now uses %@", AccountSwitch.shorten(stored?["folder"]?.stringValue ?? path), p.label))
+        if stored?["followed"]?.boolValue == false { print(L("this profile is not followed: the rule applies once it is (Settings › Profiles)")) }
+    }
+}
+
+struct ProfilesRuleRemoveCommand: ParsableCommand {
+    static let configuration = CommandConfiguration(commandName: "remove", abstract: L("Remove the rule of a folder."))
+    @Argument(help: ArgumentHelp(L("Folder of the rule."))) var folder: String
+    func run() throws {
+        _ = daemonCall("profiles.rule_remove", ["folder": .string(absoluteFolder(folder))])
+        print(L(format: "folder rule removed: %@", AccountSwitch.shorten(absoluteFolder(folder))))
     }
 }
 
@@ -149,7 +278,9 @@ struct ShellStatusCommand: ParsableCommand {
     static let configuration = CommandConfiguration(commandName: "status", abstract: L("Whether the function is installed."))
     func run() throws {
         let rc = ShellHook.rcFile(home: NSHomeDirectory())
-        print(ShellHook.installed(rc: rc) ? L(format: "installed in %@", rc) : L("not installed (agco shell install)"))
+        guard ShellHook.installed(rc: rc) else { print(L("not installed (agco shell install)")); return }
+        print(ShellHook.outdated(rc: rc) ? L(format: "installed in %@, from an earlier version: agco shell install updates it", rc)
+                                         : L(format: "installed in %@", rc))
     }
 }
 
@@ -158,10 +289,12 @@ struct ShellInstallCommand: ParsableCommand {
     @Flag(name: .long, help: ArgumentHelp(L("Replace a claude command already defined in the file."))) var force = false
     func run() throws {
         let rc = ShellHook.rcFile(home: NSHomeDirectory())
-        let changed: Bool
+        let changed: Bool, before = ShellHook.installed(rc: rc)
         do { changed = try ShellHook.install(rc: rc, agco: agcoPath(), force: force) }
         catch let c as ShellHook.Conflict { fail("\(c) " + L("To replace it anyway: agco shell install --force"), code: 1) }
-        print(changed ? L(format: "claude function added to %1$@: open a new terminal (or source %1$@)", rc) : L(format: "already up to date in %@", rc))
+        print(!changed ? L(format: "already up to date in %@", rc)
+              : before ? L(format: "claude function updated in %1$@: open a new terminal (or source %1$@)", rc)
+              : L(format: "claude function added to %1$@: open a new terminal (or source %1$@)", rc))
     }
 }
 

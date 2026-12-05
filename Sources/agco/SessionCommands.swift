@@ -184,7 +184,7 @@ struct SessionsCommand: ParsableCommand {
         for s in list {
             let subs = s.subagentCount > 0 ? " (\(s.subagentCount))" : ""
             let tab = s.itermTab.map { "F\(s.itermWindow ?? 0)·O\($0)" } ?? (s.pid != nil ? "—" : "")
-            let mark = s.isWaiting ? "✋" : stateSymbol(s.state)
+            let mark = s.isWaiting ? "✋" : s.isStalled ? "⚠️" : stateSymbol(s.state)
             print("\(mark) \(s.id.prefix(8))  \(pad(s.title + subs, 52)) \(live || s.pid != nil ? pad(tab, 10) : "") \(pad(s.projectName, 22)) \(pad(ago(s.lastMessageAt), 14)) \(String(format: "%5d", s.messageCount)) msg  \(s.profiles.joined(separator: ","))\(s.pinned ? "  📌" : "")")
         }
     }
@@ -204,6 +204,7 @@ struct ShowCommand: ParsableCommand {
         print("\(s.title)")
         print("\(stateSymbol(s.state)) \(s.state.label) · \(s.id)")
         if let w = s.waitingFor { print("✋ \(Waiting.label(w, since: s.statusSince))") }
+        if s.isStalled, let since = s.noOutputSince { print("⚠️ \(StallDetector.label(since: since))") }
         print(L(format: "project  %@", s.project ?? "—") + (s.gitBranch.map { " (\($0))" } ?? ""))
         print(L(format: "period   %@ → %@ · %lld messages · %lld tool calls", dateString(s.startedAt), dateString(s.lastMessageAt), s.messageCount, d.toolCallCount))
         print(L(format: "model    %@ · tokens %lld in / %lld out", s.model ?? "—", s.tokensIn, s.tokensOut) + (s.costUSD.map { L(format: " · %.2f $ at API prices", $0) } ?? ""))

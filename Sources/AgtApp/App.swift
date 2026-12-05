@@ -226,6 +226,7 @@ enum SceneSnapshots {
                     : sub[0] == "recherche-modele" ? NSSize(width: 980, height: 900)
                     : sub[0] == "envoyer" ? NSSize(width: 600, height: 760) : sub[0] == "recevoir" ? NSSize(width: 560, height: 560)
                     : sub[0] == "barre" ? NSSize(width: 360, height: 220)
+                    : sub[0] == "recap" ? NSSize(width: 1000, height: 250) : sub[0] == "recap-image" ? NSSize(width: 1200, height: 675)
                     : sub[0] == "popover" ? NSSize(width: MenuBarPopover.width, height: 860) : NSSize(width: 720, height: 1100)
                 // `vue:quotas:<id de profil>`: that profile's tab.
                 if sub[0] == "quotas", sub.count > 1, let pid = Int(sub[1]) { UserDefaults.standard.set(pid, forKey: "quotas.profile") }
@@ -251,6 +252,9 @@ enum SceneSnapshots {
                 case "assistant": root = AnyView(OnboardingSheet(step: OnboardingSheet.Step(rawValue: Int(sub.count > 1 ? sub[1] : "0") ?? 0) ?? .welcome))
                 case "quotas": root = AnyView(PaneBackground { QuotasView() })
                 case "performance": root = AnyView(PaneBackground { PerformanceView() })
+                // "This week" card alone, and the image it shares (also written as the exported PNG).
+                case "recap": root = AnyView(PaneBackground { VStack { WeeklyRecapCard(); Spacer(minLength: 0) }.padding(18) })
+                case "recap-image": root = AnyView(RecapImageScene(dir: dir))
                 case "pont-mcp": root = AnyView(PaneBackground { MCPBridgeSection().padding(18) })
                 // Model search, on a result saved by `agco search --nl … --json` (`AGT_SNAPSHOT_NL`):
                 // a snapshot sends no action to the daemon.

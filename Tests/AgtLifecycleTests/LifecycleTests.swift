@@ -122,6 +122,10 @@ let T1 = "aaaaaaaa-1111-4111-8111-111111111111"
         let t = try sb.lifecycle.wakeHere(T1)
         #expect(t.configDir == sb.root.appendingPathComponent("p1").path && t.cwd == sb.project)
         #expect(try sb.count("SELECT count(*) FROM sleep_states") == 0, "l'état endormi est oublié : la session est reprise dans cet onglet")
+        #expect(try sb.count("SELECT count(*) FROM sleep_history WHERE event='wake' AND session_id=?", [T1]) == 1, "the wake counts in the weekly recap")
+        // Forgetting a state that is no longer there is not a second wake.
+        sb.lifecycle.clearSleep([T1])
+        #expect(try sb.count("SELECT count(*) FROM sleep_history WHERE event='wake'") == 1)
         // Command typed at the prompt: short, with the abbreviated identifier.
         let typed = Lifecycle.wakeHereCommand(T1, fallback: "complète")
         #expect(typed == "complète" || typed.hasSuffix("wake aaaaaaaa --here"))

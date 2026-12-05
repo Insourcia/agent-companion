@@ -35,6 +35,7 @@ enum HookRewake {
         guard let o = (try? JSONSerialization.jsonObject(with: input)) as? [String: Any],
               let sid = o["session_id"] as? String, !sid.isEmpty else { exit(0) }
         let owner = claudePID()
+        let transcript = (o["transcript_path"] as? String).flatMap { $0.isEmpty ? nil : $0 }
         let dir = AgtPaths().supportDir.appendingPathComponent("rewake", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         // Watches killed by a signal (terminal closed): their file remains. That of a vanished process is removed here.
@@ -63,9 +64,19 @@ enum HookRewake {
             if let r = try? client.call("rooms.inbox.take", .object(params), timeout: 10),
                let out = r["output"]?.stringValue, !out.isEmpty {
                 guard mine() else { exit(0) }                   // replaced during the poll: nothing is acknowledged
+                // Where the transcript ends before Claude Code sees the output: the daemon reads from there to check the
+                // messages reached the model, and puts them back in the queue otherwise (`WakeDelivery`).
+                let offset = transcript.flatMap { WakeDelivery.size(path: $0) }
                 FileHandle.standardError.write(Data((out + "\n").utf8))
                 try? FileHandle.standardError.synchronize()
-                if let ids = r["ids"], ids.arrayValue?.isEmpty == false { _ = try? client.call("rooms.inbox.ack", ["ids": ids], timeout: 10) }
+                if let ids = r["ids"], ids.arrayValue?.isEmpty == false {
+                    var ack: [String: JSONValue] = ["ids": ids]
+                    if let transcript, let offset, let marker = out.split(separator: "\n").first.map(String.init) {
+                        ack["wake_check"] = ["session": .string(sid), "transcript": .string(transcript),
+                                             "offset": .int(Int64(offset)), "marker": .string(marker)]
+                    }
+                    _ = try? client.call("rooms.inbox.ack", .object(ack), timeout: 10)
+                }
                 leave(2)
             }
             Thread.sleep(forTimeInterval: interval)

@@ -30,7 +30,7 @@ Pull requests are welcome, in English or in French: [CONTRIBUTING.md](CONTRIBUTI
 - **Find the session you need.** One live list for every profile (`~/.claude`, `~/.claude-*`), with full-text search across prompts, answers and tool calls. You can also describe a session in your own words and let the model find it.
 - **Get your memory back.** A sleeping session frees its `claude` process, its MCP servers and its shells. Waking it resumes at the same point, in a new tab or in the terminal you are in.
 - **Plan around your limits.** The 5-hour window and the weekly window for each account, a projection up to the reset, and a hint to switch to the account with the most headroom.
-- **Use several Claude accounts without logging in and out.** One folder per account, a shared configuration, and a `claude` shell function that starts each new session on the account with the most headroom.
+- **Use several Claude accounts without logging in and out.** One folder per account, a shared configuration, and a `claude` shell function that picks the account of each new session: by folder (everything under `~/Work` on the work account), by hand with `claude --account <name>`, or the one with the most headroom.
 - **Stay in control.** Everything stays on your Mac. Each feature that writes to a Claude Code profile or talks to a server is something you turn on.
 
 <p align="center">
@@ -96,9 +96,19 @@ agco daemon status
 
 A live list of the Claude Code sessions of every followed profile. Each session has a summary card, its transcript, and a log generated on request. The search field looks in session names and, as full text, in prompts, answers and tool calls. You can also describe a session ("the one where I was setting up Reaper"): the model picks the search terms, reads the sessions it finds and keeps the ones that match.
 
+A session that says it is working while nothing comes out is flagged "No output for 14 min" in the list, the detail pane and the menu bar, with a notification: a hung API stream or a tool waiting for something that never comes no longer goes unnoticed among twenty open sessions. It takes 15 minutes without a write to the transcript (5 to 60 in Settings › Notifications) while the session's processes use almost no CPU, so a long build or test run does not count.
+
 ### Sleep and wake
 
 Stopping a session frees its memory. It later resumes at the same point, in a new tab or in the current terminal (`agco wake <id> --here`). The app can also put idle sessions to sleep by itself when memory runs short. It offers this at first launch and never does it unasked. With iTerm2, the tabs you had before a restart are recreated with their sessions.
+
+### Leftover processes
+
+Dev servers, watchers, Playwright browsers and detached scripts often keep running after their session ends: closed tab, crash, or put to sleep. Performance lists them by session, with the memory each holds, its age and its listening ports, and stops one process, one session's worth or all of them, then says how much memory came back. Nothing is stopped unless you click, or turn on auto-clean in Settings › Leftover processes (off by default; it waits 10 minutes after a process is left behind). Processes whose command line contains a protected word (`portly`, `tmux`, `limactl`, `colima`, `gpg-agent`, `ssh-agent`, `dev-browser` by default) are never listed or stopped, and neither is anything a live session is running. From the command line: `agco leftovers`, `agco leftovers kill <pid> | --session <id> | --all`.
+
+### This week
+
+Performance opens with what the app did over the last seven days: sessions put to sleep (by hand and automatically), sessions woken up, leftover processes stopped, and the memory that came back. "Share image…" turns these numbers into a 1200 × 675 picture with the app's name and the dates, to copy, save or send through the macOS share menu. The picture holds numbers only: no session title, folder, project or account. From the command line: `agco recap` (`--json` for scripts).
 
 ### Usage limits
 
@@ -124,7 +134,11 @@ It reads your usage limits using Claude Code's token. Every 5 minutes it reads t
 
 It watches idle sessions. On a fresh install it records what it would have put to sleep and stops nothing. The report is in Settings › Hibernation.
 
-Everything else waits until you turn it on: automatic hibernation, background session logs (Settings › LLM engine), shared MCP servers, the team space and session cards, the bus, and the Notion integration.
+It lists the processes closed sessions left running. To tell them apart, it reads the command line of processes adopted by launchd and the variables Claude Code sets on what it starts (`CLAUDECODE`, `CLAUDE_CODE_SESSION_ID`, `CLAUDE_PID`). It stops none of them unless you click Stop or turn on auto-clean.
+
+It notifies you once when a working session has produced nothing for 15 minutes while its processes sit idle. Turn it off or change the delay in Settings › Notifications › Stuck sessions, or with `agco stall-alert off` and `agco stall-alert --minutes 30`.
+
+Everything else waits until you turn it on: automatic hibernation, auto-clean of leftover processes, background session logs (Settings › LLM engine), shared MCP servers, the team space and session cards, the bus, and the Notion integration.
 
 ## Privacy
 
@@ -136,7 +150,7 @@ The app has no account and no analytics. What it derives from your sessions stay
 |---|---|
 | Background item | The daemon, `agcod`, indexes sessions and keeps running when the window is closed. |
 | Automation (iTerm2 or Terminal) | Going to the tab of a session, waking a session, adding an account. Asked the first time you use one of them. |
-| Notifications | A session that waits for you, a session put to sleep, a usage alert. |
+| Notifications | A session that waits for you, a session that may be stuck, a session put to sleep, a usage alert. |
 | Keychain | Claude Code's token for usage limits, and the keys you give the app (LLM providers, Notion, team space). |
 
 The app does not ask for Full Disk Access, Accessibility or Screen Recording.
@@ -151,6 +165,8 @@ These sessions are never put to sleep: the most recent ones (5 when memory is ca
 
 Settings › Hibernation sets the rule (a share of the RAM from 10 to 50 %, or a fixed delay in hours) and how strongly it reacts to memory pressure. The page shows the current pressure, and the Performance view keeps its history.
 
+Putting a session to sleep stops the session and everything it runs. A process it had already detached, such as a dev server started in the background, keeps running: Performance lists it among the session's [leftover processes](#leftover-processes).
+
 ## Working with several Claude accounts
 
 In Settings › Profiles, "Add a Claude account" creates `~/.claude-<name>`, shares the configuration of an existing profile with it, then opens a terminal tab on `CLAUDE_CONFIG_DIR=~/.claude-<name> claude`, where you sign in with the other account.
@@ -161,13 +177,23 @@ Sharing never replaces what is already there:
 - copied: `settings.json`
 - added: the MCP servers that are missing.
 
-"Shell claude function" adds a block to `~/.zshrc`, removed in one click. After that, `claude` starts on the pinned profile, or on the one with the most headroom. A `CLAUDE_CONFIG_DIR` that is already set is respected. Editor extensions and the Claude desktop app do not go through the shell.
+"Shell claude function" adds a block to `~/.zshrc`, removed in one click. After that, `claude` picks the account of each new session, in this order:
+
+1. The one you name: `claude --account <name>` (or `--account=<name>`), where the name is a profile's label or its folder (`work` for `~/.claude-work`). The option is read by the function and never reaches Claude Code. An unknown name lists the profiles and starts nothing. A `CLAUDE_CONFIG_DIR` that is already set is respected too.
+2. For `claude --resume <id>` and `claude --continue`, the account that holds the session, so that it reopens where its transcript is.
+3. The pinned profile.
+4. A folder rule: `claude` started in that folder, or anywhere below it, uses its account. The deepest matching folder wins, and symlinks are resolved, so `~/Work2` does not match a rule for `~/Work`.
+5. Otherwise, the account with the most headroom.
+
+Folder rules are set in Settings › Profiles › Folder rules, or with `agco profiles rule add ~/Work work`. A rule keeps accounts apart, so it holds even when its account has reached a limit: `claude` starts on it anyway and prints one line with the limit, when it resets, and the `claude --account` command that starts on another account.
+
+If the app does not answer, `claude` starts as it would without it. When an update of the app changes the function, the app rewrites the block in place; terminals already open keep the previous version until they close. Editor extensions and the Claude desktop app do not go through the shell.
 
 A running session does not change account. Once it is asleep or stopped, `agco move` copies it to another profile, where it resumes. The prompt cache does not follow: the first turn on the other account reads the whole context again.
 
 If you switch accounts with `/logout` and `/login` in the same folder, the app notices and offers to split them. A banner creates the folder for the second account, where you sign in one last time.
 
-From the command line: `agco profiles`, `agco profiles add <name>`, `agco profiles pick`, `agco shell install`.
+From the command line: `agco profiles`, `agco profiles add <name>`, `agco profiles pick`, `agco profiles rules`, `agco profiles rule add <folder> <profile>`, `agco profiles rule remove <folder>`, `agco shell install`.
 
 ## Command line
 
@@ -177,8 +203,11 @@ agco search "keyword"       # full-text search
 agco search --nl "the session where I was setting up Reaper"   # search by the model
 agco sleep <id>             # put a session to sleep
 agco wake <id> --here       # resume it in this terminal
+agco leftovers              # what closed sessions left running, and the memory it holds
+agco recap                  # this week: sleeps, wakes, leftover processes stopped, memory freed
 agco restore                # recreate the iTerm tabs from before the restart
 agco quotas                 # usage limits per account, and the switch hint
+agco stall-alert            # sessions that look stuck; on, off, --minutes 5 to 60
 agco help <command>         # detailed help
 ```
 

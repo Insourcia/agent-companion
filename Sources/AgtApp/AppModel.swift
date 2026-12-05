@@ -166,6 +166,7 @@ final class AppModel: ObservableObject {
         // A snapshot instance does not touch launchd: launched from build/, it would attach the daemon to itself.
         let (mode, msg) = SceneSnapshots.active ? (DaemonManager.Mode.none, "capture") : DaemonManager.ensureRegistered()
         registration = mode.label + (msg.map { " — \($0)" } ?? "")
+        Self.refreshShellFunction()
         client.onConnectionChange = { [weak self] ok in
             Task { @MainActor in
                 guard let self else { return }
@@ -276,6 +277,21 @@ final class AppModel: ObservableObject {
         daemonRefreshed = true
         AgtLog.shared.info("démon en build \(st.daemon_build ?? "inconnu"), app en build \(appBuild) : réenregistrement")
         Task.detached { _ = DaemonManager.reregister() }
+    }
+
+    /// The shell's claude function, installed by an earlier version, is rewritten in place at launch: an update
+    /// reaches the terminals of those who installed it, from their next shell. Only from a real bundle, never in a
+    /// snapshot or a trial instance; the block keeps the agco it calls while that one is still there
+    /// (`ShellHook.refresh`).
+    private static func refreshShellFunction() {
+        guard !SceneSnapshots.active, ProcessInfo.processInfo.environment["AGT_SUPPORT_DIR"] == nil, !DaemonManager.bundleIsStale,
+              FileManager.default.isExecutableFile(atPath: AgcoLink.helper) else { return }
+        let rc = ShellHook.rcFile(home: NSHomeDirectory())
+        do {
+            if try ShellHook.refresh(rc: rc, agco: AgcoLink.helper) { AgtLog.shared.info("claude function updated in \(rc)") }
+        } catch {
+            AgtLog.shared.info("claude function not updated in \(rc): \(error)")
+        }
     }
 
     var enabledProfiles: [ProfileRow] { profiles.filter(\.enabled) }

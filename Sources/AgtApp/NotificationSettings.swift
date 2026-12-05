@@ -7,6 +7,8 @@ import SwiftUI
 struct NotificationSettings: View {
     @EnvironmentObject var model: AppModel
     @State private var enabled: [HookNotice.Category: Bool] = [:]
+    @State private var stallEnabled = true
+    @State private var stallMinutes = StallDetector.defaultMinutes
     @State private var profiles: [ProfileHooks] = []
     @State private var preview: HookPreview?
     @State private var message: SettingsMessage?
@@ -49,6 +51,23 @@ struct NotificationSettings: View {
             } footer: {
                 SettingsNote {
                     Text("No banner when the session's tab is already in front. Clicking the notification brings the tab forward. A turn that leaves background tasks running does not notify: the session will resume on its own.")
+                }
+            }
+            Section {
+                Toggle("Session that may be stuck", isOn: Binding(get: { stallEnabled }, set: { v in
+                    stallEnabled = v
+                    Task { await model.act("settings.set", ["key": .string(StallDetector.enabledKey), "value": .bool(v)], onRefused: { message = .failure($0) }) }
+                }))
+                Stepper(L(format: "After %lld min with no output", Int64(stallMinutes)), value: Binding(get: { stallMinutes }, set: { v in
+                    stallMinutes = v
+                    Task { await model.act("settings.set", ["key": .string(StallDetector.minutesKey), "value": .int(Int64(v))], onRefused: { message = .failure($0) }) }
+                }), in: StallDetector.minutesRange)
+                .disabled(!stallEnabled)
+            } header: {
+                Text("Stuck sessions")
+            } footer: {
+                SettingsNote {
+                    Text("A session that says it is working, whose transcript has not moved for that long while its processes use almost no CPU: a hung connection, or a tool waiting for something that never comes. A long build or test run keeps the CPU busy and does not count. One notification per episode; the list shows “No output for…” until something comes out.")
                 }
             }
             Section {
@@ -152,6 +171,10 @@ struct NotificationSettings: View {
         Task {
             for c in HookNotice.Category.allCases {
                 if let v = try? await model.client.call("settings.get", ["key": .string(c.settingKey)]), let b = v.boolValue { enabled[c] = b }
+            }
+            if let st = try? await model.client.call("stall.status") {
+                stallEnabled = st["enabled"]?.boolValue ?? true
+                stallMinutes = Int(st["minutes"]?.intValue ?? Int64(StallDetector.defaultMinutes))
             }
             if let r = try? await model.client.call("hooks.status") {
                 profiles = (r.arrayValue ?? []).map {

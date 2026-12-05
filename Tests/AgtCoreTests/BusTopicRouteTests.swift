@@ -78,6 +78,38 @@ struct BusTopicRouteTests {
         #expect(try claim(q, agco) == ["MR faite pour CLAUDE.md et INSOURCIA.md"])
     }
 
+    /// 2026-12-05: "Re #6b7601bc … l'essai staging de dimanche" went to the session holding the channel "essai-reveil".
+    @Test func aChannelIsNamedByAllItsWordsAndAReplyToTheThreadStaysInIt() throws {
+        let q = try setUp()
+        func claimWith(_ sid: String, channel: String) throws -> [String] {
+            var rs = rivals(sid)
+            rs[1] = Rival(session: agco, scopes: ["agco"], channels: [channel], about: "Agent Companion", lastActive: 9, busy: sid != agco)
+            _ = try q.write { try BusDelivery.claim($0, bus: bus, identity: "alice", session: sid, scopes: sid == map ? ["app"] : ["agco"],
+                                                    rivals: rs, now: now) }
+            let got = try q.read { try RoomInbox.pending($0, session: sid) }
+            try q.write { db in try db.execute(sql: "UPDATE room_inbox SET delivered_at=? WHERE session_id=?", arguments: [now, sid]) }
+            return got.map(\.text)
+        }
+        try receive(q, seq: 1, "Fond de carte Protomaps : héberger le fichier PMTiles ?", at: now - 9000)
+        #expect(try claimWith(map, channel: "essai-reveil").count == 1)
+        // One word of the channel only: still the thread's topic.
+        let one = "Pour l'essai staging de dimanche, le PMTiles est prêt ?"
+        try receive(q, seq: 2, one, at: now - 8000)
+        #expect(try claimWith(agco, channel: "essai-reveil").isEmpty)
+        #expect(try claimWith(map, channel: "essai-reveil") == [one])
+        // All its words, but an explicit reply to this thread: it stays too.
+        try q.write { db in try db.execute(sql: "UPDATE bus_threads SET thread='6b7601bc' WHERE thread='t1'") }
+        try q.write { db in try db.execute(sql: "UPDATE bus_messages SET thread='6b7601bc'") }
+        let reply = "Re #6b7601bc l'essai du réveil est prévu dimanche"
+        try q.write { db in
+            try db.execute(sql: """
+                INSERT INTO bus_messages(bus_id, stream, seq, sender, recipient, thread, ts, text, scope) VALUES(?, 'S', 3, 'bob@app#bbbb2222', 'alice', '6b7601bc', ?, ?, 'app')
+                """, arguments: [bus, now - 7000, reply])
+        }
+        #expect(try claimWith(agco, channel: "essai-reveil").isEmpty)
+        #expect(try claimWith(map, channel: "essai-reveil") == [reply])
+    }
+
     @Test func aThreadWithOneTopicKeepsTheUsualRule() throws {
         let q = try setUp()
         try receive(q, seq: 1, "Fond de carte Protomaps : héberger le fichier PMTiles ?", at: now - 9000)
