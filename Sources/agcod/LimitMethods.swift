@@ -1,11 +1,13 @@
 import AgtCore
 import AgtLifecycle
 import AgtQuota
+import AgtTools
 import Foundation
 import GRDB
 
 /// Session blocked by a limit: state for the detail card, move to an account with headroom,
-/// wake-up scheduled at the reset. Everything starts from a click; a new turn cancels the wake-up.
+/// wake-up scheduled at the reset. Everything starts from a click, except the opt-in automatic resume
+/// (`LimitWake.autoKey`); a new turn cancels the wake-up.
 extension Services {
     nonisolated(unsafe) static var limitTimer: DispatchSourceTimer?
     static let limitQueue = DispatchQueue(label: "agcod.limits")
@@ -60,12 +62,7 @@ extension Services {
     static func wakePlans(_ d: Daemon) -> [LimitWake.Plan] { d.setting(LimitWake.key, as: [LimitWake.Plan].self) ?? [] }
 
     static func saveWakePlans(_ d: Daemon, _ plans: [LimitWake.Plan]) {
-        let raw = String(decoding: (try? JSONEncoder().encode(plans)) ?? Data("[]".utf8), as: UTF8.self)
-        try? d.db.write { db in
-            try db.execute(sql: "INSERT INTO settings(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
-                           arguments: [LimitWake.key, raw])
-        }
-        d.server.notifyChanged(["settings"])
+        try? saveSetting(d, LimitWake.key, plans)
     }
 
     /// Detail card state: block, target profile for the move, scheduled wake-up.
@@ -132,18 +129,50 @@ extension Services {
         return ["session": .string(id), "wake_at": .int(plan.at), "slept": .bool(slept)]
     }
 
-    /// Only from outside the wake-up queue (it takes it).
+    /// Only from outside the wake-up queue (it takes it). An automatic plan cancelled here is remembered, so the
+    /// next pass does not schedule it again for the same limit message.
     static func cancelWake(_ d: Daemon, session id: String) {
         limitQueue.sync {
             let plans = wakePlans(d)
-            if plans.contains(where: { $0.session == id }) { saveWakePlans(d, plans.filter { $0.session != id }) }
+            guard plans.contains(where: { $0.session == id }) else { return }
+            let keys = plans.filter { $0.session == id && $0.auto == true }.compactMap { p in
+                p.hitAt.map { LimitWake.dismissKey(session: id, hitAt: $0) }
+            }
+            if !keys.isEmpty {
+                let kept = (d.setting(LimitWake.dismissedKey, as: [String].self) ?? []) + keys
+                try? saveSetting(d, LimitWake.dismissedKey, Array(kept.suffix(LimitWake.dismissedKept)))
+            }
+            saveWakePlans(d, plans.filter { $0.session != id })
         }
+    }
+
+    static func autoResumeEnabled(_ d: Daemon) -> Bool { d.setting(LimitWake.autoKey, as: Bool.self) ?? false }
+
+    /// Automatic resume, on the wake-up queue: a plan for every running or sleeping session that a limit stopped
+    /// mid-task. Neither is put to sleep: a running one is asked to carry on in its own tab.
+    static func scheduleAutoResumes(_ d: Daemon) {
+        let asleep = (try? d.db.read { try String.fetchAll($0, sql: "SELECT session_id FROM sleep_states") }) ?? []
+        var hits: [String: SessionLimit.Hit] = [:]
+        var prompts: [String: Int64] = [:]
+        for id in Set(live.snapshot().map(\.entry.sessionId) + asleep) {
+            guard let h = lastLimitHit(d, session: id) else { continue }
+            hits[id] = h
+            prompts[id] = lastPromptAt(d, session: id)
+        }
+        guard !hits.isEmpty else { return }
+        let plans = wakePlans(d)
+        let dismissed = Set(d.setting(LimitWake.dismissedKey, as: [String].self) ?? [])
+        let new = LimitWake.autoPlans(hits: hits, lastPrompts: prompts, planned: Set(plans.map(\.session)), dismissed: dismissed, now: nowMs())
+        guard !new.isEmpty else { return }
+        saveWakePlans(d, plans + new)
+        for p in new { AgtLog.shared.info("reprise automatique de \(p.session.prefix(8)) prévue à \(hhmm(p.at)) (limite atteinte)") }
     }
 
     static func hhmm(_ ms: Int64) -> String { QuotaText.format(Date(timeIntervalSince1970: Double(ms) / 1000), "HH:mm") }
 
     /// Every 30 s, on the wake-up queue: wake-ups that are due, cancelled by a user turn, or dropped as too old.
     static func runLimitWakeups(_ d: Daemon) {
+        if autoResumeEnabled(d) { scheduleAutoResumes(d) }
         let plans = wakePlans(d)
         guard !plans.isEmpty else { return }
         let now = nowMs()
@@ -158,22 +187,61 @@ extension Services {
         if keep.count != plans.count { saveWakePlans(d, keep) }
     }
 
+    /// At the reset. A session the limit stopped mid-task, with no prompt since, is asked to carry on: the request goes
+    /// through its inbox, which its watch (`agco hook rewake`) turns into a turn, in the running tab or right
+    /// after the reopening. Without a watch to deliver it, the session is only reopened, or the user notified.
     static func fireWake(_ d: Daemon, _ p: LimitWake.Plan) {
-        let title = (try? lifecycle.target(p.session))?.title ?? String(p.session.prefix(8))
+        let target = try? lifecycle.target(p.session)
+        let title = target?.title ?? String(p.session.prefix(8))
+        let resume = LimitWake.interrupted(hit: lastLimitHit(d, session: p.session), lastPromptAt: lastPromptAt(d, session: p.session))
         _ = live.refreshNow()
         if live.live(sessionID: p.session) != nil {
-            // Already reopened, or never put to sleep: nothing to reopen, just notify.
-            lifecycle.onNotify(L(format: "%@ can resume", title), L("The limit has reset."), nil)
+            if resume, busWatchers.active().contains(where: { $0.session == p.session }), queueResume(d, p) {
+                AgtLog.shared.info("réveil programmé de \(p.session.prefix(8)) : reprise demandée dans son onglet")
+                lifecycle.onNotify(L(format: "%@ resumed", title), L("The limit has reset: the session was asked to pick up where it stopped."), nil)
+            } else {
+                // Already reopened, or never put to sleep, and nothing to deliver the request: just notify.
+                lifecycle.onNotify(L(format: "%@ can resume", title), L("The limit has reset."), nil)
+            }
             return
         }
+        let asleep = (try? d.db.read { try Bool.fetchOne($0, sql: "SELECT 1 FROM sleep_states WHERE session_id=?", arguments: [p.session]) }) ?? nil
+        if p.auto == true, asleep != true {
+            // Closed by the user since the limit: the automatic resume does not reopen it.
+            AgtLog.shared.info("reprise automatique de \(p.session.prefix(8)) abandonnée : session fermée")
+            return
+        }
+        let watched = target.map { !HookInstaller.missing(configDir: $0.configDir).contains("SessionStart (rewake)") } ?? false
+        let queued = resume && watched && queueResume(d, p)
         do {
             _ = try lifecycle.wake(p.session, ask: false, localOK: false)
-            AgtLog.shared.info("réveil programmé de \(p.session.prefix(8)) : rouverte")
-            lifecycle.onNotify(L(format: "%@ woken up", title), L("The limit has reset: the session resumed in a new tab."), nil)
+            AgtLog.shared.info("réveil programmé de \(p.session.prefix(8)) : rouverte\(queued ? ", reprise demandée" : "")")
+            lifecycle.onNotify(L(format: "%@ woken up", title),
+                               queued ? L("The limit has reset: the session resumed in a new tab and picks up where it stopped.")
+                                      : L("The limit has reset: the session resumed in a new tab."), nil)
         } catch {
+            if queued { dropResume(d, p) }
             AgtLog.shared.info("réveil programmé de \(p.session.prefix(8)) impossible : \(error)")
             lifecycle.onNotify(L(format: "%@ can resume", title),
                                L(format: "The limit has reset, but the session could not be reopened: %@", "\(error)"), p.session)
+        }
+    }
+
+    /// One request per plan (`ref`), however many times the plan fires.
+    static func resumeRef(_ p: LimitWake.Plan) -> String { "\(RoomInbox.limitSource)@\(p.hitAt ?? p.at)" }
+
+    static func queueResume(_ d: Daemon, _ p: LimitWake.Plan) -> Bool {
+        let ok = (try? d.db.write { db in
+            try RoomInbox.post(db, room: RoomInbox.limitSource, session: p.session, author: "Agent Companion",
+                               text: RoomInbox.limitResume, source: RoomInbox.limitSource, ref: resumeRef(p))
+        }) != nil
+        if ok { d.server.notifyChanged(["room_inbox"]) }
+        return ok
+    }
+
+    static func dropResume(_ d: Daemon, _ p: LimitWake.Plan) {
+        _ = try? d.db.write { db in
+            try db.execute(sql: "DELETE FROM room_inbox WHERE session_id=? AND ref=? AND delivered_at IS NULL", arguments: [p.session, resumeRef(p)])
         }
     }
 

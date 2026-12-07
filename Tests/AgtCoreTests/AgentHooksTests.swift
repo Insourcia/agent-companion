@@ -383,6 +383,23 @@ struct AgentHooksTests {
         #expect(RoomInbox.wakeContext([]) == nil)
     }
 
+    /// The resume request after a usage limit is the daemon's own: it asks for the work the safeguard forbids, so it
+    /// goes out alone, and a turn typed by the user only reports the reset.
+    @Test func aLimitResumeWakesWithoutTheSafeguardAndAlone() throws {
+        var resume = pending(1, RoomInbox.limitSource, "Agent Companion", RoomInbox.limitResume)
+        resume.source = RoomInbox.limitSource
+        var ask = pending(2, "espace-acme #ab12", "bob", "Tu peux relancer ?")
+        ask.source = "bus"
+        let (text, ids) = try #require(RoomInbox.wakeContext([ask, resume]))
+        #expect(ids == [1], "the bus message waits for the end of that turn")
+        #expect(text.hasPrefix("📬 ") && text.contains("\nAUTOMATIC RESUME") && !text.contains("CHANGE NOTHING"))
+        let typed = try #require(RoomInbox.context([resume, ask]))
+        #expect(typed.ids == [1, 2])
+        #expect(typed.text.hasPrefix(RoomInbox.limitResetNote) && !typed.text.contains("Pick up the task"))
+        #expect(typed.text.contains("Tu peux relancer ?"))
+        #expect(RoomInbox.context([resume])?.ids == [1])
+    }
+
     @Test func roomInboxIsDeliveredOnce() throws {
         let q = try DatabaseQueue()
         try AgtSchema.migrator.migrate(q)

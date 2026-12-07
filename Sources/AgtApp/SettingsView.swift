@@ -449,6 +449,8 @@ struct ProfilesSettings: View {
     @State private var direct = false
     /// "compte de nouveau disponible" notification (`quota.recovery.enabled`, on by default).
     @State private var recovery = true
+    /// Automatic resume of sessions a limit stopped mid-task (`LimitWake.autoKey`, off by default).
+    @State private var autoResume = false
     @State private var shellConflict: String?
     @State private var shellOutdated = false
     @State private var addingAccount = false
@@ -472,6 +474,8 @@ struct ProfilesSettings: View {
         direct = model.quotaCards.first?.direct ?? false
         let r = (try? model.openDB()?.read { try String.fetchOne($0, sql: "SELECT value FROM settings WHERE key='quota.recovery.enabled'") }) ?? nil
         recovery = r != "false"
+        let a = (try? model.openDB()?.read { try String.fetchOne($0, sql: "SELECT value FROM settings WHERE key=?", arguments: [LimitWake.autoKey]) }) ?? nil
+        autoResume = a == "true"
     }
 
     private func follow(_ p: ProfileRow) -> Binding<Bool> {
@@ -683,6 +687,11 @@ struct ProfilesSettings: View {
                     Task { await model.act("settings.set", ["key": "quota.recovery.enabled", "value": .bool(on)], onRefused: { message = .failure($0) }) }
                 }))
                 .help("A notification when a reached limit resets. No session is ever switched to another account on its own.")
+                Toggle("Resume sessions stopped by a limit when it resets", isOn: Binding(get: { autoResume }, set: { on in
+                    autoResume = on
+                    Task { await model.act("settings.set", ["key": .string(LimitWake.autoKey), "value": .bool(on)], onRefused: { message = .failure($0) }) }
+                }))
+                .help("A session that a limit stopped mid-task, with no message from you since, is asked to pick up where it stopped one minute after the reset: in its tab if it is still open, after reopening if it is asleep. A message from you, or cancelling the wake-up on its card, stops it.")
             } header: {
                 Text("Quota reading")
             } footer: {

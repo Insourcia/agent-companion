@@ -3963,3 +3963,10 @@
 "Notification when a working session produces nothing: setting, and sessions that look stuck." = "Notification quand une session au travail ne produit rien : réglage, et sessions qui semblent bloquées.";
 "%@ may be stuck" = "%@ est peut-être bloquée";
 "Working for %lld min with no output." = "Au travail depuis %lld min sans rien produire.";
+"AUTOMATIC RESUME by Agent Companion: the usage limit that stopped this session has reset. Pick up the task where it stopped. The user typed nothing and may not be reading: anything that needs their decision waits for them." = "REPRISE AUTOMATIQUE par Agent Companion : la limite d'usage qui a arrêté cette session est réinitialisée. Reprends la tâche là où elle s'est arrêtée. L'utilisateur n'a rien tapé et ne lit peut-être pas : tout ce qui demande sa décision l'attend.";
+"Agent Companion: the usage limit that stopped this session has reset." = "Agent Companion : la limite d'usage qui a arrêté cette session est réinitialisée.";
+"%@ resumed" = "%@ a repris";
+"The limit has reset: the session was asked to pick up where it stopped." = "La limite est réinitialisée : la session a été invitée à reprendre là où elle s'était arrêtée.";
+"The limit has reset: the session resumed in a new tab and picks up where it stopped." = "La limite est réinitialisée : la session a repris dans un nouvel onglet, là où elle s'était arrêtée.";
+"Resume sessions stopped by a limit when it resets" = "Reprendre les sessions arrêtées par une limite quand elle se réinitialise";
+"A session that a limit stopped mid-task, with no message from you since, is asked to pick up where it stopped one minute after the reset: in its tab if it is still open, after reopening if it is asleep. A message from you, or cancelling the wake-up on its card, stops it." = "Une session arrêtée en pleine tâche par une limite, sans message de votre part depuis, est invitée à reprendre là où elle s'était arrêtée une minute après la réinitialisation : dans son onglet s'il est encore ouvert, après réouverture si elle est endormie. Un message de votre part, ou l'annulation du réveil sur sa fiche, l'arrête.";

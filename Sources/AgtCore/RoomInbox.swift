@@ -30,6 +30,24 @@ public enum RoomInbox {
     /// Text to deliver and the identifiers of the messages it contains, in arrival order. Whatever exceeds
     /// the cap waits for the next turn. nil: nothing to deliver.
     public static func context(_ pending: [Pending]) -> (text: String, ids: [Int64])? {
+        let limits = pending.filter { $0.source == limitSource }
+        let ctx = messages(pending.filter { $0.source != limitSource })
+        guard !limits.isEmpty else { return ctx }
+        // The user typed: they have taken over, the resume request is only news.
+        return ([limitResetNote, ctx?.text].compactMap { $0 }.joined(separator: "\n\n"), limits.map(\.id) + (ctx?.ids ?? []))
+    }
+
+    /// Source of the resume request queued when a usage limit resets (`LimitWake`). The daemon writes it
+    /// itself, so unlike room and team-space messages it is an instruction and skips the auto-wake safeguard.
+    public static let limitSource = "limit"
+
+    public static var limitResume: String {
+        L("AUTOMATIC RESUME by Agent Companion: the usage limit that stopped this session has reset. Pick up the task where it stopped. The user typed nothing and may not be reading: anything that needs their decision waits for them.")
+    }
+
+    static var limitResetNote: String { L("Agent Companion: the usage limit that stopped this session has reset.") }
+
+    static func messages(_ pending: [Pending]) -> (text: String, ids: [Int64])? {
         let sorted = pending.sorted { ($0.createdAt, $0.id) < ($1.createdAt, $1.id) }
         var taken: [Pending] = []
         var size = 0
@@ -110,6 +128,10 @@ public enum RoomInbox {
     /// messages (they wait for the next turn, or go out with the next real message), otherwise the safeguard followed
     /// by the whole queue.
     public static func wakeContext(_ pending: [Pending]) -> (text: String, ids: [Int64])? {
+        // A resume request goes out alone: the other messages would come with the safeguard, which forbids the work
+        // it asks for. They wake the session again at the end of that turn.
+        let limits = pending.filter { $0.source == limitSource }
+        if let first = limits.map(\.createdAt).min() { return (arrivalLine(first) + "\n" + limitResume, limits.map(\.id)) }
         guard pending.contains(where: { !$0.text.hasPrefix(infoMarker) }), let ctx = context(pending) else { return nil }
         let first = pending.filter { ctx.ids.contains($0.id) }.map(\.createdAt).min() ?? nowMs()
         return (arrivalLine(first) + "\n" + wakeNotice + "\n\n" + ctx.text, ctx.ids)

@@ -2,8 +2,8 @@ import AgtCore
 import Foundation
 
 /// Session blocked by a limit (idea from Nimbalyst's `usageLimit.ts`, MIT): the card
-/// offers to move it to an account with headroom, or to wake it up at the reset. Nothing
-/// happens without a click.
+/// offers to move it to an account with headroom, or to wake it up at the reset. Without a click, only the
+/// opt-in automatic resume (`LimitWake.autoKey`) acts.
 public enum SessionLimit {
     /// Limit message written by Claude Code into the transcript: a `<synthetic>` response ("You've hit your
     /// session limit · resets 3:50pm") that carries `quotaLimits` (and, since November 2026, `apiErrorParams`).
@@ -89,10 +89,22 @@ public enum LimitWake {
         public var at: Int64
         /// Requested at (ms): a later user prompt cancels the wake-up.
         public var createdAt: Int64
-        public init(session: String, at: Int64, createdAt: Int64) { self.session = session; self.at = at; self.createdAt = createdAt }
+        /// Scheduled by the automatic resume rather than by a click.
+        public var auto: Bool?
+        /// Limit message the plan answers (`Hit.at`): a cancelled automatic plan is not scheduled again for it.
+        public var hitAt: Int64?
+        public init(session: String, at: Int64, createdAt: Int64, auto: Bool? = nil, hitAt: Int64? = nil) {
+            self.session = session; self.at = at; self.createdAt = createdAt; self.auto = auto; self.hitAt = hitAt
+        }
     }
 
     public static let key = "quota.limit.wakeups"
+    /// Automatic resume (off by default): every session that a limit stopped mid-task gets a wake-up at the
+    /// reset, then is asked to pick up where it stopped.
+    public static let autoKey = "quota.limit.auto_resume"
+    /// Automatic plans the user cancelled (`dismissKey(session:hitAt:)`), so the next pass does not bring them back.
+    public static let dismissedKey = "quota.limit.auto_dismissed"
+    public static let dismissedKept = 100
     /// Margin after the announced reset.
     public static let delayMs: Int64 = 60_000
     /// A wake-up missed by more than 6 h (Mac off, daemon stopped) is forgotten: reopening a session at random on
@@ -105,5 +117,26 @@ public enum LimitWake {
         if let t = lastPromptAt, t > p.createdAt { return .cancel }
         if now - p.at > staleMs { return .cancel }
         return now >= p.at ? .fire : .wait
+    }
+
+    public static func dismissKey(session: String, hitAt: Int64) -> String { "\(session)@\(hitAt)" }
+
+    /// Was the session stopped by this limit in the middle of its work? Yes when its latest limit message came
+    /// after the user's latest prompt: nobody has taken over since, so the session can be asked to carry on.
+    public static func interrupted(hit: SessionLimit.Hit?, lastPromptAt: Int64?) -> Bool {
+        guard let hit else { return false }
+        return hit.at >= (lastPromptAt ?? .min)
+    }
+
+    /// Automatic resume: a plan for each session stopped mid-task by a limit that has not reset yet, unless it
+    /// already has one or the user cancelled the one made for that same limit message.
+    public static func autoPlans(hits: [String: SessionLimit.Hit], lastPrompts: [String: Int64], planned: Set<String>,
+                                 dismissed: Set<String>, now: Int64) -> [Plan] {
+        hits.keys.sorted().compactMap { session in
+            guard let h = hits[session], h.resetsAt > now, !planned.contains(session),
+                  interrupted(hit: h, lastPromptAt: lastPrompts[session]),
+                  !dismissed.contains(dismissKey(session: session, hitAt: h.at)) else { return nil }
+            return Plan(session: session, at: h.resetsAt + delayMs, createdAt: now, auto: true, hitAt: h.at)
+        }
     }
 }

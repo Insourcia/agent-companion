@@ -58,4 +58,22 @@ import Testing
         #expect(LimitWake.decide(p, lastPromptAt: now - 1_000, now: now) == .cancel, "nouveau tour après la demande")
         #expect(LimitWake.decide(p, lastPromptAt: nil, now: now + 7 * 3_600_000) == .cancel, "réveil manqué depuis trop longtemps")
     }
+
+    @Test func theAutomaticResumePlansOnlySessionsStoppedMidTask() {
+        let hit = SessionLimit.Hit(at: now - 60_000, resetsAt: now + 3_600_000, window: "five_hour")
+        let hits = ["a": hit, "b": hit, "c": hit, "d": hit,
+                    "e": SessionLimit.Hit(at: now - 7_200_000, resetsAt: now - 60_000, window: "five_hour")]
+        let plans = LimitWake.autoPlans(hits: hits, lastPrompts: ["a": now - 120_000, "b": now - 1_000],
+                                        planned: ["c"], dismissed: [LimitWake.dismissKey(session: "d", hitAt: hit.at)], now: now)
+        #expect(plans == [LimitWake.Plan(session: "a", at: hit.resetsAt + LimitWake.delayMs, createdAt: now, auto: true, hitAt: hit.at)],
+                "b: the user came back; c: already planned; d: cancelled for this limit; e: already reset")
+        #expect(LimitWake.interrupted(hit: hit, lastPromptAt: nil))
+        #expect(!LimitWake.interrupted(hit: nil, lastPromptAt: nil))
+    }
+
+    @Test func aPlanWrittenBeforeTheAutomaticResumeStillDecodes() throws {
+        let old = #"[{"session":"s","at":1,"createdAt":0}]"#
+        let plans = try JSONDecoder().decode([LimitWake.Plan].self, from: Data(old.utf8))
+        #expect(plans.first?.auto == nil && plans.first?.hitAt == nil)
+    }
 }
