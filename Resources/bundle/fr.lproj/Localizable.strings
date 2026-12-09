@@ -3970,3 +3970,31 @@
 "The limit has reset: the session resumed in a new tab and picks up where it stopped." = "La limite est réinitialisée : la session a repris dans un nouvel onglet, là où elle s'était arrêtée.";
 "Resume sessions stopped by a limit when it resets" = "Reprendre les sessions arrêtées par une limite quand elle se réinitialise";
 "A session that a limit stopped mid-task, with no message from you since, is asked to pick up where it stopped one minute after the reset: in its tab if it is still open, after reopening if it is asleep. A message from you, or cancelling the wake-up on its card, stops it." = "Une session arrêtée en pleine tâche par une limite, sans message de votre part depuis, est invitée à reprendre là où elle s'était arrêtée une minute après la réinitialisation : dans son onglet s'il est encore ouvert, après réouverture si elle est endormie. Un message de votre part, ou l'annulation du réveil sur sa fiche, l'arrête.";
+"Title and text, as on the Mac" = "Titre et texte, comme sur le Mac";
+"One generic line per category" = "Une ligne générique par catégorie";
+"Access token" = "Jeton d'accès";
+"only for a protected server" = "seulement pour un serveur protégé";
+"Send test notification" = "Envoyer une notification de test";
+"Sent: check the ntfy app on your phone." = "Envoyée : regardez l'app ntfy de votre téléphone.";
+"Quota alerts and accounts available again" = "Alertes de quota et comptes de nouveau disponibles";
+"A session waits for you or finished its turn" = "Une session vous attend ou a fini son tour";
+"A session woken up or resumed after a limit" = "Une session réveillée ou reprise après une limite";
+"Bus messages, auto-replies and rooms" = "Messages du bus, réponses automatiques et salons";
+"Team space and kit" = "Espace d'équipe et kit";
+"Sends the notifications shown on this Mac to an ntfy topic, so they reach your phone: install the ntfy app and subscribe to the same topic." = "Envoie les notifications affichées sur ce Mac vers un sujet ntfy, pour qu'elles arrivent sur votre téléphone : installez l'app ntfy et abonnez-vous au même sujet.";
+"Topic URL" = "URL du sujet";
+"New topic" = "Nouveau sujet";
+"On ntfy.sh, anyone who knows a topic's name can read its notifications: keep the long random name “New topic” makes, or use your own server." = "Sur ntfy.sh, quiconque connaît le nom d'un sujet peut lire ses notifications : gardez le long nom aléatoire créé par « Nouveau sujet », ou utilisez votre propre serveur.";
+"Notifications sent" = "Notifications envoyées";
+"Agent Companion test" = "Test d'Agent Companion";
+"Notifications from this Mac will arrive here." = "Les notifications de ce Mac arriveront ici.";
+"Agent Companion: quota update" = "Agent Companion : nouvelles du quota";
+"Agent Companion: a session needs you" = "Agent Companion : une session a besoin de vous";
+"Agent Companion: a session resumed" = "Agent Companion : une session a repris";
+"Agent Companion: new message" = "Agent Companion : nouveau message";
+"Agent Companion: team update" = "Agent Companion : nouvelles de l'équipe";
+
+/* Team cards on a peer-to-peer team */
+"team %@ is peer to peer: same-topic cards still need a team space. Messages work: agco bus send" = "l'équipe %@ est en pair à pair : les cartes « même sujet » demandent encore un espace d'équipe. Les messages fonctionnent : agco bus send";
+"cards not available" = "cartes indisponibles";
+"No space on bus %@: %@." = "Pas d'espace sur le bus %@ : %@.";

@@ -198,10 +198,10 @@ extension Services {
         if live.live(sessionID: p.session) != nil {
             if resume, busWatchers.active().contains(where: { $0.session == p.session }), queueResume(d, p) {
                 AgtLog.shared.info("réveil programmé de \(p.session.prefix(8)) : reprise demandée dans son onglet")
-                lifecycle.onNotify(L(format: "%@ resumed", title), L("The limit has reset: the session was asked to pick up where it stopped."), nil)
+                notifyResume(L(format: "%@ resumed", title), L("The limit has reset: the session was asked to pick up where it stopped."), nil)
             } else {
                 // Already reopened, or never put to sleep, and nothing to deliver the request: just notify.
-                lifecycle.onNotify(L(format: "%@ can resume", title), L("The limit has reset."), nil)
+                notifyResume(L(format: "%@ can resume", title), L("The limit has reset."), nil)
             }
             return
         }
@@ -216,15 +216,21 @@ extension Services {
         do {
             _ = try lifecycle.wake(p.session, ask: false, localOK: false)
             AgtLog.shared.info("réveil programmé de \(p.session.prefix(8)) : rouverte\(queued ? ", reprise demandée" : "")")
-            lifecycle.onNotify(L(format: "%@ woken up", title),
+            notifyResume(L(format: "%@ woken up", title),
                                queued ? L("The limit has reset: the session resumed in a new tab and picks up where it stopped.")
                                       : L("The limit has reset: the session resumed in a new tab."), nil)
         } catch {
             if queued { dropResume(d, p) }
             AgtLog.shared.info("réveil programmé de \(p.session.prefix(8)) impossible : \(error)")
-            lifecycle.onNotify(L(format: "%@ can resume", title),
+            notifyResume(L(format: "%@ can resume", title),
                                L(format: "The limit has reset, but the session could not be reopened: %@", "\(error)"), p.session)
         }
+    }
+
+    /// A session resumed, woken up or ready to resume: shown on the Mac, and mirrored to the phone (ntfy).
+    static func notifyResume(_ title: String, _ body: String, _ session: String?) {
+        lifecycle.onNotify(title, body, session)
+        mirrorToPhone(.resume, title: title, body: body)
     }
 
     /// One request per plan (`ref`), however many times the plan fires.

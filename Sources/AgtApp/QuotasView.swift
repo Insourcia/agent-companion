@@ -338,7 +338,10 @@ struct ProfileQuotaCard: View {
                 }
                 if let at = card.readAt { freshness(at) }
                 if card.direct {
-                    Button(refreshing ? "Reading…" : "Read now", action: refresh).disabled(refreshing).controlSize(.small)
+                    Button(action: refresh) { RefreshIcon(spinning: refreshing) }
+                        .buttonStyle(.borderless).disabled(refreshing)
+                        .help(refreshing ? "Reading…" : "Read now")
+                        .accessibilityLabel(refreshing ? "Reading…" : "Read now")
                 }
             }
             if let line = card.accountLine {
@@ -818,6 +821,19 @@ struct EconomicsSection: View {
                     Spacer(minLength: 0)
                 }
             }
+        }
+    }
+}
+
+/// Circular arrow of the "Read now" button: it turns while the reading runs (macOS 15 and later; still on 14).
+struct RefreshIcon: View {
+    let spinning: Bool
+
+    var body: some View {
+        if #available(macOS 15, *) {
+            Image(systemName: "arrow.clockwise").symbolEffect(.rotate, options: .repeat(.continuous), isActive: spinning)
+        } else {
+            Image(systemName: "arrow.clockwise")
         }
     }
 }

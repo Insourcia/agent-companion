@@ -2,11 +2,12 @@ import AgtCore
 import ArgumentParser
 import Foundation
 
-/// `agco integrations webhook show|set|test|secret`: outbound webhook (docs/integrations.md).
+/// `agco integrations webhook show|set|test|secret` and `agco integrations ntfy show|set|test`: outbound webhook and
+/// phone notifications (docs/integrations.md).
 struct IntegrationsCommand: ParsableCommand {
     static let configuration = CommandConfiguration(
-        commandName: "integrations", abstract: "Outbound integrations (webhook).",
-        subcommands: [WebhookCommand.self])
+        commandName: "integrations", abstract: "Outbound integrations (webhook, ntfy).",
+        subcommands: [WebhookCommand.self, NtfyCommand.self])
 }
 
 struct WebhookCommand: ParsableCommand {
@@ -109,6 +110,76 @@ struct WebhookSecretCommand: ParsableCommand {
         let r = daemonCall("integrations.webhook.secret", rotate ? JSONValue.object(["rotate": true]) : nil)
         if opts.json { printJSON(r); return }
         print(r["secret"]?.stringValue ?? "")
+    }
+}
+
+struct NtfyCommand: ParsableCommand {
+    static let configuration = CommandConfiguration(
+        commandName: "ntfy", abstract: "Mirror the Mac's notifications to an ntfy topic, for the phone.",
+        subcommands: [NtfyShowCommand.self, NtfySetCommand.self, NtfyTestCommand.self],
+        defaultSubcommand: NtfyShowCommand.self)
+}
+
+struct NtfyShowCommand: ParsableCommand {
+    static let configuration = CommandConfiguration(commandName: "show", abstract: "Settings and last delivery.")
+    @OptionGroup var opts: JSONOption
+
+    func run() throws {
+        let r = daemonCall("integrations.ntfy.get")
+        if opts.json { printJSON(r); return }
+        print("ntfy: \(r["enabled"]?.boolValue == true ? "on" : "off")")
+        print("topic URL: \(r["url"]?.stringValue.flatMap { $0.isEmpty ? nil : $0 } ?? "(none)")")
+        print("categories: \((r["categories"]?.stringArray ?? []).joined(separator: ", "))")
+        print("detail: \(r["detail"]?.stringValue ?? "full")")
+        print("access token: \(r["has_token"]?.boolValue == true ? "stored in the keychain" : "none")")
+        print(WebhookShowCommand.statusLine(r["status"] ?? .null))
+    }
+}
+
+struct NtfySetCommand: ParsableCommand {
+    static let configuration = CommandConfiguration(
+        commandName: "set", abstract: "Change the ntfy settings.",
+        discussion: """
+        agco integrations ntfy set --url https://ntfy.sh/agco-k3v9x2m7q4w8p5r6t2z --on
+        agco integrations ntfy set --categories quota,attention,resume --detail category
+        Categories: quota, attention, resume, messages, team. Detail: full (title and text as on the Mac) or
+        category (one generic line). On ntfy.sh, anyone who knows the topic name can read it: pick a long random one.
+        --token stores an access token in the keychain for a protected server; --token '' removes it.
+        """)
+    @Option(name: .long, help: "Topic URL (https://ntfy.sh/<topic>).") var url: String?
+    @Option(name: .long, help: "Categories, comma separated.") var categories: String?
+    @Option(name: .long, help: "full (default) or category.") var detail: String?
+    @Option(name: .long, help: "Access token for a protected server; empty to remove it.") var token: String?
+    @Flag(name: .customLong("on"), help: "Turn ntfy on.") var on = false
+    @Flag(name: .customLong("off"), help: "Turn ntfy off.") var off = false
+    @OptionGroup var opts: JSONOption
+
+    func run() throws {
+        if on && off { fail("--on and --off are exclusive", code: ExitCode.validationFailure.rawValue) }
+        var p: [String: JSONValue] = [:]
+        if let url { p["url"] = .string(url) }
+        if let categories { p["categories"] = .array(WebhookSetCommand.list(categories).map(JSONValue.string)) }
+        if let detail { p["detail"] = .string(detail) }
+        if let token { p["token"] = .string(token) }
+        if on { p["enabled"] = true }
+        if off { p["enabled"] = false }
+        guard !p.isEmpty else { fail("nothing to change (see --help)", code: ExitCode.validationFailure.rawValue) }
+        let r = daemonCall("integrations.ntfy.set", .object(p))
+        if opts.json { printJSON(r); return }
+        print("ntfy \(r["enabled"]?.boolValue == true ? "on" : "off") · \(r["url"]?.stringValue ?? "")")
+    }
+}
+
+struct NtfyTestCommand: ParsableCommand {
+    static let configuration = CommandConfiguration(commandName: "test", abstract: "Send a test notification now.")
+    @OptionGroup var opts: JSONOption
+
+    func run() throws {
+        let r = daemonCall("integrations.ntfy.test")
+        if opts.json { printJSON(r); return }
+        let ok = r["ok"]?.boolValue == true
+        print("\(ok ? "delivered" : "not delivered"): \(r["detail"]?.stringValue ?? "")")
+        if !ok { Foundation.exit(Exit.error) }
     }
 }
 

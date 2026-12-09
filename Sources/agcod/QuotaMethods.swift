@@ -61,6 +61,7 @@ extension Services {
 
     /// Quota notification: through the app if it is listening, otherwise `osascript`.
     static func postQuotaNotification(_ d: Daemon, title: String, body: String, profile: Int64) {
+        mirrorToPhone(.quota, title: title, body: body)
         if d.server.hasSubscribers {
             d.server.broadcast(AgtEvent(event: "notify", data: ["title": .string(title), "body": .string(body), "action": "quota",
                                                               "profile": .int(profile)]))

@@ -38,6 +38,7 @@ extension Services {
     /// Notification about a live session: a click brings up its tab. One per session and category in the app (the
     /// next one replaces the previous one).
     static func notifySession(_ d: Daemon, title: String, body: String, session: String, category: String) {
+        mirrorToPhone(.attention, title: title, body: body)
         if d.server.hasSubscribers {
             d.server.broadcast(AgtEvent(event: "notify", data: ["title": .string(title), "body": .string(body), "session": .string(session),
                                                                "action": "focus", "category": .string(category)]))

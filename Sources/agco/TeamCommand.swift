@@ -93,6 +93,7 @@ func teamStateLabel(_ state: String) -> String {
     case "sans_bus": return L("no bus")
     case "seau_absent": return L("bucket missing")
     case "injoignable": return L("unreachable")
+    case "peer_only": return L("cards not available")
     case "actif": return L("active")
     case "sans_espace": return L("space not described")
     case "illisible": return L("unreadable")
@@ -198,6 +199,8 @@ struct TeamSpaceCommand: ParsableCommand {
                     L("Create it: agco team space --create --name <name> --repo <host/group>")]
         case "injoignable":
             return [v["detail"]?.stringValue.map { L(format: "Bus %@ unreachable: %@.", bus, $0) } ?? L(format: "Bus %@ unreachable.", bus)]
+        case "peer_only":
+            return [L(format: "No space on bus %@: %@.", bus, v["detail"]?.stringValue ?? "")]
         case "sans_espace":
             out.append(L(format: "Bucket %@ of bus %@ exists but the space is not described%@.", bucket, bus, v["detail"]?.stringValue.map { " (\($0))" } ?? ""))
             out.append(L("Describe it: agco team space --create --name <name> --repo <host/group>"))

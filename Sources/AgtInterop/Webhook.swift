@@ -125,73 +125,30 @@ public final class MemorySecretStore: SecretStore, @unchecked Sendable {
     public func setSecret(_ value: String?, for account: String) throws { lock.withLock { values[account] = value } }
 }
 
-/// State of the last deliveries, for the settings pane and `agco integrations webhook show`.
-public struct DeliveryStatus: Sendable, Equatable {
-    public var lastAttemptAt: Date?
-    public var lastSuccessAt: Date?
-    public var lastHTTPStatus: Int?
-    public var lastError: String?
-    public var lastEventType: String?
-    public var lastEventID: String?
-    public var delivered = 0
-    public var failed = 0
-    public var dropped = 0
-    public var queued = 0
-
-    public init() {}
-
-    public var json: JSONValue {
-        var o: [String: JSONValue] = ["delivered": .int(Int64(delivered)), "failed": .int(Int64(failed)),
-                                      "dropped": .int(Int64(dropped)), "queued": .int(Int64(queued))]
-        if let d = lastAttemptAt { o["last_attempt_at"] = .string(AppEvent.timestamp(d)) }
-        if let d = lastSuccessAt { o["last_success_at"] = .string(AppEvent.timestamp(d)) }
-        if let s = lastHTTPStatus { o["last_http_status"] = .int(Int64(s)) }
-        if let e = lastError { o["last_error"] = .string(e) }
-        if let t = lastEventType { o["last_event_type"] = .string(t) }
-        if let i = lastEventID { o["last_event_id"] = .string(i) }
-        return .object(o)
-    }
-}
-
 /// Outbound webhook: HTTP POST of each matching event, signed, with retries.
 ///
-/// Delivery runs on its own serial queue, one event at a time, in order. A failed attempt (network error,
+/// Delivery goes through a `DeliveryQueue`: in order, one event at a time. A failed attempt (network error,
 /// timeout, HTTP 408, 429 or 5xx) is retried after 2 s, then 10 s; three attempts in all. Other 4xx answers and
-/// redirects are not retried: the receiver refused the event. At most `queueLimit` events wait; past that the
-/// oldest is dropped and counted, so a receiver that is down for hours never grows the daemon's memory.
+/// redirects are not retried: the receiver refused the event. At most 100 events wait; past that the oldest is
+/// dropped and counted.
 public final class WebhookIntegration: OutboundIntegration, @unchecked Sendable {
-    public struct Request: Sendable {
-        public var url: URL
-        public var headers: [String: String]
-        public var body: Data
-    }
-
-    public enum TransportError: Error, Sendable, CustomStringConvertible {
-        case network(String)
-        public var description: String { if case .network(let m) = self { return m }; return "" }
-    }
-
-    /// Sends one request and returns the HTTP status, or throws on a network error. Must honour `timeout`.
-    public typealias Transport = @Sendable (Request, _ timeout: TimeInterval) throws -> Int
-    public typealias Scheduler = @Sendable (_ delay: TimeInterval, _ work: @escaping @Sendable () -> Void) -> Void
+    public typealias Request = OutboundRequest
+    public typealias TransportError = OutboundTransportError
+    public typealias Transport = OutboundTransport
+    public typealias Scheduler = DeliveryScheduler
+    public typealias Outcome = DeliveryOutcome
 
     public let id = "webhook"
     public static let secretAccount = "webhook"
-    public var queueLimit = 100
     public var timeout: TimeInterval = 5
-    public var retryDelays: [TimeInterval] = [2, 10]
     public var userAgent = "AgentCompanion/\(AgtIdentity.version)"
 
-    private let queue = DispatchQueue(label: "agcod.webhook", qos: .utility)
     private let transport: Transport
     private let secrets: SecretStore
     private let loadConfig: @Sendable () -> WebhookConfig
-    private var scheduler: Scheduler
     private let lock = NSLock()
     private var config: WebhookConfig
-    private var pending: [AppEvent] = []
-    private var inFlight = false
-    private var state = DeliveryStatus()
+    private var delivery: DeliveryQueue<AppEvent>!
 
     public init(load: @escaping @Sendable () -> WebhookConfig, secrets: SecretStore, transport: @escaping Transport,
                 scheduler: Scheduler? = nil) {
@@ -199,9 +156,19 @@ public final class WebhookIntegration: OutboundIntegration, @unchecked Sendable 
         self.secrets = secrets
         self.transport = transport
         self.config = load()
-        self.scheduler = { _, _ in }
-        let q = queue
-        self.scheduler = scheduler ?? { delay, work in q.asyncAfter(deadline: .now() + delay, execute: work) }
+        self.delivery = DeliveryQueue(name: "webhook", queueLimit: 100, retryDelays: [2, 10], scheduler: scheduler,
+                                      identify: { ($0.type, $0.id) },
+                                      send: { [weak self] e in self?.attempt(e) ?? .refused("webhook gone") })
+    }
+
+    public var queueLimit: Int {
+        get { delivery.queueLimit }
+        set { delivery.queueLimit = newValue }
+    }
+
+    public var retryDelays: [TimeInterval] {
+        get { delivery.retryDelays }
+        set { delivery.retryDelays = newValue }
     }
 
     public var currentConfig: WebhookConfig { lock.withLock { config } }
@@ -210,13 +177,9 @@ public final class WebhookIntegration: OutboundIntegration, @unchecked Sendable 
     /// Reread the settings after a change.
     public func reload() { let c = loadConfig(); lock.withLock { config = c } }
 
-    public func status() -> JSONValue {
-        var s = lock.withLock { state }
-        s.queued = lock.withLock { pending.count }
-        return s.json
-    }
+    public func status() -> JSONValue { delivery.status.json }
 
-    public var deliveryStatus: DeliveryStatus { lock.withLock { state } }
+    public var deliveryStatus: DeliveryStatus { delivery.status }
 
     /// Secret for signing, created on first use.
     public func ensureSecret() throws -> String {
@@ -237,17 +200,7 @@ public final class WebhookIntegration: OutboundIntegration, @unchecked Sendable 
     public func receive(_ event: AppEvent) {
         let c = currentConfig
         guard c.enabled, EventPattern.matches(event.type, any: c.types) else { return }
-        // Queued under the lock, not on the delivery queue: a delivery waiting on a slow receiver must not
-        // leave events piling up as pending blocks, outside the bound.
-        let start: Bool = lock.withLock {
-            pending.append(event)
-            if pending.count > queueLimit {
-                pending.removeFirst(pending.count - queueLimit)
-                state.dropped += 1
-            }
-            return !inFlight
-        }
-        if start { queue.async { [self] in pump() } }
+        delivery.enqueue(event)
     }
 
     /// Builds the request an event would be sent as, with the current settings.
@@ -265,104 +218,24 @@ public final class WebhookIntegration: OutboundIntegration, @unchecked Sendable 
         ], body: body)
     }
 
-    public enum Outcome: Sendable, Equatable {
-        case delivered(Int)
-        case retryable(String)
-        case refused(String)
-
-        public var message: String {
-            switch self {
-            case .delivered(let s): "HTTP \(s)"
-            case .retryable(let m), .refused(let m): m
-            }
-        }
-    }
-
-    static func classify(_ result: Result<Int, Error>) -> Outcome {
-        switch result {
-        case .success(let s) where (200..<300).contains(s): return .delivered(s)
-        case .success(let s) where s == 408 || s == 429 || s >= 500: return .retryable("HTTP \(s)")
-        case .success(let s) where s == 0: return .retryable("no HTTP answer")
-        case .success(let s): return .refused("HTTP \(s)")
-        case .failure(let e): return .retryable("\(e)")
-        }
-    }
+    static func classify(_ result: Result<Int, Error>) -> Outcome { DeliveryOutcome.classify(result) }
 
     /// One attempt, outside the queue: "Send test event". Recorded in the status like any delivery.
-    public func sendNow(_ event: AppEvent) -> Outcome {
+    public func sendNow(_ event: AppEvent) -> Outcome { delivery.sendNow(event) }
+
+    /// One attempt with the settings of the moment: a webhook turned off meanwhile refuses what was still waiting.
+    private func attempt(_ e: AppEvent) -> Outcome {
         let c = currentConfig
-        let outcome: Outcome
+        guard c.enabled || e.type == AppEventType.integrationTest.rawValue else { return .refused("webhook turned off") }
         do {
-            let req = try request(for: event, config: c, secret: try ensureSecret())
-            outcome = Self.classify(Result { try transport(req, timeout) })
+            let req = try request(for: e, config: c, secret: try ensureSecret())
+            return Self.classify(Result { try transport(req, timeout) })
         } catch {
-            outcome = .refused("\(error)")
+            return .refused("\(error)")
         }
-        record(event, outcome, final: true)
-        return outcome
-    }
-
-    private func pump() {
-        let next: AppEvent? = lock.withLock {
-            guard !inFlight, !pending.isEmpty else { return nil }
-            inFlight = true
-            return pending.removeFirst()
-        }
-        guard let e = next else { return }
-        attempt(e, number: 1)
-    }
-
-    private func attempt(_ e: AppEvent, number: Int) {
-        let c = currentConfig
-        let outcome: Outcome
-        if !c.enabled {
-            outcome = .refused("webhook turned off")
-        } else {
-            do {
-                let req = try request(for: e, config: c, secret: try ensureSecret())
-                outcome = Self.classify(Result { try transport(req, timeout) })
-            } catch {
-                outcome = .refused("\(error)")
-            }
-        }
-        if case .retryable = outcome, number <= retryDelays.count {
-            record(e, outcome, final: false)
-            let q = queue
-            scheduler(retryDelays[number - 1]) { [self] in q.async { self.attempt(e, number: number + 1) } }
-            return
-        }
-        record(e, outcome, final: true)
-        lock.withLock { inFlight = false }
-        pump()
-    }
-
-    private func record(_ e: AppEvent, _ o: Outcome, final: Bool) {
-        lock.withLock {
-            state.lastAttemptAt = Date()
-            state.lastEventType = e.type
-            state.lastEventID = e.id
-            switch o {
-            case .delivered(let s):
-                state.lastHTTPStatus = s; state.lastError = nil; state.lastSuccessAt = Date(); state.delivered += 1
-            case .retryable(let m), .refused(let m):
-                if m.hasPrefix("HTTP "), let s = Int(m.dropFirst(5)) { state.lastHTTPStatus = s } else { state.lastHTTPStatus = nil }
-                state.lastError = m
-                if final { state.failed += 1 }
-            }
-        }
-        if case .delivered = o { return }
-        if final { AgtLog.shared.info("webhook: \(e.type) \(e.id) not delivered: \(o.message)") }
     }
 }
 
 extension WebhookIntegration {
-    /// HTTP through `/usr/bin/curl`, like the rest of the daemon (URLSession cannot reach some hosts from a
-    /// launchd agent). Redirects are not followed.
-    public static let curlTransport: Transport = { req, timeout in
-        do {
-            return try Curl.request("POST", req.url, headers: req.headers, body: req.body, timeout: timeout).status
-        } catch let e as Curl.NetworkError {
-            throw TransportError.network(e.message)
-        }
-    }
+    public static let curlTransport: Transport = curlOutboundTransport
 }

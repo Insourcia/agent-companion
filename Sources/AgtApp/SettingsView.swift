@@ -99,7 +99,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .notifications: "notification bannière hook hooks permission tour fini inactivité doublon settings.json claude code alert banner turn idle duplicate"
         case .llm: "fournisseur clé api openrouter anthropic openai claude -p routage chaîne modèle journal titre plafond tâche de fond provider key routing model"
         case .projects: "projet fournisseurs autorisés restriction client project providers"
-        case .integrations: "notion intégration miroir base jeton journal résumé points ouverts disposition iterm rétrospective envoi destination integration mirror database token export webhook home assistant n8n node-red zapier événements events signature"
+        case .integrations: "notion intégration miroir base jeton journal résumé points ouverts disposition iterm rétrospective envoi destination integration mirror database token export webhook home assistant n8n node-red zapier événements events signature ntfy téléphone phone notifications push"
         case .team: "équipe espace serveur e-mail code invitation lien rejoindre inviter membres empreinte clé de secours kit appareil mac même sujet cartes messages bus dépôts collègue team space server invite link join members fingerprint cards"
         case .daemon: "démon daemon index réindexer diagnostic signature base version schéma erreurs transcript reindex"
         case .updates: "mise à jour version build sparkle télécharger installer automatique nouvelle version flux update download install automatic feed"

@@ -13,10 +13,12 @@ extension Services {
     nonisolated(unsafe) static var events: EventHub!
     nonisolated(unsafe) static var integrations: IntegrationRegistry!
     nonisolated(unsafe) static var webhook: WebhookIntegration!
+    nonisolated(unsafe) static var ntfy: NtfyChannel!
     nonisolated(unsafe) static var sessionTracker = LockedTracker(SessionStateTracker())
     nonisolated(unsafe) static var quotaTracker = LockedTracker(QuotaThresholdTracker())
 
     static let webhookKey = "integrations.webhook"
+    static let ntfyKey = "integrations.ntfy"
     static let thresholdsKey = "events.quota_thresholds"
 
     /// Keychain service of integration secrets. `AGT_INTEGRATIONS_KEYCHAIN_SERVICE` replaces it (isolated runs).
@@ -44,6 +46,17 @@ extension Services {
         registry.register(hook)
         registerEventMethods(d, hub)
         registerWebhookMethods(d, hook)
+        let phone = NtfyChannel(load: { d.setting(ntfyKey, as: NtfyConfig.self) ?? NtfyConfig() },
+                                secrets: integrationSecrets(), transport: curlOutboundTransport)
+        ntfy = phone
+        registerNtfyMethods(d, phone)
+    }
+
+    /// Every notification shown on the Mac also goes here: the ntfy channel keeps those of the categories the user
+    /// picked, if it is on. Called whether or not the app is there to show it: the phone matters most when the Mac
+    /// is unattended.
+    static func mirrorToPhone(_ category: NotificationCategory, title: String, body: String) {
+        ntfy?.post(PhoneNotification(category, title: title, body: body))
     }
 
     /// Hooks the event sources once the services exist.
@@ -261,4 +274,63 @@ final class LockedTracker<T>: @unchecked Sendable {
     private let lock = NSLock()
     init(_ v: T) { value = v }
     func with<R>(_ f: (inout T) -> R) -> R { lock.withLock { f(&value) } }
+}
+
+// MARK: ntfy
+
+extension Services {
+    static func ntfyConfigJSON(_ phone: NtfyChannel) -> JSONValue {
+        let c = phone.currentConfig
+        return [
+            "enabled": .bool(c.enabled), "url": .string(c.url),
+            "categories": .array(c.categories.map { .string($0.rawValue) }),
+            "detail": .string(c.detail.rawValue),
+            "has_token": .bool(phone.hasToken),
+            "available_categories": .array(NotificationCategory.allCases.map { .string($0.rawValue) }),
+            "suggested_topic": .string(NtfyMessage.randomTopic()),
+            "status": phone.status(),
+        ]
+    }
+
+    static func registerNtfyMethods(_ d: Daemon, _ phone: NtfyChannel) {
+        let s = d.server
+        s.register("integrations.ntfy.get") { _ in ntfyConfigJSON(phone) }
+        s.register("integrations.ntfy.set") { p in
+            var c = phone.currentConfig
+            if let u = p?["url"]?.stringValue {
+                let trimmed = u.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty {
+                    do { _ = try NtfyMessage.target(trimmed) } catch { throw AgtError.invalid("\(error)") }
+                }
+                c.url = trimmed
+            }
+            if let raw = p?["categories"]?.arrayValue {
+                let names = raw.compactMap(\.stringValue)
+                if let bad = names.first(where: { NotificationCategory(rawValue: $0) == nil }) {
+                    throw AgtError.invalid("unknown category: \(bad) (\(NotificationCategory.allCases.map(\.rawValue).joined(separator: ", ")))")
+                }
+                c.categories = NotificationCategory.allCases.filter { names.contains($0.rawValue) }
+            }
+            if let raw = p?["detail"]?.stringValue {
+                guard let level = NtfyDetail(rawValue: raw) else { throw AgtError.invalid("detail: full or category") }
+                c.detail = level
+            }
+            if let on = p?["enabled"]?.boolValue { c.enabled = on }
+            if c.enabled, c.url.isEmpty { throw AgtError.invalid("a topic URL is needed to turn ntfy on") }
+            if let t = p?["token"]?.stringValue {
+                do { try phone.setToken(t) } catch { throw AgtError.refused("keychain: \(error)") }
+            }
+            try saveSetting(d, ntfyKey, c)
+            phone.reload()
+            AgtLog.shared.info("ntfy: \(c.enabled ? "on" : "off"), \(c.categories.map(\.rawValue).joined(separator: ",")), detail \(c.detail.rawValue)")
+            return ntfyConfigJSON(phone)
+        }
+        s.register("integrations.ntfy.test") { _ in
+            guard !phone.currentConfig.url.isEmpty else { throw AgtError.invalid("no ntfy topic URL set") }
+            let o = phone.sendTest()
+            var r: [String: JSONValue] = ["detail": .string(o.message), "status": phone.status()]
+            if case .delivered = o { r["ok"] = true } else { r["ok"] = false }
+            return .object(r)
+        }
+    }
 }

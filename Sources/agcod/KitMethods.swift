@@ -156,6 +156,7 @@ extension Services {
                 let title = L(format: "Team %@ kit: version %lld", t.name, Int64(kit.version))
                 let body = kit.note ?? L("A new version is published. Settings › Team, Kit tab, to see and install it.")
                 AgtLog.shared.info("kit \(t.id) : version \(kit.version) publiée (installée : \(state.version))")
+                Services.mirrorToPhone(.team, title: title, body: body)
                 if d.server.hasSubscribers {
                     d.server.broadcast(AgtEvent(event: "notify", data: ["title": .string(title), "body": .string(body), "action": "kit",
                                                                       "server": .string(a.server), "team": .string(t.id)]))

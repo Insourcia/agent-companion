@@ -12,6 +12,12 @@ struct SessionsList: View {
     /// stay in relevance order.
     @State private var searchSorted = false
     @FocusState private var filterFocused: Bool
+    /// Text of the search field. It reaches `model.filterText`, which filters the list and moves the selection,
+    /// once typing pauses (`searchDelay`): applying it on every keystroke redrew the list and the detail pane
+    /// several times per letter.
+    @State private var query = ""
+    @State private var queryTask: Task<Void, Never>?
+    static let searchDelay = Duration.milliseconds(120)
 
     var rowHeight: CGFloat { density == "confortable" ? 44 : 28 }
 
@@ -25,9 +31,11 @@ struct SessionsList: View {
         return names + (searchSorted ? content.sorted(using: sortOrder) : content)
     }
 
-    var body: some View {
+    var body: some View { list(sortedRows) }
+
+    /// The rows are computed once per update and handed down, instead of being recomputed by each user.
+    func list(_ rows: [ListRow]) -> some View {
         VStack(spacing: 0) {
-            let rows = sortedRows
             filterBar(rows)
             if model.sessions.isEmpty {
                 emptyList
@@ -43,12 +51,16 @@ struct SessionsList: View {
         }
         .background(theme.bg)
         .onChange(of: model.focusFilterToken) { _, _ in filterFocused = true }
+        .onChange(of: query) { _, q in scheduleQuery(q) }
         .onChange(of: model.filterText) { old, t in
+            // Set from elsewhere (menu bar, deep link, another view clearing it): the field shows it.
+            if t != query { queryTask?.cancel(); query = t }
             if t.trimmingCharacters(in: .whitespaces).isEmpty { searchSorted = false }
             if old.trimmingCharacters(in: .whitespaces) != t.trimmingCharacters(in: .whitespaces) {
                 model.searchTextEdited()
                 model.runSearch()
             }
+            if !t.isEmpty { followFilter(rows) }
         }
         .onChange(of: model.searchKind) { _, _ in model.runSearch() }
         .onChange(of: model.searchPeriod) { _, _ in model.runSearch() }
@@ -57,12 +69,12 @@ struct SessionsList: View {
         .onChange(of: model.searchLayout) { _, _ in model.runSearch() }
         .onChange(of: model.scopedProfile) { _, _ in if model.isSearching { model.runSearch() } }
         // Sessions found by content arrive after typing: with no session selected, the first one.
-        .onChange(of: model.contentMatches?.query) { _, _ in if model.isSearching { followFilter() } }
+        .onChange(of: model.contentMatches?.query) { _, _ in if model.isSearching { followFilter(rows) } }
         // State filter changed, or session moved to another state: the detail pane does not show a missing row.
-        .onChange(of: Set(model.rows.map(\.id))) { _, visible in dropHidden(visible) }
+        .onChange(of: Set(rows.map(\.id))) { _, visible in dropHidden(visible, rows) }
         .onChange(of: sortOrder) { _, _ in if model.isSearching { searchSorted = true } }
         .task { try? await Task.sleep(for: .milliseconds(120)); filterFocused = true }
-        .onAppear { model.refreshIdleCandidates() }
+        .onAppear { query = model.filterText; model.refreshIdleCandidates() }
     }
 
     func filterBar(_ rows: [ListRow]) -> some View {
@@ -70,25 +82,26 @@ struct SessionsList: View {
             HStack(spacing: 8) {
                 HStack(spacing: 8) {
                     Image(systemName: "magnifyingglass").foregroundStyle(theme.muted).accessibilityHidden(true)
-                    TextField("Search names, projects and content…", text: $model.filterText)
+                    TextField("Search names, projects and content…", text: $query)
                         .textFieldStyle(.plain)
                         .font(Typo.body)
                         .foregroundStyle(theme.text)
                         .focused($filterFocused)
                         .accessibilityLabel("Search sessions")
                         // Escape first stops a running model search, then clears the field.
-                        .onExitCommand { if model.modelRunning { model.stopModelSearch() } else { model.filterText = "" } }
+                        .onExitCommand { if model.modelRunning { model.stopModelSearch() } else { setQuery("") } }
                         .onKeyPress(.downArrow) { moveSelection(1); return .handled }
                         .onKeyPress(.upArrow) { moveSelection(-1); return .handled }
                         .onSubmit {
+                            // Return acts on what is typed, even before the pause that applies it.
+                            applyQuery()
                             // Model presentation: Return asks the question, instead of opening the selected session.
                             if model.searchLayout == .model && model.searchKind.includesContent { model.runModelSearch(); return }
                             followFilter()
                             model.primaryAction(model.selection)
                         }
-                        .onChange(of: model.filterText) { _, t in if !t.isEmpty { followFilter() } }
-                    if !model.filterText.isEmpty {
-                        Button { model.filterText = "" } label: { Image(systemName: "xmark.circle.fill") }
+                    if !query.isEmpty {
+                        Button { setQuery("") } label: { Image(systemName: "xmark.circle.fill") }
                             .buttonStyle(.plain).foregroundStyle(theme.muted).accessibilityLabel("Clear search")
                             .help("Clear search (Esc)")
                     }
@@ -273,19 +286,46 @@ struct SessionsList: View {
 
     /// The selection follows the filter: a session hidden by the typed text does not stay shown in the detail pane
     /// (nor targeted by Return); the first visible row replaces it.
-    func followFilter() {
-        let visible = Set(sortedRows.map(\.id))
+    func followFilter(_ rows: [ListRow]? = nil) {
+        let rows = rows ?? sortedRows
+        let visible = Set(rows.map(\.id))
         let kept = model.selection.filter { visible.contains(String($0.split(separator: "/").first ?? "")) }
-        if kept.isEmpty { model.selection = sortedRows.first.map { [$0.id] } ?? [] }
-        else if kept.count != model.selection.count { model.selection = kept }
+        if kept.isEmpty {
+            let first: Set<String> = rows.first.map { [$0.id] } ?? []
+            if first != model.selection { model.selection = first }
+        } else if kept.count != model.selection.count { model.selection = kept }
+    }
+
+    /// Typing: the list follows after a pause. Clearing the field applies at once.
+    func scheduleQuery(_ q: String) {
+        queryTask?.cancel()
+        guard q != model.filterText else { return }
+        if q.trimmingCharacters(in: .whitespaces).isEmpty { model.filterText = q; return }
+        queryTask = Task { @MainActor in
+            try? await Task.sleep(for: Self.searchDelay)
+            guard !Task.isCancelled, query == q else { return }
+            model.filterText = q
+        }
+    }
+
+    /// Applies the field's text now (Return).
+    func applyQuery() {
+        queryTask?.cancel()
+        if model.filterText != query { model.filterText = query }
+    }
+
+    func setQuery(_ q: String) {
+        queryTask?.cancel()
+        query = q
+        model.filterText = q
     }
 
     /// Outside a search, a session that leaves the list leaves the selection without another one replacing it: the
     /// detail pane of a session no row highlights suggested it was selected (25/11 screenshot,
     /// "Live" filter and detail pane of a stopped session). List still empty while loading: nothing is removed.
-    func dropHidden(_ visible: Set<String>) {
+    func dropHidden(_ visible: Set<String>, _ rows: [ListRow]) {
         guard !model.sessions.isEmpty, !model.selection.isEmpty else { return }
-        if model.isSearching { followFilter(); return }
+        if model.isSearching { followFilter(rows); return }
         let kept = model.selection.filter { visible.contains(String($0.split(separator: "/").first ?? "")) }
         if kept.count != model.selection.count { model.selection = kept }
     }

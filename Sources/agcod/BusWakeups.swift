@@ -38,12 +38,12 @@ extension Services {
         do {
             _ = try lifecycle.wake(w.session, ask: false, localOK: false)
             AgtLog.shared.info("bus: session \(w.session.prefix(8)) reopened for a message waiting in thread \(thread)")
-            lifecycle.onNotify(L(format: "%@ woken up", title),
+            notifyResume(L(format: "%@ woken up", title),
                                L(format: "A message from %@ was waiting for it in thread %@: the session resumed in a new tab.", w.author, thread),
                                nil)
         } catch {
             AgtLog.shared.info("bus: session \(w.session.prefix(8)) could not be reopened for thread \(thread): \(error)")
-            lifecycle.onNotify(L(format: "%@ could not be reopened", title),
+            notifyResume(L(format: "%@ could not be reopened", title),
                                L(format: "A message from %@ is waiting for it in thread %@: %@", w.author, thread, "\(error)"),
                                w.session)
         }

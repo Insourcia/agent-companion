@@ -1,4 +1,4 @@
-# Integrations: events, webhook and socket stream
+# Integrations: events, webhook, socket stream and ntfy
 
 Agent Companion publishes what happens to your Claude Code sessions as small, versioned JSON events. You can
 receive them three ways:
@@ -6,6 +6,8 @@ receive them three ways:
 - a **webhook**: an HTTP POST to a URL you choose (Home Assistant, n8n, Node-RED, Zapier, your own script);
 - the daemon's **socket**, with `events.subscribe`;
 - the command line, with `agco events --follow`.
+
+Separately, the notifications the app shows on the Mac can be mirrored to a phone through [ntfy](#ntfy-phone-notifications).
 
 Events are derived by the daemon from state changes it already watches (live sessions, quota readings, bus,
 LLM tasks). Nothing polls the database from outside, and the database schema itself is internal: build on the
@@ -239,6 +241,43 @@ function verify(secret, rawBody, timestamp, signature) {
 
 `rawBody` must be the bytes received (in Express, `express.raw({ type: "application/json" })`), not a
 re-serialized object.
+
+## ntfy: phone notifications
+
+[ntfy](https://ntfy.sh) delivers push notifications to its iOS and Android apps. Agent Companion can send it the
+notifications it shows on the Mac, so a quota coming back or a session waiting for an answer reaches you away
+from the desk. Unlike the webhook, this sends the Mac's notification text, not events.
+
+Settings › Integrations › ntfy, or the command line:
+
+```sh
+agco integrations ntfy set --url https://ntfy.sh/agco-k3v9x2m7q4w8p5r6t2z --on
+agco integrations ntfy test
+agco integrations ntfy show
+```
+
+Then subscribe to the same topic in the ntfy app.
+
+| Category | What it covers | Default |
+|---|---|---|
+| `quota` | quota alerts, an account available again after its limit reset | on |
+| `attention` | a session waiting for an answer or a permission, a turn finished | on |
+| `resume` | a session woken up, resumed after a usage limit, or ready to resume | on |
+| `messages` | bus messages, auto-replies, room budgets | off |
+| `team` | team space and kit updates | off |
+
+**Content.** `--detail full` (default) sends the title and text as shown on the Mac: session titles, account
+labels and, for `messages`, the start of the message. `--detail category` sends one generic line per category
+and nothing else.
+
+**Topic names are the only protection on ntfy.sh**: anyone who knows the name can read the topic. The settings
+offer a long random name; or run your own ntfy server, protect the topic, and store an access token with
+`--token` (kept in the keychain, sent as `Authorization: Bearer`). As for the webhook, plain `http` is only
+accepted for this Mac and the local network.
+
+Delivery uses ntfy's JSON publishing (`POST` of `{topic, title, message, priority, tags}` to the server root),
+one notification at a time, retried after 5 s and 30 s on a network error or a 5xx; at most 50 wait. Priority is
+4 (high) for `attention`, 3 otherwise.
 
 ## Home Assistant
 

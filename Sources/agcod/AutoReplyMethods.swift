@@ -11,6 +11,7 @@ extension Services {
     static let autoReplyQueue = DispatchQueue(label: "agcod.bus.autoreply", qos: .utility)
 
     static func notify(_ d: Daemon, title: String, body: String, bus: String, thread: String) {
+        mirrorToPhone(.messages, title: title, body: String(body.prefix(240)))
         if d.server.hasSubscribers {
             d.server.broadcast(AgtEvent(event: "notify", data: [
                 "title": .string(title), "body": .string(String(body.prefix(240))), "action": "bus",

@@ -222,7 +222,7 @@ final class DestSettingsModel: ObservableObject {
     }
 }
 
-/// Settings › Integrations: Notion, connection, sending retrospectives and session mirror, then the webhook.
+/// Settings › Integrations: Notion, connection, sending retrospectives and session mirror, then the webhook and ntfy.
 struct DestinationsSettings: View {
     /// Destinations offered in the app. Obsidian is removed for now.
     static let offered: Set<String> = ["notion"]
@@ -285,6 +285,7 @@ struct DestinationsSettings: View {
                 }
             }
             WebhookSettingsSection()
+            NtfySettingsSection()
         }
         .formStyle(.grouped)
         .onAppear { m.load(model) }

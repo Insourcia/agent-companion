@@ -124,13 +124,17 @@ extension Services {
                 if total >= max {
                     _ = try? lc.stopRoom(r.id, reason: "budget", note: L(format: "room “%@”: budget of %@ reached", r.subject, money(max)))
                     closeRoomRemote(d, roomID: r.id)
-                    lc.onNotify(L(format: "Room stopped: “%@”", r.subject),
-                                L(format: "Budget reached: %@ of %@. The host session is asleep, with no summary.", money(total), money(max)), r.animatorSessionID)
+                    let title = L(format: "Room stopped: “%@”", r.subject)
+                    let body = L(format: "Budget reached: %@ of %@. The host session is asleep, with no summary.", money(total), money(max))
+                    lc.onNotify(title, body, r.animatorSessionID)
+                    mirrorToPhone(.messages, title: title, body: body)
                     d.server.notifyChanged(["rooms"])
                 } else if total >= max * Rooms.warnShare, r.warnedAt == nil {
                     _ = try? d.db.write { db in try db.execute(sql: "UPDATE rooms SET warned_at=? WHERE id=?", arguments: [now, r.id]) }
-                    lc.onNotify(L(format: "Room “%@”", r.subject),
-                                L(format: "%lld%% of the budget: %@ of %@.", Int(Rooms.warnShare * 100), money(total), money(max)), nil)
+                    let title = L(format: "Room “%@”", r.subject)
+                    let body = L(format: "%lld%% of the budget: %@ of %@.", Int(Rooms.warnShare * 100), money(total), money(max))
+                    lc.onNotify(title, body, nil)
+                    mirrorToPhone(.messages, title: title, body: body)
                     d.server.notifyChanged(["rooms"])
                 }
             }

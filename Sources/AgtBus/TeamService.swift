@@ -87,15 +87,24 @@ public final class TeamService: @unchecked Sendable {
     }
 
     /// Card bus: the chosen bus if it is active, otherwise the first space team, otherwise the first active
-    /// team bus. Never the local bus unless chosen.
+    /// team bus. Never the local bus unless chosen. A peer-to-peer team has no bucket to hold cards: it is picked
+    /// last, only so the state can say why cards are off (`peerOnlyState`), rather than a NATS error.
     public static func pickBus(_ active: [BusConfig], chosen: String?) -> BusConfig? {
-        if let name = chosen, let c = active.first(where: { $0.name == name }) { return c }
-        return active.first { $0.space != nil } ?? active.first { !$0.local }
+        if let name = chosen, let c = active.first(where: { $0.name == name && $0.peer == nil }) { return c }
+        return active.first { $0.space != nil } ?? active.first { !$0.local && $0.peer == nil } ?? active.first { $0.peer != nil }
+    }
+
+    /// State of the card feature when the only team is peer to peer: messages work, cards wait for the node.
+    public static let peerOnlyState = "peer_only"
+
+    static func peerOnlyDetail(_ c: BusConfig) -> String {
+        L(format: "team %@ is peer to peer: same-topic cards still need a team space. Messages work: agco bus send", c.peer?.teamName ?? c.label)
     }
 
     /// Card bucket of a bus: plaintext for a team bus, encrypted for a space team. Never a
     /// plaintext fallback on a space team's bucket.
     func kv(_ c: BusConfig) throws -> any TeamCardStore {
+        guard c.peer == nil else { throw AgtError.refused(Self.peerOnlyDetail(c)) }
         guard c.space != nil else { return TeamKV(nats: natsPath, conn: c.conn, bucket: bucket) }
         guard let ch = spaceChannel(c) else { throw AgtError.refused(L(format: "space team %@: encrypted channel unavailable", c.label)) }
         return SpaceKV(nats: natsPath, conn: c.conn, channel: ch)
@@ -127,6 +136,12 @@ public final class TeamService: @unchecked Sendable {
             return
         }
         st.bus = c.name; st.identity = c.identity; st.bucket = bucketName(c)
+        guard c.peer == nil else {
+            st.state = Self.peerOnlyState
+            st.detail = Self.peerOnlyDetail(c)
+            setStatus(st)
+            return
+        }
         let store = try kv(c)
         let (exists, err) = store.bucketState()
         guard exists else {
@@ -453,6 +468,11 @@ public final class TeamService: @unchecked Sendable {
             return v
         }
         v.bus = c.name; v.identity = c.identity; v.bucket = bucketName(c)
+        guard c.peer == nil else {
+            v.state = Self.peerOnlyState
+            v.detail = Self.peerOnlyDetail(c)
+            return v
+        }
         let store = try kv(c)
         let (exists, err) = store.bucketState()
         guard exists else {

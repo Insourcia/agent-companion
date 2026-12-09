@@ -102,6 +102,7 @@ final class SpaceArrivals {
     }
 
     func notify(_ title: String, _ body: String) {
+        Services.mirrorToPhone(.team, title: title, body: body)
         guard d.server.hasSubscribers else { return }
         d.server.broadcast(AgtEvent(event: "notify", data: ["title": .string(title), "body": .string(body), "action": "team"]))
     }
