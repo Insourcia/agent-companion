@@ -3998,3 +3998,25 @@
 "team %@ is peer to peer: same-topic cards still need a team space. Messages work: agco bus send" = "l'équipe %@ est en pair à pair : les cartes « même sujet » demandent encore un espace d'équipe. Les messages fonctionnent : agco bus send";
 "cards not available" = "cartes indisponibles";
 "No space on bus %@: %@." = "Pas d'espace sur le bus %@ : %@.";
+
+/* Quotas shared with a peer-to-peer team */
+"Share my quotas" = "Partager mes quotas";
+"Colleagues see in their Quotas view what is left on each of your Claude accounts: 5-hour window, week, per-model limits, reset times and plan. Never your email, sessions or costs. Mac to Mac, end-to-end encrypted." = "Vos collègues voient dans leur vue Quotas ce qu'il reste sur chacun de vos comptes Claude : fenêtre de 5 heures, semaine, limites par modèle, heures de réinitialisation et forfait. Jamais votre e-mail, vos sessions ni vos coûts. De Mac à Mac, chiffré de bout en bout.";
+"Team quotas" = "Quotas de l'équipe";
+"No colleague in this team yet." = "Pas encore de collègue dans cette équipe.";
+"No colleague shares their quotas yet." = "Aucun collègue ne partage encore ses quotas.";
+"You do not share yours with %@." = "Vous ne partagez pas les vôtres avec %@.";
+"Share mine…" = "Partager les miens…";
+"Not updated for over two hours: their Mac is probably asleep or offline." = "Pas de mise à jour depuis plus de deux heures : son Mac est sans doute en veille ou hors ligne.";
+"Updated after each change, every 30 minutes at most." = "Mis à jour à chaque changement, au plus tard toutes les 30 minutes.";
+"No reading on their Mac yet." = "Pas encore de relevé sur son Mac.";
+"%@: resets %@" = "%@ : réinitialisation %@";
+"share expected (true or false)" = "share attendu (true ou false)";
+"quotas of another Mac" = "quotas d'un autre Mac";
+"unreadable quotas" = "quotas illisibles";
+"Quotas shared by colleagues of the peer-to-peer teams." = "Quotas partagés par les collègues des équipes pair à pair.";
+"A colleague's quotas show once they turn on Settings › Team › Features › Share my quotas, in the app." = "Les quotas d'un collègue apparaissent une fois qu'il a coché Réglages › Équipe › Fonctions › Partager mes quotas, dans l'app.";
+"No peer-to-peer team on this Mac." = "Aucune équipe pair à pair sur ce Mac.";
+"you share yours" = "vous partagez les vôtres";
+"you do not share yours" = "vous ne partagez pas les vôtres";
+"no colleague shares their quotas" = "aucun collègue ne partage ses quotas";

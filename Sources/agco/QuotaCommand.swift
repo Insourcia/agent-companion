@@ -7,7 +7,7 @@ import GRDB
 struct QuotasCommand: ParsableCommand {
     static let configuration = CommandConfiguration(commandName: "quotas",
         abstract: L("Claude Code quotas per profile (5 h window, week, per model) and switch advice."),
-        subcommands: [QuotasShowCommand.self, QuotasCompareCommand.self, QuotasStatuslineCommand.self, QuotasDirectCommand.self], defaultSubcommand: QuotasShowCommand.self)
+        subcommands: [QuotasShowCommand.self, QuotasTeamCommand.self, QuotasCompareCommand.self, QuotasStatuslineCommand.self, QuotasDirectCommand.self], defaultSubcommand: QuotasShowCommand.self)
 }
 
 struct QuotasShowCommand: ParsableCommand {
@@ -26,7 +26,7 @@ struct QuotasShowCommand: ParsableCommand {
             var forecasts: [String: QuotaForecast] = [:]
             for w in p["windows"]?.arrayValue ?? [] {
                 let name = w["window"]?.stringValue ?? ""
-                let label = name == "five_hour" ? "5 h" : name == "seven_day" ? L("week") : L(format: "week %@", name.replacingOccurrences(of: "seven_day:", with: ""))
+                let label = quotaWindowLabel(name)
                 let used = w["utilization"]?.doubleValue ?? 0
                 let fc = QuotaForecast(window: name, utilization: used, resetsAt: w["resets_at"]?.intValue, readAt: p["read_at"]?.intValue ?? nowMs(),
                                        cycleStart: w["cycle_start"]?.intValue, rhythm: w["rhythm"]?.arrayValue?.compactMap(\.doubleValue))
@@ -45,6 +45,53 @@ struct QuotasShowCommand: ParsableCommand {
             if let e = p["error"]?.stringValue { print("  ! \(e)") }
             if let a = p["advice"]?.stringValue { print("  → \(a)") }
             if p["statusline_installed"]?.boolValue == true { print("  " + L("fallback statusline installed")) }
+        }
+        // Colleagues who share theirs, if any. A daemon older than shared quotas does not know the method: nothing.
+        if let t = try? AgtClient().call("peer.quotas", .object([:])) {
+            let shared = (t["teams"]?.arrayValue ?? []).filter { !($0["people"]?.arrayValue ?? []).isEmpty }
+            if !shared.isEmpty { print(""); printTeamQuotas(shared) }
+        }
+    }
+}
+
+/// `agco quotas team`: what colleagues of the peer-to-peer teams share (Settings › Team › Features › Share my quotas).
+struct QuotasTeamCommand: ParsableCommand {
+    static let configuration = CommandConfiguration(commandName: "team", abstract: L("Quotas shared by colleagues of the peer-to-peer teams."),
+        discussion: L("A colleague's quotas show once they turn on Settings › Team › Features › Share my quotas, in the app."))
+    @OptionGroup var opts: JSONOption
+    func run() throws {
+        let r = daemonCall("peer.quotas", .object([:]))
+        if opts.json { printJSON(r); return }
+        let teams = r["teams"]?.arrayValue ?? []
+        if teams.isEmpty { print(L("No peer-to-peer team on this Mac.")); return }
+        printTeamQuotas(teams)
+    }
+}
+
+func quotaWindowLabel(_ name: String) -> String {
+    name == "five_hour" ? "5 h" : name == "seven_day" ? L("week") : L(format: "week %@", name.replacingOccurrences(of: "seven_day:", with: ""))
+}
+
+/// One block per team: whether this Mac shares, then each colleague who shares, their accounts and what is left.
+func printTeamQuotas(_ teams: [JSONValue]) {
+    let now = Date()
+    for t in teams {
+        let mine = t["sharing"]?.boolValue == true ? L("you share yours") : L("you do not share yours")
+        print(L(format: "Team %@", t["name"]?.stringValue ?? "?") + " · " + mine)
+        let people = t["people"]?.arrayValue ?? []
+        if people.isEmpty { print("  " + L("no colleague shares their quotas")) }
+        for p in people {
+            print("  \(p["name"]?.stringValue ?? "?")  " + (p["updated_at"]?.intValue.map { L(format: "updated %@", formatAgo($0)) } ?? ""))
+            for a in p["accounts"]?.arrayValue ?? [] {
+                print("    \(a["label"]?.stringValue ?? "?")" + (a["plan"]?.stringValue.map { " · \($0)" } ?? ""))
+                for w in a["windows"]?.arrayValue ?? [] {
+                    let left = QuotaText.percent(Double(max(0, 100 - (w["used"]?.intValue ?? 0)))).padding(toLength: 7, withPad: " ", startingAt: 0)
+                    let reset = w["resets_at"]?.intValue.map { Date(timeIntervalSince1970: Double($0) / 1000) }.flatMap { r in
+                        r > now ? " · " + L(format: "resets in %@", QuotaText.duration(r.timeIntervalSince(now))) : nil
+                    } ?? ""
+                    print("      \(quotaWindowLabel(w["window"]?.stringValue ?? "").padding(toLength: 16, withPad: " ", startingAt: 0)) \(left) \(L("left"))\(reset)")
+                }
+            }
         }
     }
 }

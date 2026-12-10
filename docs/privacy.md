@@ -54,6 +54,7 @@ Usage readings go to Anthropic as soon as you follow a profile, and the update c
 | Usage readings (on by default) | Anthropic's usage endpoint, with Claude Code's token | Nothing but the usage request. Claude Code's legal page forbids third-party tools from collecting these tokens: turn it off in Settings › Profiles |
 | Team bus | The NATS server declared in `~/.agent-bus` | The messages you send on the bus |
 | Team space | The server your team hosts | Your email address, the name and public keys of your Mac, then content that is end-to-end encrypted by the members' Macs: session cards, messages, the kit, sessions you send to a colleague, rooms. The server cannot read it. It sees who is in which team, who writes, when and how much |
+| Share my quotas (Team, peer to peer, off by default) | The Macs of the team's members, through the peer-to-peer node and its relay | For each Claude account read on this Mac: profile name, plan, percentage used of each window (5 hours, week, per model) and reset times. Never the account's email, sessions, projects or costs. Encrypted with the team key and signed by your Mac: the relay sees only its size. Turning it off sends a withdrawal |
 | Session cards (Team) | The team space, or the declared bus | For each session in a team repository: repository, branch, title, a two-sentence redacted summary, changed files, ticket, state. Never the transcript |
 
 The statusline relay does not leave your Mac: Claude Code passes the limits to its statusline, which forwards them to the daemon over a local socket.

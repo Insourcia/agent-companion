@@ -117,7 +117,9 @@ final class PeerBuses: @unchecked Sendable {
             guard let s = snap, let dev = s.state.activeDevices.first(where: { $0.peer == peer }) else { return String(peer.suffix(8)) }
             return s.handle(of: dev.account) ?? String(peer.suffix(8))
         }
-        let items = (r["items"] as? [[String: Any]] ?? []).map { o -> JSONValue in
+        // Only bus messages: shared quotas (`TeamQuotaShare`) also wait in the queue, they are not threads.
+        let messages = (r["items"] as? [[String: Any]] ?? []).filter { (($0["item"] as? [String: Any])?["kind"] as? String ?? PeerBusMessage.kind) == PeerBusMessage.kind }
+        let items = messages.map { o -> JSONValue in
             let item = o["item"] as? [String: Any] ?? [:]
             let delivered = Set((o["delivered"] as? [String: Any] ?? [:]).keys)
             let dropped = Set((o["dropped"] as? [String: Any] ?? [:]).keys)
@@ -196,10 +198,17 @@ final class PeerBuses: @unchecked Sendable {
                 return true
             case "registry":
                 return merge(team: team, payload: payload, from: from)
+            case TeamQuotaShare.kind:
+                Services.peerQuotas?.receive(team: team, payload: payload, from: from)
+                return true
             default:
                 AgtLog.shared.info("pair à pair : élément de type \(kind) inconnu de \(from.suffix(8)), ignoré")
                 return true
             }
+        case "delivered" where isQuota(e):
+            return true
+        case "expired" where isQuota(e), "dropped" where isQuota(e):
+            return true
         case "delivered":
             AgtLog.shared.info("pair à pair : élément \((e["id"] as? String ?? "").prefix(8)) remis à \((e["peer"] as? String ?? "").suffix(8))")
             d.server.notifyChanged(["bus_threads"])
@@ -217,6 +226,9 @@ final class PeerBuses: @unchecked Sendable {
             return true
         }
     }
+
+    /// Shared quotas (`TeamQuotaShare`): a receipt or a give-up says nothing about the bus threads.
+    private func isQuota(_ e: [String: Any]) -> Bool { (e["id"] as? String)?.hasPrefix(TeamQuotaShare.idPrefix) == true }
 
     private func name(of peer: String, team: String) -> String? {
         guard let t = store.load().first(where: { $0.id == team }), let st = try? PeerTeam.state(t),
@@ -246,6 +258,7 @@ final class PeerBuses: @unchecked Sendable {
             if outcome.changed || outcome.removedMe {
                 invalidate(team: team)
                 pushTeams()
+                if !outcome.removedMe { Services.peerQuotas?.teamChanged(team) }
                 Services.bus?.refresh()
                 d.server.notifyChanged(["settings", "bus_threads"])
                 AgtLog.shared.info("pair à pair : registre de \(team) mis à jour depuis \(from.suffix(8)) (\(outcome.choice))")

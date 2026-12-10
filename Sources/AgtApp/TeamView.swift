@@ -16,6 +16,8 @@ struct TeamData {
     /// This Mac in peer to peer: node, relays (`peer.status`).
     var peer: PeerStatus?
     var loaded = false
+    /// Peer-to-peer teams this Mac shares its quotas with (`peer.quotas`).
+    var quotaShare: Set<String> = []
 }
 
 /// What `peer.status` says about this Mac's node, on top of the shape of a space.
@@ -297,6 +299,16 @@ struct TeamView: View {
                             .font(Typo.secondary).foregroundStyle(.secondary)
                     }
                 }
+                Toggle(isOn: Binding(get: { data.quotaShare.contains(ref.team) }, set: { on in
+                    if on { data.quotaShare.insert(ref.team) } else { data.quotaShare.remove(ref.team) }
+                    run("peer.quotas.share", ["team": .string(ref.team), "share": .bool(on)])
+                })) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Share my quotas")
+                        Text("Colleagues see in their Quotas view what is left on each of your Claude accounts: 5-hour window, week, per-model limits, reset times and plan. Never your email, sessions or costs. Mac to Mac, end-to-end encrypted.")
+                            .font(Typo.secondary).foregroundStyle(.secondary)
+                    }
+                }
                 Self.peerSoon
             }
         } else {
@@ -468,6 +480,9 @@ struct TeamView: View {
             // Peer-to-peer teams: the pane shows them like those of a space, under a separate server key.
             if let raw = try? await model.client.call("peer.status") {
                 d.peer = try? raw.decode(PeerStatus.self)
+                if let q = try? await model.client.call("peer.quotas"), let teams = try? q["teams"]?.decode([TeamQuotaTeam].self) {
+                    d.quotaShare = Set(teams.filter(\.sharing).map(\.team))
+                }
                 if let s = try? raw.decode(SpaceStatus.self), !s.teams.isEmpty {
                     d.spaces.append(s)
                     for t in s.teams {

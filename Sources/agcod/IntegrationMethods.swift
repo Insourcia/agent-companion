@@ -65,7 +65,10 @@ extension Services {
             live.onSnapshot = { sessions in publishSessions(d, sessions) }
         }
         if let quota = Services.quota {
-            quota.onReading = { profile, windows in publishQuota(d, profile: profile, windows) }
+            quota.onReading = { profile, windows in
+                publishQuota(d, profile: profile, windows)
+                peerQuotas?.readingChanged()
+            }
         }
         if let llm = Services.llm {
             llm.onFailure = { job, provider in

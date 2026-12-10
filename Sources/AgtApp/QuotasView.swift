@@ -143,13 +143,14 @@ struct QuotasView: View {
                         EconomicsSection(card: card, mix: l.value.mix(days: 30))
                     }
                 }
+                if !model.teamQuotas.isEmpty { TeamQuotasCard(teams: model.teamQuotas) }
                 ProjectCostsSection()
                 AppTasksSection()
             }
             .padding(18)
         }
         // Coming back to the view shows the last kept state (`QuotasStore`) right away, then completes it.
-        .onAppear { model.refreshQuotas(); load(force: false) }
+        .onAppear { model.refreshQuotas(); model.refreshTeamQuotas(); load(force: false) }
         .onChange(of: model.lastDataAt) { _, _ in load(force: false) }
         .onChange(of: selectedRaw) { _, _ in load(force: false) }
         // The view title is the window title; the alert setting goes in the toolbar.

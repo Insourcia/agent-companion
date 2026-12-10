@@ -17,6 +17,7 @@ extension Services {
     nonisolated(unsafe) static var peerArrivals: PeerArrivals?
     nonisolated(unsafe) static var peerStore: PeerStore?
     nonisolated(unsafe) static var peerBuses: PeerBuses?
+    nonisolated(unsafe) static var peerQuotas: PeerQuotas?
     static let peerIdentityKey = "peer.identity"
     static let peerRelaysKey = "peer.relays"
     /// Reads and writes of `equipes.json`, one at a time.
@@ -31,13 +32,15 @@ extension Services {
         let arrivals = PeerArrivals(d, node: n, store: store)
         let buses = PeerBuses(d, node: n, store: store)
         n.onReady = { [weak arrivals] in arrivals?.nodeReady() }
-        node = n; peerStore = store; peerArrivals = arrivals; peerBuses = buses
+        let quotas = PeerQuotas(d, node: n, store: store, buses: buses)
+        node = n; peerStore = store; peerArrivals = arrivals; peerBuses = buses; peerQuotas = quotas
         arrivals.start()
         buses.start()
         bus?.refresh()
         // The node only runs for a peer-to-peer team: without one, nothing listens on the network.
         if !store.load().isEmpty { n.ensureRunning() }
         registerPeerMethods(d)
+        quotas.register()
     }
 
     static func peerIdentity(_ d: Daemon) -> PeerIdentity? { d.setting(peerIdentityKey, as: PeerIdentity.self) }

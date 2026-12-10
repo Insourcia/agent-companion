@@ -86,6 +86,8 @@ final class AppModel: ObservableObject {
     @Published var teamDiscreet = Set<String>()
     // Quotas (milestone 6)
     @Published var quotaCards: [QuotaCardData] = []
+    /// Quotas colleagues share with this Mac's peer-to-peer teams (`peer.quotas`).
+    @Published var teamQuotas: [TeamQuotaTeam] = []
     @Published var selection = Set<String>()
     @Published var detailTab: DetailTab = .card
     @Published var showInspector = true
@@ -232,6 +234,7 @@ final class AppModel: ObservableObject {
             if e.tables?.contains("settings") == true || e.tables?.contains("profiles") == true { refreshLLMStatus() }
             if e.tables?.contains("bus_threads") == true || e.tables?.contains("settings") == true { refreshBus() }
             if e.tables?.contains("quota_readings") == true || e.tables?.contains("profiles") == true { refreshQuotas() }
+            if e.tables?.contains("team_quotas") == true || e.tables?.contains("settings") == true { refreshTeamQuotas() }
             if e.tables?.contains("sessions") == true || e.tables?.contains("live_processes") == true { refreshIdleCandidates(throttled: true) }
         case "notify":
             Notifier.shared.post(e.data)
