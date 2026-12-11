@@ -4020,3 +4020,10 @@
 "you share yours" = "vous partagez les vôtres";
 "you do not share yours" = "vous ne partagez pas les vôtres";
 "no colleague shares their quotas" = "aucun collègue ne partage ses quotas";
+
+/* Action in progress on a session */
+"Putting to sleep…" = "Mise en veille…";
+"Waking up…" = "Réveil…";
+"Moving to %@…" = "Déplacement vers %@…";
+"Move and resume in…" = "Déplacer et reprendre dans…";
+"not put to sleep" = "non endormie";

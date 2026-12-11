@@ -197,6 +197,8 @@ struct SessionsList: View {
             TableColumn("State") { (r: ListRow) in
                 if r.isSubagent {
                     Image(systemName: "arrow.turn.down.right").cellForeground().accessibilityLabel("Subagent")
+                } else if let b = model.sessionBusy[r.session.id] {
+                    ProgressView().controlSize(.small).help(b.label).accessibilityLabel(b.label)
                 } else {
                     SessionStateIcon(state: r.session.state, lastMessageAt: r.session.lastMessageAt, waitingFor: r.session.waitingFor, statusSince: r.session.statusSince)
                 }
@@ -540,7 +542,7 @@ struct SessionMenu: View {
                     Button(p.displayLabel) { model.move(l, to: p) }
                 }
             }
-            .disabled(l.contains { $0.state.isLive })
+            .disabled(l.contains { model.sessionBusy[$0.id] != nil })
         }
     }
 }

@@ -263,6 +263,7 @@ struct SessionCard: View {
 /// Actions by state (UX document §4.2); the same commands as the CLI. Labels with a symbol; if the
 /// panel is too narrow, symbols alone (label in the tooltip and for VoiceOver).
 struct SessionActionBar: View {
+    @Environment(\.theme) private var theme
     @EnvironmentObject var model: AppModel
     let session: SessionSummary
     var destStates: [DestState] = []
@@ -280,6 +281,13 @@ struct SessionActionBar: View {
     func bar(primaryCompact: Bool, compact: Bool) -> some View {
         let s = session
         return HStack(spacing: 8) {
+            if let b = model.sessionBusy[s.id] {
+                HStack(spacing: 6) {
+                    ProgressView().controlSize(.small)
+                    Text(b.label).font(Typo.secondary).foregroundStyle(theme.muted).lineLimit(1)
+                }
+                .accessibilityElement(children: .combine)
+            } else {
             switch s.state {
             case .live, .inactive:
                 Button { model.open(s) } label: { ActionLabel(title: "Go to tab", symbol: "arrow.up.forward.app", compact: primaryCompact) }
@@ -302,10 +310,11 @@ struct SessionActionBar: View {
             case .archived:
                 Label("Transcript archived: can no longer be resumed", systemImage: "archivebox").font(Typo.secondary).lineLimit(1)
             }
+            }
             RetrospectiveButton(sessionID: s.id, compact: compact)
             Menu {
-                if model.multiProfile && !s.state.isLive {
-                    Menu("Move to…") {
+                if model.multiProfile && s.state != .archived && model.sessionBusy[s.id] == nil {
+                    Menu(s.state.isLive ? "Move and resume in…" : "Move to…") {
                         ForEach(model.enabledProfiles.filter { !s.profiles.contains($0.displayLabel) }, id: \.id) { p in
                             Button(p.displayLabel) { model.move([s], to: p) }
                         }
@@ -365,7 +374,7 @@ struct MultiSelectionView: View {
                         ForEach(model.enabledProfiles, id: \.id) { p in Button(p.displayLabel) { model.move(sessions, to: p) } }
                     }
                     .fixedSize()
-                    .disabled(!live.isEmpty)
+                    .disabled(sessions.contains { model.sessionBusy[$0.id] != nil })
                 }
             }
             .disabled(!model.daemonConnected)

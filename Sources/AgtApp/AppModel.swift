@@ -54,6 +54,20 @@ struct ListRow: Identifiable, Hashable {
     var project: String { subagent == nil ? session.projectName : "" }
 }
 
+/// An action on a session sent to the daemon and not answered yet: shown on its row and in its detail, and the
+/// same action is not sent twice.
+enum SessionBusy: Equatable {
+    case sleeping, waking, moving(String)
+
+    var label: String {
+        switch self {
+        case .sleeping: L("Putting to sleep…")
+        case .waking: L("Waking up…")
+        case .moving(let to): L(format: "Moving to %@…", to)
+        }
+    }
+}
+
 /// Non-blocking confirmation banner, with undo (P3).
 struct UndoBanner: Equatable {
     var text: String
@@ -102,6 +116,19 @@ final class AppModel: ObservableObject {
     @Published var profileScope: String?
     @Published var errorMessage: String?
     @Published var undo: UndoBanner?
+    /// Sessions with an action in progress (session id → action).
+    @Published var sessionBusy: [String: SessionBusy] = [:]
+
+    /// Marks the sessions busy for the time of `work`; those already busy are left out.
+    func whileBusy(_ ids: [String], _ what: SessionBusy, _ work: @escaping @MainActor ([String]) async -> Void) {
+        let free = ids.filter { sessionBusy[$0] == nil }
+        guard !free.isEmpty else { return }
+        for id in free { sessionBusy[id] = what }
+        Task {
+            await work(free)
+            for id in free { sessionBusy[id] = nil }
+        }
+    }
     @Published var restorePlan: JSONValue?
     @Published var restoreChecked = Set<String>()
     @Published var focusFilterToken = 0
@@ -428,7 +455,7 @@ final class AppModel: ObservableObject {
         guard let first = ids.first.map({ String($0.split(separator: "/").first ?? "") }), let s = session(first) else { return }
         switch s.state {
         case .live, .inactive: open(s)
-        case .asleep: Task { await act("sessions.wake", ["id": .string(s.id), "ask": true]) }
+        case .asleep: wake([s])
         case .stopped: open(s)
         case .archived: selection = [s.id]; detailTab = .card
         }
@@ -447,7 +474,9 @@ final class AppModel: ObservableObject {
     @Published var openFailure: OpenFailure?
 
     func wake(_ list: [SessionSummary]) {
-        Task { for s in list where s.state == .asleep { await act("sessions.wake", ["id": .string(s.id), "ask": true]) } }
+        whileBusy(list.filter { $0.state == .asleep }.map(\.id), .waking) { ids in
+            for id in ids { await self.act("sessions.wake", ["id": .string(id), "ask": true]) }
+        }
     }
 
     func sleep(_ list: [SessionSummary]) {
@@ -458,8 +487,8 @@ final class AppModel: ObservableObject {
             errorMessage = pinned.isEmpty ? L("No live session in the selection.") : L("Pinned sessions: never put to sleep.")
             return
         }
-        Task {
-            guard let r = await act("sessions.sleep", ["ids": .array(targets.map { .string($0.id) })]) else { return }
+        whileBusy(targets.map(\.id), .sleeping) { ids in
+            guard let r = await self.act("sessions.sleep", ["ids": .array(ids.map { .string($0) })]) else { return }
             let slept = r["slept"]?.stringArray ?? []
             let freed = r["freed_bytes"]?.intValue ?? 0
             // One sentence per count: French agreement does not translate into a suffix.
@@ -473,7 +502,7 @@ final class AppModel: ObservableObject {
                 let reason = skipped.first?["reason"]?.stringValue ?? ""
                 text += " · " + (skipped.count == 1 ? L(format: "1 skipped (%@)", reason) : L(format: "%lld skipped (%@)", skipped.count, reason))
             }
-            undo = UndoBanner(text: text, sessions: slept)
+            self.undo = UndoBanner(text: text, sessions: slept)
         }
     }
 
@@ -506,7 +535,9 @@ final class AppModel: ObservableObject {
     func undoSleep() {
         guard let u = undo else { return }
         undo = nil
-        Task { for id in u.sessions { await act("sessions.wake", ["id": .string(id), "ask": true]) } }
+        whileBusy(u.sessions, .waking) { ids in
+            for id in ids { await self.act("sessions.wake", ["id": .string(id), "ask": true]) }
+        }
     }
 
     func setPinned(_ list: [SessionSummary], _ on: Bool) {
@@ -532,11 +563,18 @@ final class AppModel: ObservableObject {
         }
     }
 
+    /// A running session is put to sleep, copied and resumed in the target profile in one go (`sessions.relocate`);
+    /// the others are copied.
     func move(_ list: [SessionSummary], to profile: ProfileRow) {
-        Task {
-            for s in list {
-                if let r = await act("sessions.move", ["id": .string(s.id), "to": .string(profile.configDir)]) {
-                    undo = UndoBanner(text: Self.moveLabel(r["action"]?.stringValue ?? "copie", profile.displayLabel), sessions: [])
+        let running = Set(list.filter { $0.state.isLive }.map(\.id))
+        whileBusy(list.map(\.id), .moving(profile.displayLabel)) { ids in
+            for id in ids {
+                if running.contains(id) {
+                    if await self.act("sessions.relocate", ["id": .string(id), "to": .string(profile.configDir)]) != nil {
+                        self.undo = UndoBanner(text: L(format: "Session moved to %@ and resumed", profile.displayLabel), sessions: [])
+                    }
+                } else if let r = await self.act("sessions.move", ["id": .string(id), "to": .string(profile.configDir)]) {
+                    self.undo = UndoBanner(text: Self.moveLabel(r["action"]?.stringValue ?? "copie", profile.displayLabel), sessions: [])
                 }
             }
         }

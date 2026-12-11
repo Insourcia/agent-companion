@@ -213,4 +213,34 @@ let T1 = "aaaaaaaa-1111-4111-8111-111111111111"
         #expect(Processes.matches(procStart: "Fri Nov 20 11:08:04 2026", startSec: 1795172884))
         #expect(!Processes.matches(procStart: "Fri Nov 20 12:08:04 2026", startSec: 1795172884))
     }
+
+    /// A second sleep request for a session being stopped waits for the first instead of stopping it again.
+    @Test func secondStopOfTheSameSessionWaitsForTheFirst() {
+        let s = Lifecycle.Stopping()
+        #expect(s.join("a") == nil)
+        #expect(s.join("b") == nil)
+        let g = s.join("a")
+        #expect(g != nil)
+        #expect(g?.wait(timeout: .now() + 0.05) == .timedOut)
+        s.end("a")
+        #expect(g?.wait(timeout: .now() + 1) == .success)
+        #expect(s.join("a") == nil)
+    }
+
+    /// Children are waited for only as long as they run, never the full grace period once they are gone.
+    @Test func waitGoneReturnsAsSoonAsTheProcessesEnd() throws {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/bin/sleep")
+        p.arguments = ["0.3"]
+        try p.run()
+        let info = try #require(Processes.info(pid: p.processIdentifier))
+        let t0 = Date()
+        Lifecycle.waitGone([info], timeout: 5)
+        let waited = Date().timeIntervalSince(t0)
+        #expect(waited >= 0.2 && waited < 2)
+        p.waitUntilExit()
+        let t1 = Date()
+        Lifecycle.waitGone([info], timeout: 5)
+        #expect(Date().timeIntervalSince(t1) < 0.5)
+    }
 }

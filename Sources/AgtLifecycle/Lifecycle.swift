@@ -20,8 +20,10 @@ public final class Lifecycle: @unchecked Sendable {
     /// User notification (title, text, session): relayed to the app, otherwise shown through AppleScript.
     public var onNotify: (String, String, String?) -> Void = { _, _, _ in }
 
-    /// `ccsleep` delays: SIGTERM, SIGKILL, grace period for children.
-    public var stopTimeout: TimeInterval = 30
+    /// Delays: SIGTERM, SIGKILL, grace period for children. An idle Claude Code exits within a second of SIGTERM;
+    /// when it does not, it did not either after 30 s (9 manual sleeps out of 27 until 2026-12-11, all ended by
+    /// SIGKILL), so waiting longer only kept the user waiting.
+    public var stopTimeout: TimeInterval = 8
     public var killTimeout: TimeInterval = 5
     public var childGrace: TimeInterval = 3
     let watchQueue = DispatchQueue(label: "agcod.sleep-watch", attributes: .concurrent)
@@ -265,12 +267,38 @@ public final class Lifecycle: @unchecked Sendable {
 
     public enum SleepReason: String, Sendable { case manual, auto }
 
+    /// Sessions being stopped. A second request for the same session (a second click while the first one
+    /// waits) waits for the first instead of stopping it again: seen on 2026-12-09, three stops in a row of the
+    /// same session, and three entries in the sleep history.
+    final class Stopping: @unchecked Sendable {
+        private let lock = NSLock()
+        private var groups: [String: DispatchGroup] = [:]
+        /// nil: this caller stops the session and must call `end`. Otherwise, the stop already in progress.
+        func join(_ id: String) -> DispatchGroup? {
+            lock.withLock {
+                if let g = groups[id] { return g }
+                let g = DispatchGroup()
+                g.enter()
+                groups[id] = g
+                return nil
+            }
+        }
+        func end(_ id: String) { lock.withLock { groups.removeValue(forKey: id) }?.leave() }
+    }
+    let stopping = Stopping()
+
+    func isAsleep(_ id: String) -> Bool {
+        ((try? db.read { db in try Bool.fetchOne(db, sql: "SELECT 1 FROM sleep_states WHERE session_id=?", arguments: [id]) }) ?? nil) == true
+    }
+
     /// Puts sessions to sleep. `waitIdle`: waits for the current turn to end (`--self` case), in the daemon,
-    /// which naturally outlives the process it stops.
+    /// which naturally outlives the process it stops. Several sessions stop at the same time; their tabs are
+    /// then written to one after the other.
     public func sleep(_ ids: [String], note: String?, reason: SleepReason = .manual, force: Bool = false,
                       waitIdle: Bool = false, localOK: Bool = false) -> SleepResult {
         _ = live.refreshNow()
         var r = SleepResult()
+        var toStop: [LiveSession] = []
         for id in ids {
             guard let l = live.live(sessionID: id) else {
                 let asleep = (try? db.read { db in try Bool.fetchOne(db, sql: "SELECT 1 FROM sleep_states WHERE session_id=?", arguments: [id]) }) ?? nil
@@ -291,14 +319,36 @@ public final class Lifecycle: @unchecked Sendable {
                 r.skipped.append((id, L(format: "busy (status %@): --force to force", l.entry.status ?? "?")))
                 continue
             }
-            do {
-                let (freed, handoff) = try stop(l, note: note, reason: reason, requireIdle: reason == .auto, localOK: localOK)
-                r.slept.append(id); r.freedBytes += freed
-                if let handoff { r.handoffs.append(handoff) }
-            } catch let e as AgtError {
-                r.skipped.append((id, e.message))
-            } catch {
-                r.skipped.append((id, "\(error)"))
+            toStop.append(l)
+        }
+        enum Outcome { case halted(Halted), joined, failed(String) }
+        var outcomes = [Outcome](repeating: .failed(L("not put to sleep")), count: toStop.count)
+        let lock = NSLock()
+        DispatchQueue.concurrentPerform(iterations: toStop.count) { i in
+            let l = toStop[i]
+            let o: Outcome
+            if let g = stopping.join(l.entry.sessionId) {
+                g.wait()
+                o = isAsleep(l.entry.sessionId) ? .joined : .failed(L("not put to sleep"))
+            } else {
+                defer { stopping.end(l.entry.sessionId) }
+                do { o = .halted(try halt(l, note: note, reason: reason, requireIdle: reason == .auto)) }
+                catch let e as AgtError { o = .failed(e.message) }
+                catch { o = .failed("\(error)") }
+            }
+            lock.withLock { outcomes[i] = o }
+        }
+        for (l, o) in zip(toStop, outcomes) {
+            let id = l.entry.sessionId
+            switch o {
+            case .halted(let h):
+                r.slept.append(id); r.freedBytes += h.freed
+                if let handoff = finishTab(h, localOK: localOK) { r.handoffs.append(handoff) }
+            case .joined:
+                // Put to sleep by the request already in progress, which counted the memory.
+                r.slept.append(id)
+            case .failed(let why):
+                r.skipped.append((id, why))
             }
         }
         if !r.slept.isEmpty { onChange(["sleep_states", "live_processes"]) }
@@ -335,9 +385,49 @@ public final class Lifecycle: @unchecked Sendable {
         return false
     }
 
-    /// Stops a live session. Returns the memory freed and, if needed, the iTerm script the
-    /// client must run (typing the resume command).
+    /// Stops a live session, unless a request already in progress is stopping it. Returns the memory freed and,
+    /// if needed, the iTerm script the client must run (typing the resume command).
     func stop(_ l: LiveSession, note: String?, reason: SleepReason, requireIdle: Bool, localOK: Bool) throws -> (Int64, String?) {
+        if let g = stopping.join(l.entry.sessionId) {
+            g.wait()
+            guard isAsleep(l.entry.sessionId) else { throw AgtError.refused(L("not put to sleep")) }
+            return (0, nil)
+        }
+        let h: Halted
+        do {
+            defer { stopping.end(l.entry.sessionId) }
+            h = try halt(l, note: note, reason: reason, requireIdle: requireIdle)
+        }
+        return (h.freed, finishTab(h, localOK: localOK))
+    }
+
+    /// A session stopped by `halt`, whose tab is still to be told.
+    struct Halted {
+        var target: Target
+        var live: LiveSession
+        var freed: Int64
+        var tab: ITerm.Tab?
+        var resume: String
+    }
+
+    /// Our own watch (`agco hook rewake`): it only waits for its Claude Code, and would notice it is gone after
+    /// up to 5 s. Stopped at once rather than waited for.
+    static func isOwnWatch(_ pid: pid_t) -> Bool {
+        let a = Processes.arguments(pid)
+        return a.count >= 3 && (a[0] as NSString).lastPathComponent == "agco" && a[1] == "hook" && a[2] == "rewake"
+    }
+
+    /// Waits until none of `procs` is running any more (same start time), `timeout` seconds at most.
+    static func waitGone(_ procs: [Processes.Info], timeout: TimeInterval) {
+        let end = Date().addingTimeInterval(timeout)
+        while procs.contains(where: { Processes.info(pid: $0.pid)?.startSec == $0.startSec }), Date() < end {
+            usleep(100_000)
+        }
+    }
+
+    /// Records the sleeping state, then stops the process and its children.
+    func halt(_ l: LiveSession, note: String?, reason: SleepReason, requireIdle: Bool) throws -> Halted {
+        let started = Date()
         let pid = l.entry.pid
         guard Processes.info(pid: pid)?.startSec == l.startSec else { throw AgtError.refused(L("process already ended")) }
         if requireIdle {
@@ -368,22 +458,40 @@ public final class Lifecycle: @unchecked Sendable {
             freed_mb: Int(freed / 1_048_576), tty: l.tty,
             tab: tab.map { .init(window_slot: nil, tab: $0.tab, pane: nil, iterm_session: $0.id) }))
 
+        let signalled = Date()
         if !Processes.terminate(pid, startSec: l.startSec, signal: SIGTERM, wait: stopTimeout) {
+            // What is still running under it, to find out why it does not exit (program names only).
+            let still = Processes.descendants(of: pid, in: Processes.all()).map { c in
+                Processes.arguments(c.pid).prefix(3).enumerated().map { $0.offset == 0 ? ($0.element as NSString).lastPathComponent : $0.element }
+                    .joined(separator: " ")
+            }
             Processes.terminate(pid, startSec: l.startSec, signal: SIGKILL, wait: killTimeout)
             if let tty = l.tty { Self.sane(tty) }
-            AgtLog.shared.info("sleep \(t.id.prefix(8)) : SIGKILL après \(Int(stopTimeout)) s")
+            AgtLog.shared.info("sleep \(t.id.prefix(8)) : SIGKILL après \(Int(stopTimeout)) s (encore en cours : \(still.isEmpty ? "rien" : still.prefix(8).joined(separator: ", ")))")
         }
-        Thread.sleep(forTimeInterval: childGrace)
-        // Remaining children (MCP servers, LSP, shells): only those that still have the same start time.
-        let left = tree.filter { Processes.info(pid: $0.pid)?.startSec == $0.startSec }
+        let exited = Date().timeIntervalSince(signalled)
+        // Children (MCP servers, LSP, shells) usually end with Claude Code: wait for them only as long as they run.
+        let alive = { (c: Processes.Info) in Processes.info(pid: c.pid)?.startSec == c.startSec }
+        let watches = tree.filter { alive($0) && Self.isOwnWatch($0.pid) }
+        for c in watches { kill(c.pid, SIGTERM) }
+        Self.waitGone(tree, timeout: childGrace)
+        // Remaining children: only those that still have the same start time.
+        let left = tree.filter(alive)
         for c in left { kill(c.pid, SIGTERM) }
         if !left.isEmpty {
-            Thread.sleep(forTimeInterval: 2)
-            for c in left where Processes.info(pid: c.pid)?.startSec == c.startSec { kill(c.pid, SIGKILL) }
+            Self.waitGone(left, timeout: 2)
+            for c in left where alive(c) { kill(c.pid, SIGKILL) }
         }
-        AgtLog.shared.info("sleep \(t.id.prefix(8)) : endormie (\(reason.rawValue)), \(freed / 1_048_576) Mo, \(tree.count) enfants (\(left.count) arrêtés par le démon)")
+        AgtLog.shared.info(String(format: "sleep %@ : endormie (%@), %lld Mo, %d enfants (%d arrêtés par le démon), arrêt en %.1f s, %.1f s en tout",
+                                  String(t.id.prefix(8)), reason.rawValue, freed / 1_048_576, tree.count, left.count, exited,
+                                  Date().timeIntervalSince(started)))
+        return Halted(target: t, live: l, freed: freed, tab: tab, resume: resume)
+    }
 
-        // Tab: title and message, then the resume command typed without Enter if the tab is at the prompt.
+    /// Tab of a session just stopped: title and message, then the resume command typed without Enter if the tab is
+    /// at the prompt. Returns the script the client must run when the daemon may not drive iTerm.
+    func finishTab(_ h: Halted, localOK: Bool) -> String? {
+        let t = h.target, l = h.live, tab = h.tab, resume = h.resume
         var handoff: String?
         if let tty = l.tty {
             // Short command: `agco wake <id> --here` resumes in this tab; `resume` stays in the database (sleep_states).
@@ -397,7 +505,7 @@ public final class Lifecycle: @unchecked Sendable {
                 Self.announce(tty: tty, title: t.title, command: here)
             }
         }
-        return (freed, handoff)
+        return handoff
     }
 
     /// `agco wake <first 8 characters> --here` when `agco` is in a usual folder of the user's PATH

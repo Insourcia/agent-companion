@@ -95,8 +95,9 @@ extension Services {
 
     // MARK: Gestes
 
-    /// Moves a blocked session: put to sleep if it is running (a blocked session is idle), copied to the target
-    /// profile, then resumed in a new tab on that profile. The scheduled wake-up is cancelled.
+    /// Moves a session to another profile in one gesture (limit card, "Move to…" on a running session): put to
+    /// sleep if it is running and idle, copied to the target profile, then resumed in a new tab on that profile.
+    /// The scheduled wake-up is cancelled.
     static func relocate(_ d: Daemon, session id: String, to ref: String, localOK: Bool) throws -> JSONValue {
         _ = live.refreshNow()
         if live.live(sessionID: id) != nil {
@@ -107,7 +108,7 @@ extension Services {
         cancelWake(d, session: id)
         let o = try lifecycle.newTab(command: m.resume_command, ask: true, localOK: localOK)
         lifecycle.clearSleep([id])
-        AgtLog.shared.info("session \(id.prefix(8)) déplacée vers \(m.to) (limite atteinte) et reprise")
+        AgtLog.shared.info("session \(id.prefix(8)) déplacée vers \(m.to) et reprise")
         var out = outcome(o)
         out["to"] = .string(m.to); out["action"] = .string(m.action); out["resume_command"] = .string(m.resume_command)
         return .object(out)

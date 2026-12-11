@@ -143,7 +143,12 @@ enum DaemonManager {
     /// The LaunchAgent runs a daemon that is gone, or another copy than this installed one (`DaemonTarget`).
     static func fallbackNeedsRewrite() -> Bool {
         guard let agcod = bundledDaemon else { return false }
-        let registered = (NSDictionary(contentsOf: fallbackPlist)?["ProgramArguments"] as? [String])?.first
+        let plist = NSDictionary(contentsOf: fallbackPlist)
+        if let type = plist?["ProcessType"] as? String, type != processType {
+            AgtLog.shared.info("daemon LaunchAgent in the \(type) class: rewritten as \(processType)")
+            return true
+        }
+        let registered = (plist?["ProgramArguments"] as? [String])?.first
         let resolved = registered.map { URL(fileURLWithPath: $0).resolvingSymlinksInPath().path }
         let mine = agcod.resolvingSymlinksInPath().path
         let exists = resolved.map { FileManager.default.isExecutableFile(atPath: $0) } ?? false
@@ -181,6 +186,11 @@ enum DaemonManager {
         return mode == .launchctl ? (.launchctl, nil) : (mode, msg)
     }
 
+    /// Standard, not Background: the Background class keeps the whole daemon at the lowest priority with throttled
+    /// disk access, including the replies to the user's clicks (sleep, move, wake). Its own background work runs
+    /// on `.utility` queues and its `claude -p` tasks at `.utility`, which macOS already puts behind the user's work.
+    static let processType = "Standard"
+
     static func installFallback(reason: String) -> (Mode, String?) {
         guard let agcod = bundledDaemon else { return (.none, reason) }
         let plist: [String: Any] = [
@@ -188,7 +198,7 @@ enum DaemonManager {
             "ProgramArguments": [agcod.path],
             "RunAtLoad": true,
             "KeepAlive": ["SuccessfulExit": false],
-            "ProcessType": "Background",
+            "ProcessType": processType,
         ]
         do {
             try FileManager.default.createDirectory(at: fallbackPlist.deletingLastPathComponent(), withIntermediateDirectories: true)
