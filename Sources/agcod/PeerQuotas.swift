@@ -128,7 +128,7 @@ final class PeerQuotas: @unchecked Sendable {
         guard !peers.isEmpty else { return }
         do {
             let item = TeamQuotaShare.idPrefix + SpaceCode.randomID()
-            _ = try node.call("send", ["id": item, "team": team, "kind": TeamQuotaShare.kind, "to": peers,
+            _ = try buses.callForTeam("send", ["id": item, "team": team, "kind": TeamQuotaShare.kind, "to": peers,
                                        "payload": try PeerQuotaItem.seal(share, channel: ch).encoded().base64EncodedString(),
                                        "ttl_seconds": Self.ttlSeconds], timeout: 10)
             if let old = sent[team]?.id { _ = try? node.call("unsend", ["id": old], timeout: 5) }

@@ -20,6 +20,12 @@ final class PeerBuses: @unchecked Sendable {
     private var relayCache: (at: Date, lost: Date?)?
     private var keys: DeviceKeys?
     private let signal = DispatchSemaphore(value: 0)
+    /// Teams the node accepted at the last hand-over, nil before the first one. The node keeps no team across a
+    /// restart: on 2026-12-11 the hand-over after an update found the node not answering yet, nothing retried, and
+    /// every send failed with "unknown team" for 25 minutes while the bus read as connected.
+    private var teamsOnNode: Set<String>?
+    private var pushRetry: (scheduled: Bool, attempt: Int) = (false, 0)
+    private let retryQueue = DispatchQueue(label: "agcod.pair.teams.retry", qos: .utility)
 
     init(_ d: Daemon, node: NodeService, store: PeerStore) { self.d = d; self.node = node; self.store = store }
 
@@ -67,6 +73,9 @@ final class PeerBuses: @unchecked Sendable {
     func state(_ c: BusConfig) -> (status: String, detail: String?) {
         let st = node.status
         guard st.running else { return ("injoignable", st.error ?? L("peer-to-peer node stopped")) }
+        if let team = c.peer?.team, lock.withLock({ teamsOnNode.map { !$0.contains(team) } ?? false }) {
+            return ("team_not_on_node", L("the peer-to-peer node does not know this team yet: nothing can be sent until it is handed over again (retrying)"))
+        }
         if let since = relayLostSince() {
             let f = DateFormatter()
             f.dateStyle = Calendar.current.isDateInToday(since) ? .none : .short
@@ -97,8 +106,8 @@ final class PeerBuses: @unchecked Sendable {
         let byPeer = Dictionary(devices.compactMap { d in d.peer.map { ($0, d) } }, uniquingKeysWith: { a, _ in a })
         guard !byPeer.isEmpty else { return .init(delivered: [], pending: []) }
         guard node.running else { throw AgtError.refused(node.status.error ?? L("peer-to-peer node stopped")) }
-        let r = try node.call("send", ["team": team, "kind": PeerBusMessage.kind, "to": Array(byPeer.keys).sorted(),
-                                       "payload": try m.encoded().base64EncodedString(), "wait_ms": 8000], timeout: 25)
+        let r = try callForTeam("send", ["team": team, "kind": PeerBusMessage.kind, "to": Array(byPeer.keys).sorted(),
+                                         "payload": try m.encoded().base64EncodedString(), "wait_ms": 8000], timeout: 25)
         let delivered = (r["delivered"] as? [String] ?? []).compactMap { byPeer[$0] }
         let pending = (r["pending"] as? [String] ?? []).compactMap { byPeer[$0] }
         // Older nodes do not report failures: their pending recipients read as late, not unreachable.
@@ -144,8 +153,47 @@ final class PeerBuses: @unchecked Sendable {
             if let copy = try? PeerTeam.sync(t, identity: id).encoded() { o["registry"] = copy.base64EncodedString() }
             teams.append(o)
         }
-        do { _ = try node.call("teams", ["teams": teams]) } catch {
+        do {
+            _ = try node.call("teams", ["teams": teams])
+            let ids = Set(teams.compactMap { $0["id"] as? String })
+            let retried = lock.withLock { () -> Bool in
+                teamsOnNode = ids
+                defer { pushRetry.attempt = 0 }
+                return pushRetry.attempt > 0
+            }
+            if retried { AgtLog.shared.info("pair à pair : équipes transmises au nœud (\(ids.count))") }
+        } catch {
             AgtLog.shared.error("pair à pair : équipes non transmises au nœud : \(error)")
+            lock.withLock { teamsOnNode = [] }
+            schedulePushRetry()
+        }
+    }
+
+    /// Hands the teams over again after a failure: 2 s, 5 s, 15 s, 30 s, then every minute while the node runs.
+    private func schedulePushRetry() {
+        let delay: Double? = lock.withLock {
+            guard !pushRetry.scheduled else { return nil }
+            pushRetry.scheduled = true
+            pushRetry.attempt += 1
+            return [2, 5, 15, 30][min(pushRetry.attempt - 1, 3)] * (pushRetry.attempt > 4 ? 2 : 1)
+        }
+        guard let delay else { return }
+        retryQueue.asyncAfter(deadline: .now() + delay) { [weak self] in
+            guard let self else { return }
+            self.lock.withLock { self.pushRetry.scheduled = false }
+            self.pushTeams()
+        }
+    }
+
+    /// A node call about a team. A node that does not know the team (restarted, or a hand-over that failed) gets the
+    /// teams again, then the call is made once more.
+    func callForTeam(_ method: String, _ params: [String: Any], timeout: TimeInterval = 20) throws -> [String: Any] {
+        do {
+            return try node.call(method, params, timeout: timeout)
+        } catch NodeService.Failure.remote(let e) where e.hasPrefix("unknown team") {
+            AgtLog.shared.info("pair à pair : le nœud ne connaissait pas l'équipe, équipes transmises à nouveau")
+            pushTeams()
+            return try node.call(method, params, timeout: timeout)
         }
     }
 

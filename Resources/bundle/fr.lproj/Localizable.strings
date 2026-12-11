@@ -4027,3 +4027,8 @@
 "Moving to %@…" = "Déplacement vers %@…";
 "Move and resume in…" = "Déplacer et reprendre dans…";
 "not put to sleep" = "non endormie";
+
+/* Peer-to-peer node without the team */
+"the peer-to-peer node does not know this team yet: nothing can be sent until it is handed over again (retrying)" = "le nœud pair à pair ne connaît pas encore cette équipe : rien ne peut partir avant qu'elle lui soit transmise à nouveau (nouvel essai en cours)";
+"team not on the node" = "équipe absente du nœud";
+"Sending impossible for now: the peer-to-peer node does not know this team" = "Envoi impossible pour l'instant : le nœud pair à pair ne connaît pas cette équipe";
