@@ -3794,12 +3794,14 @@
 "new thread, given to you only because your repository is in its scope (%@), with no word in common. If the topic belongs to another session, tell the user instead of taking it." = "nouveau fil, confié à toi seulement parce que ton dépôt est dans sa portée (%@), sans mot en commun. Si le sujet appartient à une autre session, dis-le à l'utilisateur au lieu de le prendre.";
 "bus, thread and session expected" = "bus, fil et session attendus";
 "Give a thread to a session: it follows the thread from now on, with the messages not yet delivered." = "Confier un fil à une session : elle le suit désormais, avec les messages pas encore remis.";
-"Thread #%@ given to session %@ (%lld message(s) moved)" = "Fil #%@ confié à la session %@ (%lld message(s) déplacé(s))";
+"Thread #%@ given to session %@ (%lld unanswered message(s) put in its queue)" = "Fil #%@ confié à la session %@ (%lld message(s) sans réponse mis dans sa file)";
 "Give to…" = "Confier à…";
-"This session follows the thread from now on and receives its messages not yet delivered." = "Cette session suit désormais le fil et reçoit ses messages pas encore remis.";
+"This session follows the thread from now on and receives its messages still waiting for an answer." = "Cette session suit désormais le fil et reçoit ses messages encore en attente de réponse.";
 "Recipient's session: the 8 characters after # in its label." = "Session destinataire : les 8 caractères après # dans son étiquette.";
 "--to-session expects the 8 characters after # in the session's label, not %@" = "--to-session attend les 8 caractères après # dans l'étiquette de la session, pas %@";
 "new thread, addressed to you by name." = "nouveau fil, adressé à toi nommément.";
+"thread handed to you; this message had already reached another session." = "fil qui t'a été confié ; ce message était déjà parvenu à une autre session.";
+"thread handed to you because its first message cites #%@. It had first gone to session %@, chosen before such a citation counted: that session may have read it already." = "fil qui t'a été confié parce que son premier message cite #%@. Il était d'abord allé à la session %@, choisie avant qu'une telle citation compte : elle l'a peut-être déjà lu.";
 "new thread, addressed to you by name, kept while you were asleep." = "nouveau fil, adressé à toi nommément, gardé pendant ton sommeil.";
 "This topic waits for the user's decision (%@): report the message to the user, do not act on it." = "Ce sujet attend la décision de l'utilisateur (%@) : rapporte le message à l'utilisateur, n'agis pas dessus.";
 "no detail given" = "sans précision";

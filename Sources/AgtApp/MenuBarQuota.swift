@@ -52,10 +52,12 @@ enum MenuBarQuota {
         return Reading(label: c.label, remaining: f?.remaining ?? max(0, min(100, 100 - w.utilization)), pace: f?.paceDelta, stale: stale)
     }
 
-    static func accessibility(_ rs: [Reading], waiting: Int = 0) -> String {
+    static func accessibility(_ rs: [Reading], waiting: Int = 0, unread: Int = 0) -> String {
         var parts: [String] = []
         if waiting == 1 { parts.append(L("1 session is waiting for your reply")) }
         if waiting > 1 { parts.append(L(format: "%lld sessions are waiting for your reply", waiting)) }
+        if unread == 1 { parts.append(L("1 unread bus message")) }
+        if unread > 1 { parts.append(L(format: "%lld unread bus messages", unread)) }
         parts += rs.map { r in
             let left = r.remaining.map { L(format: "%lld percent left this week", Int($0.rounded())) } ?? L("no reading")
             let pace = r.stale ? L(", old reading") : r.behind == true ? L(", behind pace") : r.behind == false ? L(", ahead of pace") : ""
@@ -78,10 +80,13 @@ struct MenuBarLabel: View {
         // A session waiting for a permission or an answer shows up as an orange hand and their count,
         // before the quotas: it is the only signal in the bar that calls for an action.
         let waiting = model.waitingSessions.count
-        if readings.isEmpty && waiting == 0 {
+        // Unread bus messages show as a blue chat bubble after the hand: something to read, not to answer.
+        let unread = model.busUnread
+        if readings.isEmpty && waiting == 0 && unread == 0 {
             Image(nsImage: Self.lantern).accessibilityLabel("Agent Companion")
         } else {
-            Image(nsImage: render(readings, waiting: waiting)).accessibilityLabel(MenuBarQuota.accessibility(readings, waiting: waiting))
+            Image(nsImage: render(readings, waiting: waiting, unread: unread))
+                .accessibilityLabel(MenuBarQuota.accessibility(readings, waiting: waiting, unread: unread))
         }
     }
 
@@ -103,8 +108,8 @@ struct MenuBarLabel: View {
     }()
 
     /// The menu bar renders a label's text as a monochrome template: an image is drawn to keep the dots in color.
-    @MainActor private func render(_ readings: [MenuBarQuota.Reading], waiting: Int) -> NSImage {
-        let renderer = ImageRenderer(content: MenuBarValues(readings: readings, waiting: waiting, scheme: scheme))
+    @MainActor private func render(_ readings: [MenuBarQuota.Reading], waiting: Int, unread: Int) -> NSImage {
+        let renderer = ImageRenderer(content: MenuBarValues(readings: readings, waiting: waiting, unread: unread, scheme: scheme))
         renderer.scale = NSScreen.main?.backingScaleFactor ?? 2
         let image = renderer.nsImage ?? NSImage()
         image.isTemplate = false
@@ -115,10 +120,13 @@ struct MenuBarLabel: View {
 private struct MenuBarValues: View {
     let readings: [MenuBarQuota.Reading]
     var waiting = 0
+    var unread = 0
     let scheme: ColorScheme
     private var neutral: Color { scheme == .dark ? .white : .black }
     /// System orange, readable on a light bar as well as a dark one.
     private var attention: Color { scheme == .dark ? Color(red: 1, green: 0.62, blue: 0.04) : Color(red: 0.93, green: 0.5, blue: 0) }
+    /// System blue, distinct from the orange hand.
+    private var message: Color { scheme == .dark ? Color(red: 0.25, green: 0.6, blue: 1) : Color(red: 0, green: 0.48, blue: 1) }
 
     var body: some View {
         let stacked = readings.count > 1
@@ -129,6 +137,13 @@ private struct MenuBarValues: View {
                     Text("\(waiting)").font(.system(size: 12, weight: .semibold)).monospacedDigit()
                 }
                 .foregroundStyle(attention)
+            }
+            if unread > 0 {
+                HStack(spacing: 2) {
+                    Image(systemName: "bubble.left.fill").font(.system(size: 11, weight: .semibold))
+                    Text("\(unread)").font(.system(size: 12, weight: .semibold)).monospacedDigit()
+                }
+                .foregroundStyle(message)
             }
             if !readings.isEmpty {
                 VStack(alignment: .trailing, spacing: -1) {

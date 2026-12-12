@@ -53,7 +53,7 @@ public enum BusElection {
     /// taken over on 2026-11-28: an OCR request went to the dark mode session). Asleep rivals only compete on a
     /// channel: a sleeping session is not handed a topic it never asked for.
     public static func election(_ rivals: [Rival], scope: String?, text: String) -> (session: String, reason: Reason)? {
-        let words = self.words(text)
+        let words = self.words(text).subtracting(stopwords)
         let ranked = rivals.compactMap { r -> (Rival, Int, [String], String?)? in
             guard let scopes = r.scopes, BusDelivery.inScope(scope, scopes) else { return nil }
             let channel = r.channels.first { $0 == scope } ?? r.channels.first { !channelWords($0).isDisjoint(with: words) }
@@ -75,8 +75,9 @@ public enum BusElection {
         return broad ? nil : (best.0.session, .scopeOnly)
     }
 
-    /// Grammar words of four letters or more, French and English, folded like `words`: they say nothing of a topic,
-    /// and one shared "pour" outweighed "PMTiles" when telling two parts of a thread apart (`BusDelivery.topicRoute`).
+    /// Grammar words of four letters or more, French and English, folded like `words`: they say nothing of a topic.
+    /// One shared "pour" outweighed "PMTiles" when telling two parts of a thread apart (`BusDelivery.topicRoute`), and
+    /// decided an election on 2026-12-12 ("insourcia, pour" against "insourcia"), so neither counts them.
     static let stopwords: Set<String> = [
         "pour", "dans", "avec", "sans", "sous", "mais", "donc", "comme", "plus", "moins", "tout", "tous", "toute", "toutes",
         "cette", "elle", "elles", "nous", "vous", "leur", "leurs", "sont", "etait", "etre", "fait", "faire", "peut", "alors",

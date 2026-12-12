@@ -19,6 +19,16 @@ public enum BusThreads {
         return citation.matches(in: head as String, range: NSRange(location: 0, length: head.length)).map { head.substring(with: $0.range(at: 1)) }
     }
 
+    /// The one tag a text cites anywhere, when it cites exactly one (`Réponse de Victor au fil #21780b38 : …`). A text
+    /// citing several is a discussion of threads, not a reply to one, so it names nobody (incident of 2026-11-29 above).
+    /// Seen on 2026-12-12: a peer agent answered thread #21780b38 by opening a new thread that cited it mid-sentence;
+    /// with no opening citation, the word vote gave it to another session sharing "cold email" in its title.
+    public static func soleCitation(_ text: String) -> String? {
+        let full = text as NSString
+        let tags = Set(citation.matches(in: text, range: NSRange(location: 0, length: full.length)).map { full.substring(with: $0.range(at: 1)).lowercased() })
+        return tags.count == 1 ? tags.first : nil
+    }
+
     /// Thread of a session on this machine writing to a peer it holds no thread with: its own
     /// tag followed by the peer's name, in letters and digits (a thread name is also a file name
     /// for the scripts). The tag alone is already the thread of its broadcasts to everyone.

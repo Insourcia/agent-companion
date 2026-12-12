@@ -104,10 +104,14 @@ public enum BusDelivery {
         return out
     }
 
-    /// Gives a thread to `session` by hand: it follows the thread from now on, and the messages not yet delivered to
-    /// the previous holder move to it. Returns the number of messages moved.
+    /// Gives a thread to `session` by hand: it follows the thread from now on. The messages waiting in another
+    /// session's queue move to it, and the addressed messages it never received since this Mac last wrote in the thread
+    /// are copied to its queue, under `why`. Before that copy, a thread given after its holder had read the question
+    /// reached its new session without the question (2026-12-12, #c2fc628a). Returns the number of messages moved or
+    /// copied.
     @discardableResult
-    public static func hand(_ db: Database, bus: String, thread: String, to session: String, now: Int64 = nowMs()) throws -> Int {
+    public static func hand(_ db: Database, bus: String, identity: String, thread: String, to session: String,
+                            why: String? = nil, now: Int64 = nowMs()) throws -> Int {
         try db.execute(sql: "INSERT OR IGNORE INTO bus_threads(bus_id, thread) VALUES(?, ?)", arguments: [bus, thread])
         try db.execute(sql: "UPDATE bus_threads SET claimed_by=?, handed_at=? WHERE bus_id=? AND thread=?",
                        arguments: [session, now, bus, thread])
@@ -120,7 +124,68 @@ public enum BusDelivery {
         // Copies left behind (already in the new holder's queue): delivered nowhere else.
         try db.execute(sql: "DELETE FROM room_inbox WHERE room_id=? AND source='bus' AND delivered_at IS NULL AND session_id<>?",
                        arguments: [room, session])
-        return moved
+        var copied = 0
+        for m in try unanswered(db, bus: bus, identity: identity, thread: thread) {
+            let ref = "\(bus)/\(m["stream"] as String)/\(m["seq"] as Int64)"
+            guard try Bool.fetchOne(db, sql: "SELECT 1 FROM room_inbox WHERE session_id=? AND ref=?", arguments: [session, ref]) != true
+            else { continue }
+            _ = try RoomInbox.post(db, room: room, session: session, author: name(of: m["sender"] ?? ""), text: m["text"] ?? "",
+                                   now: m["ts"] ?? now, source: "bus", ref: ref,
+                                   route: why ?? L("thread handed to you; this message had already reached another session."))
+            copied += 1
+        }
+        return moved + copied
+    }
+
+    /// Addressed messages of a thread that came after this Mac last wrote in it, oldest first: the ones still waiting
+    /// for an answer.
+    static func unanswered(_ db: Database, bus: String, identity: String, thread: String) throws -> [Row] {
+        let rows = try Row.fetchAll(db, sql: """
+            SELECT stream, seq, sender, recipient, ts, text FROM bus_messages WHERE bus_id=? AND thread=? ORDER BY ts, seq
+            """, arguments: [bus, thread])
+        let start = (rows.lastIndex { name(of: $0["sender"] ?? "") == identity }).map { $0 + 1 } ?? 0
+        return rows[start...].filter { ($0["recipient"] as String?) == identity }
+    }
+
+    /// A thread whose holder was chosen before a citation inside a message named a session (`namedSession`), and the
+    /// session its opening message cites. Seen on 2026-12-12: a peer agent answered thread #21780b38 from a new thread,
+    /// #c2fc628a, citing it mid-sentence, and the word vote gave it to another session.
+    public struct CitedHandover: Equatable, Sendable {
+        public var thread: String
+        public var from: String
+        public var to: String
+        public var why: String
+    }
+
+    /// Threads to give to the session their opening message cites: what the routing would decide now (`follows`), for
+    /// threads routed before. Only while the opening message is within the delivery `window`, and only when the holder
+    /// was chosen by the routing (not handed), nobody on this Mac wrote in the thread, and the holder wrote nothing to
+    /// its author since: a session that answered keeps the conversation, rather than a second one answering again.
+    public static func citedHandovers(_ db: Database, bus: String, identity: String, now: Int64 = nowMs()) throws -> [CitedHandover] {
+        var out: [CitedHandover] = []
+        for r in try Row.fetchAll(db, sql: """
+            SELECT t.thread, t.claimed_by FROM bus_threads t
+            WHERE t.bus_id=? AND t.claimed_by IS NOT NULL AND t.claimed_by<>'' AND t.handed_at IS NULL
+              AND EXISTS(SELECT 1 FROM bus_messages m WHERE m.bus_id=t.bus_id AND m.thread=t.thread AND m.ts>=?)
+            """, arguments: [bus, now - window]) {
+            let thread: String = r["thread"], holder: String = r["claimed_by"]
+            let msgs = try Row.fetchAll(db, sql: "SELECT sender, recipient, ts, text FROM bus_messages WHERE bus_id=? AND thread=? ORDER BY ts, seq",
+                                        arguments: [bus, thread])
+            guard !msgs.contains(where: { name(of: $0["sender"] ?? "") == identity }),
+                  let opening = msgs.first, (opening["recipient"] as String?) == identity,
+                  let at: Int64 = opening["ts"], at >= now - window,
+                  let cited = try namedSession(db, text: opening["text"] ?? ""), cited != holder else { continue }
+            // The holder may have answered the author from its own thread with them.
+            let author = name(of: opening["sender"] ?? "")
+            let answered = try String.fetchAll(db, sql: "SELECT sender FROM bus_messages WHERE bus_id=? AND recipient=? AND ts>=?",
+                                               arguments: [bus, author, at])
+                .contains { name(of: $0) == identity && tag(of: $0).map { holder.hasPrefix($0) } == true }
+            guard !answered else { continue }
+            out.append(CitedHandover(thread: thread, from: holder, to: cited, why: L(format:
+                "thread handed to you because its first message cites #%@. It had first gone to session %@, chosen before such a citation counted: that session may have read it already.",
+                String(cited.prefix(8)), try title(db, holder))))
+        }
+        return out
     }
 
     /// A session of the index, not deleted, that wrote within the delivery `window`: closed, it still owns its threads.
@@ -413,9 +478,12 @@ public enum BusDelivery {
         return .notMine
     }
 
-    /// Session of this Mac named at the opening of a message (`Re #xxxxxxxx`, `[fil xxxxxxxx]`, `BusThreads.openingCitations`).
+    /// Session of this Mac a message names: at its opening (`Re #xxxxxxxx`, `[fil xxxxxxxx]`, `BusThreads.openingCitations`),
+    /// otherwise by the one tag it cites (`BusThreads.soleCitation`).
     static func namedSession(_ db: Database, text: String) throws -> String? {
-        for tag in BusThreads.openingCitations(text) {
+        let opening = BusThreads.openingCitations(text)
+        // No anchor at the opening: a single citation further on still names the session it replies to.
+        for tag in opening.isEmpty ? BusThreads.soleCitation(text).map { [$0] } ?? [] : opening {
             if let id = try String.fetchOne(db, sql: """
                 SELECT id FROM sessions WHERE id LIKE ? || '%' ESCAPE '\\' AND deleted_at IS NULL ORDER BY last_message_at DESC LIMIT 1
                 """, arguments: [likeLiteral(tag)]) { return id }

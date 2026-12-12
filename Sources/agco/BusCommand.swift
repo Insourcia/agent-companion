@@ -340,7 +340,7 @@ struct BusHandCommand: ParsableCommand {
         let t = thread.hasPrefix("#") ? String(thread.dropFirst()) : thread
         let r = daemonCall("bus.hand", ["bus": .string(defaultBus(bus)), "thread": .string(t), "session": .string(session)])
         if opts.json { printJSON(r); return }
-        print(L(format: "Thread #%@ given to session %@ (%lld message(s) moved)", t, r["session"]?.stringValue ?? session,
+        print(L(format: "Thread #%@ given to session %@ (%lld unanswered message(s) put in its queue)", t, r["session"]?.stringValue ?? session,
                 Int64(r["moved"]?.intValue ?? 0)))
     }
 }

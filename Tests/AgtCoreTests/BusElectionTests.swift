@@ -120,7 +120,7 @@ struct BusElectionTests {
                                    now: now - 1000, source: "bus", ref: "\(bus)/S/2")
         }
         #expect(try q.read { try BusDelivery.candidates($0, bus: bus, identity: "alice", thread: "t1") }.first == "s1aaaaaa-0000")
-        let moved = try q.write { try BusDelivery.hand($0, bus: bus, thread: "t1", to: "s2bbbbbb-0000", now: now) }
+        let moved = try q.write { try BusDelivery.hand($0, bus: bus, identity: "alice", thread: "t1", to: "s2bbbbbb-0000", now: now) }
         #expect(moved == 1)
         #expect(try q.read { try BusDelivery.candidates($0, bus: bus, identity: "alice", thread: "t1") }.first == "s2bbbbbb-0000")
         #expect(try q.read { try RoomInbox.pending($0, session: "s2bbbbbb-0000") }.map(\.text) == ["réponse"])

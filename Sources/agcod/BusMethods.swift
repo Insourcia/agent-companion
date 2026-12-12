@@ -287,8 +287,8 @@ extension Services {
                   let raw = p?["session"]?.stringValue else { throw AgtError.invalid(L("bus, thread and session expected")) }
             let c = try svc.config(name)
             let sid = try d.resolveSession(raw)
-            let moved = try d.db.write { try BusDelivery.hand($0, bus: c.name, thread: thread, to: sid) }
-            AgtLog.shared.info("space: thread #\(thread) handed to \(sid.prefix(8)), \(moved) undelivered message(s) moved, the others reach it on its next turn")
+            let moved = try d.db.write { try BusDelivery.hand($0, bus: c.name, identity: c.identity, thread: thread, to: sid) }
+            AgtLog.shared.info("space: thread #\(thread) handed to \(sid.prefix(8)), \(moved) message(s) still unanswered put in its queue")
             d.server.notifyChanged(["bus_threads", "room_inbox"])
             return ["ok": true, "session": .string(sid), "moved": .int(Int64(moved))]
         }

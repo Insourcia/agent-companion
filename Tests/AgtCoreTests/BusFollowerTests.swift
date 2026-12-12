@@ -109,7 +109,7 @@ struct BusFollowerTests {
                 "the session that wrote last comes before a mere claim")
         // The handed session is deleted: the thread goes back to the sessions that wrote in it.
         try q.write { db in
-            _ = try BusDelivery.hand(db, bus: bus, thread: "t1", to: dns, now: now)
+            _ = try BusDelivery.hand(db, bus: bus, identity: "alice", thread: "t1", to: dns, now: now)
             try db.execute(sql: "UPDATE sessions SET deleted_at=1 WHERE id=?", arguments: [dns])
             try db.execute(sql: "DELETE FROM live_processes WHERE session_id=?", arguments: [dns])
         }

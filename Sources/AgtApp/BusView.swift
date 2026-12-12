@@ -406,7 +406,7 @@ struct BusThreadDetail: View {
                         }
                     }
                 }
-                .help("This session follows the thread from now on and receives its messages not yet delivered.")
+                .help("This session follows the thread from now on and receives its messages still waiting for an answer.")
                 .disabled(!model.daemonConnected)
                 .fixedSize()
                 Button("Go to session") { model.busGo(bus: thread.bus, thread: thread.thread) }

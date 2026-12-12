@@ -25,10 +25,32 @@ extension Services {
     static let busWakesPerPass = 3
 
     static func runBusWakeups(_ d: Daemon) {
+        handCitedThreads(d)
         guard let due = try? d.db.read({ try BusDelivery.wakeups($0, now: nowMs()) }) else { return }
         for w in due.filter({ busWoken[$0.session] != $0.newest }).prefix(busWakesPerPass) {
             busWoken[w.session] = w.newest
             wakeForBus(w)
+        }
+    }
+
+    /// Threads routed before a citation inside a message counted, given to the session they cite
+    /// (`BusDelivery.citedHandovers`). A read at every pass, a write only when a thread moves: a handed thread is never
+    /// considered again, and the peer buses, configured a moment after a restart, are covered at the next pass. Run
+    /// before the wakeups, so that a closed session handed a thread is reopened in the same pass.
+    static func handCitedThreads(_ d: Daemon) {
+        guard let svc = bus else { return }
+        for c in svc.activeConfigs() where c.isTeamChannel {
+            guard let due = try? d.db.read({ try BusDelivery.citedHandovers($0, bus: c.name, identity: c.identity) }), !due.isEmpty
+            else { continue }
+            for h in due {
+                do {
+                    let n = try d.db.write { try BusDelivery.hand($0, bus: c.name, identity: c.identity, thread: h.thread, to: h.to, why: h.why) }
+                    AgtLog.shared.info("space: thread #\(h.thread) handed to \(h.to.prefix(8)), the session its first message cites (it had gone to \(h.from.prefix(8))), \(n) message(s) put in its queue")
+                } catch {
+                    AgtLog.shared.info("space: thread #\(h.thread) could not be handed to \(h.to.prefix(8)): \(error)")
+                }
+            }
+            d.server.notifyChanged(["bus_threads", "room_inbox"])
         }
     }
 
