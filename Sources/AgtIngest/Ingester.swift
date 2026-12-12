@@ -169,11 +169,26 @@ public final class Ingester: @unchecked Sendable {
                 return enabledIDs.contains(pid) && !present.contains(path) ? (r["id"], path) : nil
             }
         }
-        for (id, path) in gone where !FileManager.default.fileExists(atPath: path) {
-            try markDisappeared(copyID: id)
-            c.disappeared += 1
+        for (id, path) in gone {
+            if !FileManager.default.fileExists(atPath: path) {
+                try markDisappeared(copyID: id)
+                c.disappeared += 1
+            } else if source.describe(path: path, configDir: "") == nil {
+                // Indexed by an earlier version that took it for a copy (remote control snapshot): forgotten.
+                try forgetCopy(copyID: id)
+            }
         }
         return c
+    }
+
+    /// Removes a copy that is not one: its messages stay, attached to no copy.
+    func forgetCopy(copyID: Int64) throws {
+        try db.write { db in
+            let sid = try String.fetchOne(db, sql: "SELECT session_id FROM session_copies WHERE id=?", arguments: [copyID])
+            try db.execute(sql: "DELETE FROM session_copies WHERE id=?", arguments: [copyID])
+            if let sid { try Self.updateCopyStates(db, sessionID: sid) }
+        }
+        onChange?(["session_copies"])
     }
 
     func endBulk(truncate: Bool) throws {

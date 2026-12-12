@@ -163,6 +163,9 @@ extension Services {
         }
         s.register("sessions.open") { p in
             let id = try d.resolveSession(try ids(p)[0])
+            if let to = p?["profile"]?.stringValue {
+                return try resumeIn(d, session: id, profile: to, ask: p?["ask"]?.boolValue ?? false, localOK: p?["local_ok"]?.boolValue ?? false)
+            }
             let r = try lifecycle.open(id, ask: p?["ask"]?.boolValue ?? false, localOK: p?["local_ok"]?.boolValue ?? false)
             // "Aller à l'onglet": the finished turn is seen (hooks' "unread" state).
             if r.outcome.ran {
@@ -215,7 +218,11 @@ extension Services {
             guard let room = try d.db.read({ try Rooms.find($0, id: id) }) else { throw AgtError.notFound(L(format: "unknown room %@", id)) }
             let costs = try d.db.read { try roomCost($0, room) }
             let invites = try d.db.read { try RoomRemote.invites($0, room: room.id) }
-            return ["room": try JSONValue.from(room), "messages": try JSONValue.from(Rooms.thread(room)),
+            let copies = try d.db.read {
+                try String.fetchAll($0, sql: "SELECT transcript_path FROM session_copies WHERE session_id=? AND is_subagent=0",
+                                    arguments: [room.animatorSessionID])
+            }
+            return ["room": try JSONValue.from(room), "messages": try JSONValue.from(Rooms.thread(room, indexed: copies)),
                     "cost_usd": .object(costs.mapValues { .double($0) }), "invitations": .array(invites.map(inviteJSON))]
         }
         s.register("sessions.forget") { p in
@@ -226,6 +233,9 @@ extension Services {
         }
         s.register("sessions.wake") { p in
             let id = try d.resolveSession(try ids(p)[0])
+            if let to = p?["profile"]?.stringValue {
+                return try resumeIn(d, session: id, profile: to, ask: p?["ask"]?.boolValue ?? false, localOK: p?["local_ok"]?.boolValue ?? false)
+            }
             let r = try lifecycle.wake(id, ask: p?["ask"]?.boolValue ?? false, localOK: p?["local_ok"]?.boolValue ?? false)
             var o = outcome(r.outcome); o["action"] = .string(r.action); o["session"] = .string(id)
             if let c = r.command { o["command"] = .string(c) }

@@ -57,13 +57,14 @@ struct ListRow: Identifiable, Hashable {
 /// An action on a session sent to the daemon and not answered yet: shown on its row and in its detail, and the
 /// same action is not sent twice.
 enum SessionBusy: Equatable {
-    case sleeping, waking, moving(String)
+    case sleeping, waking, moving(String), resuming(String)
 
     var label: String {
         switch self {
         case .sleeping: L("Putting to sleep…")
         case .waking: L("Waking up…")
         case .moving(let to): L(format: "Moving to %@…", to)
+        case .resuming(let to): L(format: "Resuming in %@…", to)
         }
     }
 }
@@ -576,6 +577,22 @@ final class AppModel: ObservableObject {
                 } else if let r = await self.act("sessions.move", ["id": .string(id), "to": .string(profile.configDir)]) {
                     self.undo = UndoBanner(text: Self.moveLabel(r["action"]?.stringValue ?? "copie", profile.displayLabel), sessions: [])
                 }
+            }
+        }
+    }
+
+    /// Resumes a session in the chosen profile: the daemon brings that profile's copy up to date first, and moves a
+    /// session running elsewhere (`sessions.open` with `profile`).
+    func resume(_ s: SessionSummary, in profile: ProfileRow) {
+        let busy: SessionBusy = s.state.isLive ? .moving(profile.displayLabel) : .resuming(profile.displayLabel)
+        whileBusy([s.id], busy) { ids in
+            for id in ids {
+                guard let r = await self.act(s.state == .asleep ? "sessions.wake" : "sessions.open",
+                                             ["id": .string(id), "ask": true, "profile": .string(profile.configDir)]) else { continue }
+                let to = r["to"]?.stringValue ?? profile.displayLabel
+                var text = r["action"]?.stringValue == "focus" ? L(format: "Already running in %@", to) : L(format: "Resumed in %@", to)
+                if let copy = r["copy_action"]?.stringValue, copy != "identique" { text += " · " + Self.moveLabel(copy, to) }
+                self.undo = UndoBanner(text: text, sessions: [])
             }
         }
     }

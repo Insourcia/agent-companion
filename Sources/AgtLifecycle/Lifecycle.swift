@@ -50,8 +50,10 @@ public final class Lifecycle: @unchecked Sendable {
         public var resumeCommand: String { Queries.resumeCommand(sessionID: id, configDir: configDir, cwd: cwd) }
     }
 
-    /// Session to act on: profile of the live process if there is one, otherwise the longest primary copy.
-    public func target(_ id: String) throws -> Target {
+    /// Session to act on: profile of the live process if there is one, otherwise `Queries.resumeProfile` (where it
+    /// was put to sleep, else its most complete copy). `configDir` forces a profile: its copy, indexed or found on
+    /// disk (a copy just made by `Transfer.move` is not indexed yet).
+    public func target(_ id: String, configDir forced: String? = nil) throws -> Target {
         let liveProfile = live.live(sessionID: id)?.profileID
         return try db.read { db in
             guard let s = try Row.fetchOne(db, sql: "SELECT * FROM sessions WHERE id=? AND deleted_at IS NULL", arguments: [id]) else {
@@ -60,25 +62,46 @@ public final class Lifecycle: @unchecked Sendable {
             let copies = try Row.fetchAll(db, sql: """
                 SELECT c.transcript_path, c.size, c.state, p.id AS pid, p.config_dir, p.label FROM session_copies c
                 JOIN profiles p ON p.id=c.profile_id
-                WHERE c.session_id=? AND c.is_subagent=0 ORDER BY (c.state IS 'gone'), c.size DESC
+                WHERE c.session_id=? AND c.is_subagent=0
+                ORDER BY (c.state IS 'gone'), c.uuid_count DESC, coalesce(c.last_ingested_at, 0) DESC, c.id
                 """, arguments: [id])
-            let chosen = copies.first { liveProfile != nil && ($0["pid"] as Int64) == liveProfile } ?? copies.first
-            var profileID: Int64, configDir: String, label: String?
-            if let chosen {
-                profileID = chosen["pid"]; configDir = chosen["config_dir"]; label = chosen["label"]
-            } else if let lp = liveProfile, let p = try Row.fetchOne(db, sql: "SELECT * FROM profiles WHERE id=?", arguments: [lp]) {
-                profileID = lp; configDir = p["config_dir"]; label = p["label"]
-            } else {
-                throw AgtError.refused(L(format: "session %@ has no known transcript", id))
-            }
-            let path: String? = chosen.flatMap { ($0["state"] as String?) == "gone" ? nil : $0["transcript_path"] }
             let summary = try Queries.summary(db, id: id)
             let cwd: String? = s["cwd"] ?? summary?.project
-            return Target(id: id, cwd: cwd, profileID: profileID, configDir: configDir,
-                          profileLabel: label ?? (configDir as NSString).lastPathComponent.trimmingCharacters(in: CharacterSet(charactersIn: ".")),
-                          transcript: path, title: summary?.title ?? id, lastMessageAt: s["last_message_at"],
-                          pinned: (s["pinned"] as Int64? ?? 0) != 0)
+            func make(_ pid: Int64, _ dir: String, _ label: String?, _ path: String?) -> Target {
+                Target(id: id, cwd: cwd, profileID: pid, configDir: dir, profileLabel: ResumeProfile.label(label, configDir: dir),
+                       transcript: path, title: summary?.title ?? id, lastMessageAt: s["last_message_at"],
+                       pinned: (s["pinned"] as Int64? ?? 0) != 0)
+            }
+            if let forced {
+                guard let p = try Row.fetchOne(db, sql: "SELECT id, config_dir, label FROM profiles WHERE config_dir=?", arguments: [forced]) else {
+                    throw AgtError.notFound(L(format: "unknown profile %@", forced))
+                }
+                let indexed = copies.first { ($0["pid"] as Int64) == (p["id"] as Int64) && ($0["state"] as String?) != "gone" }
+                let path: String? = indexed?["transcript_path"] ?? Self.transcriptOnDisk(id, configDir: forced)
+                return make(p["id"], forced, p["label"], path)
+            }
+            let preferred = try liveProfile ?? Queries.resumeProfile(db, sessionID: id)?.profileID
+            let chosen = copies.first { preferred != nil && ($0["pid"] as Int64) == preferred && ($0["state"] as String?) != "gone" } ?? copies.first
+            if let chosen {
+                let path: String? = (chosen["state"] as String?) == "gone" ? nil : chosen["transcript_path"]
+                return make(chosen["pid"], chosen["config_dir"], chosen["label"], path)
+            }
+            if let lp = liveProfile, let p = try Row.fetchOne(db, sql: "SELECT * FROM profiles WHERE id=?", arguments: [lp]) {
+                return make(lp, p["config_dir"], p["label"], nil)
+            }
+            throw AgtError.refused(L(format: "session %@ has no known transcript", id))
         }
+    }
+
+    /// `<configDir>/projects/<folder>/<id>.jsonl`, the folder being encoded by Claude Code: searched, not re-encoded.
+    static func transcriptOnDisk(_ id: String, configDir: String) -> String? {
+        let projects = (configDir as NSString).appendingPathComponent("projects")
+        let fm = FileManager.default
+        for dir in (try? fm.contentsOfDirectory(atPath: projects)) ?? [] {
+            let p = (projects as NSString).appendingPathComponent("\(dir)/\(id).jsonl")
+            if fm.fileExists(atPath: p) { return p }
+        }
+        return nil
     }
 
     // MARK: AppleScript, or handing off to the client
@@ -144,7 +167,9 @@ public final class Lifecycle: @unchecked Sendable {
         public var outcome: ScriptOutcome
     }
 
-    public func open(_ id: String, ask: Bool = false, localOK: Bool = false) throws -> OpenResult {
+    /// `configDir`: profile to resume in, instead of the stored command of the asleep state or the default rule.
+    /// Ignored for a running session (it is focused where it runs).
+    public func open(_ id: String, configDir: String? = nil, ask: Bool = false, localOK: Bool = false) throws -> OpenResult {
         _ = live.refreshNow()
         if let l = live.live(sessionID: id) {
             guard let tty = l.tty else { throw AgtError.refused(L(format: "live session (pid %@) without a terminal", "\(l.entry.pid)")) }
@@ -155,10 +180,14 @@ public final class Lifecycle: @unchecked Sendable {
             }
             throw AgtError.refused(L(format: "live session (pid %@, %@) outside %@", "\(l.entry.pid)", tty, kinds.map(\.name).joined(separator: L(" and "))))
         }
-        let t = try target(id)
-        let cmd = try db.read { db in
-            try String.fetchOne(db, sql: "SELECT resume_command FROM sleep_states WHERE session_id=?", arguments: [id])
-        } ?? t.resumeCommand
+        let t = try target(id, configDir: configDir)
+        let sleep = try db.read { db in try Row.fetchOne(db, sql: "SELECT resume_command, cwd FROM sleep_states WHERE session_id=?", arguments: [id]) }
+        let cmd: String
+        if configDir != nil {
+            cmd = Queries.resumeCommand(sessionID: id, configDir: t.configDir, cwd: sleep?["cwd"] ?? t.cwd)
+        } else {
+            cmd = sleep?["resume_command"] ?? t.resumeCommand
+        }
         try checkResumable(t)
         guard opening.begin(id) else {
             throw AgtError.refused(L("this session is already being opened: it is on its way to a tab"))
@@ -212,9 +241,9 @@ public final class Lifecycle: @unchecked Sendable {
     }
 
     /// `wake`: `open` on the stored command, then removal of the sleeping state.
-    public func wake(_ id: String, ask: Bool = false, localOK: Bool = false) throws -> OpenResult {
+    public func wake(_ id: String, configDir: String? = nil, ask: Bool = false, localOK: Bool = false) throws -> OpenResult {
         let asleep = try db.read { db in try Bool.fetchOne(db, sql: "SELECT 1 FROM sleep_states WHERE session_id=?", arguments: [id]) } ?? false
-        let r = try open(id, ask: ask, localOK: localOK)
+        let r = try open(id, configDir: configDir, ask: ask, localOK: localOK)
         if asleep || r.action == "nouvel_onglet" { clearSleep([id]) }
         return r
     }

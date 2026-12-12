@@ -122,6 +122,11 @@ public struct ClaudeCodeSource: AgentSource {
             return TranscriptFile(path: path, size: 0, sessionID: sid, subagentID: String(stem.dropFirst(6)))
         }
         guard isUUID(stem) else { return nil }
+        // Any other file inside a session folder is not a copy of the session in this profile: remote control keeps
+        // a snapshot in `<session>/remote-control/<session>.jsonl` (seen on 2026-12-12), which showed as a second
+        // copy in the same profile.
+        let inProjects = comps.lastIndex(of: "projects").map { comps[($0 + 1)..<(comps.count - 1)] } ?? comps.dropLast()[...]
+        if inProjects.contains(where: isUUID) { return nil }
         return TranscriptFile(path: path, size: 0, sessionID: stem, subagentID: nil)
     }
 

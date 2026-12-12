@@ -253,20 +253,24 @@ public enum Rooms {
     }
 
     /// The facilitator's transcript: `<profile>/projects/<folder>/<id>.jsonl`, the folder being encoded by
-    /// Claude Code. We search for it rather than redoing the encoding.
-    public static func transcript(_ r: Room) -> String? {
+    /// Claude Code. We search for it rather than redoing the encoding. `indexed` adds the copies the index knows
+    /// in other profiles: a `claude` shell wrapper that picks the profile itself can ignore `CLAUDE_CONFIG_DIR`,
+    /// and the facilitator then writes in another profile than the room's (seen on 2026-12-11: empty thread).
+    /// The largest copy wins.
+    public static func transcript(_ r: Room, indexed: [String] = []) -> String? {
         let projects = (r.configDir as NSString).appendingPathComponent("projects")
         let fm = FileManager.default
+        var found = indexed.filter { ($0 as NSString).lastPathComponent == "\(r.animatorSessionID).jsonl" }
         for dir in (try? fm.contentsOfDirectory(atPath: projects)) ?? [] {
-            let p = (projects as NSString).appendingPathComponent("\(dir)/\(r.animatorSessionID).jsonl")
-            if fm.fileExists(atPath: p) { return p }
+            found.append((projects as NSString).appendingPathComponent("\(dir)/\(r.animatorSessionID).jsonl"))
         }
-        return nil
+        func size(_ p: String) -> Int? { (try? fm.attributesOfItem(atPath: p))?[.size] as? Int }
+        return found.compactMap { p in size(p).map { (p, $0) } }.max { $0.1 < $1.1 }?.0
     }
 
     /// The room's thread, in the order of the facilitator's transcript.
-    public static func thread(_ r: Room) -> [RoomMessage] {
-        guard let path = transcript(r), let raw = try? String(contentsOfFile: path, encoding: .utf8) else { return [] }
+    public static func thread(_ r: Room, indexed: [String] = []) -> [RoomMessage] {
+        guard let path = transcript(r, indexed: indexed), let raw = try? String(contentsOfFile: path, encoding: .utf8) else { return [] }
         return thread(jsonl: raw, room: r)
     }
 

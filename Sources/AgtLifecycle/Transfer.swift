@@ -28,7 +28,7 @@ public final class Transfer: @unchecked Sendable {
         }
     }
 
-    func profile(_ ref: String) throws -> ProfileRow {
+    public func profile(_ ref: String) throws -> ProfileRow {
         let all = try lifecycle.db.read { db in try ProfileRow.fetchAll(db) }
         let expanded = normalizeCwd((ref as NSString).expandingTildeInPath)
         if let p = all.first(where: { "\($0.id)" == ref || $0.configDir == expanded || $0.label == ref || $0.displayLabel == ref

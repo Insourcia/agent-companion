@@ -56,10 +56,13 @@ struct OpenCommand: ParsableCommand {
     static let configuration = CommandConfiguration(commandName: "open",
         abstract: L("Focus the tab of a live session, otherwise resume it in a new iTerm tab."))
     @OptionGroup var ref: SessionRef
+    @Option(name: .long, help: ArgumentHelp(L("Profile to resume in (claude-1, ~/.claude-2…): its copy is brought up to date first; a session running elsewhere is moved."))) var profile: String?
     @OptionGroup var opts: JSONOption
 
     func run() throws {
-        let r = daemonCall("sessions.open", ["id": .string(resolveForAction(ref)), "local_ok": true])
+        var p: [String: JSONValue] = ["id": .string(resolveForAction(ref)), "local_ok": true]
+        if let profile { p["profile"] = .string(profile) }
+        let r = daemonCall("sessions.open", .object(p))
         runHandoffs(r)
         if opts.json { printJSON(r); return }
         print(r["action"]?.stringValue == "focus" ? L("tab brought to front") : L(format: "resumed in a new tab: %@", r["command"]?.stringValue ?? ""))
@@ -103,6 +106,7 @@ struct WakeCommand: ParsableCommand {
     @OptionGroup var ref: SessionRef
     @Flag(name: .long, help: ArgumentHelp(L("Forget the asleep state without resuming the session."))) var forget = false
     @Flag(name: .long, help: ArgumentHelp(L("Resume in this terminal rather than in a new tab (command typed by the app when putting to sleep)."))) var here = false
+    @Option(name: .long, help: ArgumentHelp(L("Profile to resume in (claude-1, ~/.claude-2…): its copy is brought up to date first; a session running elsewhere is moved."))) var profile: String?
     @OptionGroup var opts: JSONOption
 
     func run() throws {
@@ -113,7 +117,9 @@ struct WakeCommand: ParsableCommand {
             print(r["forgotten"]?.boolValue == true ? L("asleep state forgotten; agco open can resume it") : L("this session was not asleep"))
             return
         }
-        let r = daemonCall("sessions.wake", ["id": .string(resolveForAction(ref)), "local_ok": true])
+        var p: [String: JSONValue] = ["id": .string(resolveForAction(ref)), "local_ok": true]
+        if let profile { p["profile"] = .string(profile) }
+        let r = daemonCall("sessions.wake", .object(p))
         runHandoffs(r)
         if opts.json { printJSON(r); return }
         print(r["action"]?.stringValue == "focus" ? L("already awake: tab brought to front") : L(format: "woken up: %@", r["command"]?.stringValue ?? ""))

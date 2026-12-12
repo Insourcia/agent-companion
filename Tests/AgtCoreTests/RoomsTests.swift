@@ -167,6 +167,27 @@ struct RoomsTests {
         #expect(Rooms.shellWords(#"agco ask ab "un \"mot\"" 'deux mots' x\ y"#) == ["agco", "ask", "ab", #"un "mot""#, "deux mots", "x y"])
     }
 
+    @Test func theTranscriptIsFoundInAnotherProfileWhenTheHostRanThere() throws {
+        let fm = FileManager.default
+        let tmp = fm.temporaryDirectory.appendingPathComponent("rooms-profile-\(UUID().uuidString)")
+        defer { try? fm.trashItem(at: tmp, resultingItemURL: nil) }
+        let roomDir = tmp.appendingPathComponent("c2/projects/-tmp"), otherDir = tmp.appendingPathComponent("c1/projects/-tmp")
+        try fm.createDirectory(at: roomDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: otherDir, withIntermediateDirectories: true)
+        var r = room
+        r.configDir = tmp.appendingPathComponent("c2").path
+        // The host was started by a wrapper that picked another profile: nothing under the room's profile.
+        let other = otherDir.appendingPathComponent("\(r.animatorSessionID).jsonl").path
+        try "{}\n{}\n".write(toFile: other, atomically: true, encoding: .utf8)
+        #expect(Rooms.transcript(r) == nil)
+        #expect(Rooms.transcript(r, indexed: [other, otherDir.appendingPathComponent("unrelated.jsonl").path]) == other)
+        // A copy under the room's profile too (session moved back): the largest one wins.
+        let own = roomDir.appendingPathComponent("\(r.animatorSessionID).jsonl").path
+        try "{}\n".write(toFile: own, atomically: true, encoding: .utf8)
+        #expect(Rooms.transcript(r, indexed: [other]) == other)
+        #expect(Rooms.transcript(r) == own)
+    }
+
     @Test func theAnimatorTakesThePermissionModeOfTheMessagingParticipants() throws {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("rooms-mode-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)

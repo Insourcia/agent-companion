@@ -4025,10 +4025,27 @@
 "Putting to sleep…" = "Mise en veille…";
 "Waking up…" = "Réveil…";
 "Moving to %@…" = "Déplacement vers %@…";
-"Move and resume in…" = "Déplacer et reprendre dans…";
 "not put to sleep" = "non endormie";
 
 /* Peer-to-peer node without the team */
 "the peer-to-peer node does not know this team yet: nothing can be sent until it is handed over again (retrying)" = "le nœud pair à pair ne connaît pas encore cette équipe : rien ne peut partir avant qu'elle lui soit transmise à nouveau (nouvel essai en cours)";
 "team not on the node" = "équipe absente du nœud";
 "Sending impossible for now: the peer-to-peer node does not know this team" = "Envoi impossible pour l'instant : le nœud pair à pair ne connaît pas cette équipe";
+
+/* Resume profile: shown next to the main action, choice of another profile */
+"Resuming in %@…" = "Reprise dans %@…";
+"Already running in %@" = "Tourne déjà dans %@";
+"Resumed in %@" = "Reprise dans %@";
+"Move and resume in" = "Déplacer et reprendre dans";
+"Resume in" = "Reprendre dans";
+"in %@" = "dans %@";
+"Choose the profile to resume in" = "Choisir le profil où reprendre";
+"Running in %@" = "Tourne dans %@";
+"Put to sleep in %@: resumes there" = "Endormie dans %@ : reprend là";
+"Resumes in %@: most complete copy" = "Reprend dans %@ : copie la plus complète";
+"copy up to date" = "copie à jour";
+"copy behind: updated first" = "copie en retard : mise à jour d'abord";
+"copies differ: merged first" = "copies différentes : fusionnées d'abord";
+"no copy: copied first" = "pas de copie : copiée d'abord";
+"week %lld %%" = "semaine %lld %%";
+"Profile to resume in (claude-1, ~/.claude-2…): its copy is brought up to date first; a session running elsewhere is moved." = "Profil où reprendre (claude-1, ~/.claude-2…) : sa copie est d'abord mise à jour ; une session qui tourne ailleurs y est déplacée.";

@@ -114,6 +114,34 @@ extension Services {
         return .object(out)
     }
 
+    /// Resumes a session in the chosen profile (`sessions.open` and `sessions.wake` with `profile`). Running: focused
+    /// if it already runs there, otherwise moved and resumed (`relocate`). Otherwise the profile's copy is first
+    /// brought up to date when it is missing or behind (`Transfer.move`: copy, catch-up or merge), then resumed there.
+    static func resumeIn(_ d: Daemon, session id: String, profile ref: String, ask: Bool, localOK: Bool) throws -> JSONValue {
+        let dest = try transfer.profile(ref)
+        _ = live.refreshNow()
+        if let l = live.live(sessionID: id), l.profileID != dest.id {
+            return try relocate(d, session: id, to: dest.configDir, localOK: localOK)
+        }
+        var copyAction: String?
+        if live.live(sessionID: id) == nil {
+            let state = try d.db.read { db in
+                try String.fetchOne(db, sql: """
+                    SELECT state FROM session_copies WHERE session_id=? AND profile_id=? AND is_subagent=0 AND state IS NOT 'gone'
+                    ORDER BY uuid_count DESC LIMIT 1
+                    """, arguments: [id, dest.id])
+            }
+            if state != "identical" { copyAction = try transfer.move(id, to: dest.configDir).action }
+        }
+        let r = try lifecycle.wake(id, configDir: dest.configDir, ask: ask, localOK: localOK)
+        AgtLog.shared.info("session \(id.prefix(8)) reprise dans \(dest.displayLabel)\(copyAction.map { " (\($0))" } ?? "")")
+        var o = outcome(r.outcome)
+        o["action"] = .string(r.action); o["session"] = .string(id); o["to"] = .string(dest.displayLabel)
+        if let c = r.command { o["command"] = .string(c) }
+        if let copyAction { o["copy_action"] = .string(copyAction) }
+        return .object(o)
+    }
+
     /// Wake-up at the reset. A running session is put to sleep first (it has nothing to do until then and frees
     /// its memory); if it cannot be (busy), the wake-up only notifies at the scheduled time.
     static func scheduleWake(_ d: Daemon, session id: String, resetsAt: Int64) -> JSONValue {

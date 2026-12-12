@@ -1,4 +1,5 @@
 import AgtCore
+import AgtQuota
 import GRDB
 import SwiftUI
 
@@ -88,7 +89,7 @@ struct SessionCard: View {
                 let s = model.session(sessionID) ?? d.summary
                 VStack(alignment: .leading, spacing: 18) {
                     header(s, d)
-                    SessionActionBar(session: s, destStates: dest.states)
+                    SessionActionBar(session: s, destStates: dest.states, detail: d)
                     LimitBanner(session: s)
                     if let t = d.tasks { tasksSection(t) }
                     JournalSection(sessionID: sessionID, detail: d, runs: analysis.runs, failure: analysis.failures["journal"])
@@ -267,6 +268,8 @@ struct SessionActionBar: View {
     @EnvironmentObject var model: AppModel
     let session: SessionSummary
     var destStates: [DestState] = []
+    /// Copies and default resume profile, for the profile menu next to the main action.
+    var detail: SessionDetail? = nil
 
     var body: some View {
         // All labels, then the primary button alone with its label, then all icons.
@@ -292,18 +295,21 @@ struct SessionActionBar: View {
             case .live, .inactive:
                 Button { model.open(s) } label: { ActionLabel(title: "Go to tab", symbol: "arrow.up.forward.app", compact: primaryCompact) }
                     .themedButton(primary: true).keyboardShortcut(.defaultAction)
+                profileMenu(s, compact: compact)
                 Button { model.sleep([s]) } label: { ActionLabel(title: "Sleep", symbol: "moon.zzz", compact: compact) }
                     .themedButton().disabled(s.pinned)
                 pinButton(s, compact: compact)
             case .asleep:
                 Button { model.wake([s]) } label: { ActionLabel(title: "Wake", symbol: "sunrise", compact: primaryCompact) }
                     .themedButton(primary: true).keyboardShortcut(.defaultAction)
+                profileMenu(s, compact: compact)
                 Button { model.copyResumeCommand(s) } label: { ActionLabel(title: "Copy command", symbol: "doc.on.doc", compact: compact) }
                     .themedButton()
                 pinButton(s, compact: compact)
             case .stopped:
                 Button { model.open(s) } label: { ActionLabel(title: "Use", symbol: "play", compact: primaryCompact) }
                     .themedButton(primary: true).keyboardShortcut(.defaultAction)
+                profileMenu(s, compact: compact)
                 Button { model.copyResumeCommand(s) } label: { ActionLabel(title: "Copy command", symbol: "doc.on.doc", compact: compact) }
                     .themedButton()
                 pinButton(s, compact: compact)
@@ -313,8 +319,9 @@ struct SessionActionBar: View {
             }
             RetrospectiveButton(sessionID: s.id, compact: compact)
             Menu {
-                if model.multiProfile && s.state != .archived && model.sessionBusy[s.id] == nil {
-                    Menu(s.state.isLive ? "Move and resume in…" : "Move to…") {
+                // A running session moves from the profile menu ("Move and resume in"); this one copies without resuming.
+                if model.multiProfile && !s.state.isLive && s.state != .archived && model.sessionBusy[s.id] == nil {
+                    Menu("Move to…") {
                         ForEach(model.enabledProfiles.filter { !s.profiles.contains($0.displayLabel) }, id: \.id) { p in
                             Button(p.displayLabel) { model.move([s], to: p) }
                         }
@@ -336,11 +343,82 @@ struct SessionActionBar: View {
         }
     }
 
+    @ViewBuilder
+    func profileMenu(_ s: SessionSummary, compact: Bool) -> some View {
+        if model.multiProfile, let d = detail, d.summary.id == s.id {
+            ResumeProfileMenu(session: s, detail: d, compact: compact)
+        }
+    }
+
     func pinButton(_ s: SessionSummary, compact: Bool) -> some View {
         Button { model.setPinned([s], !s.pinned) } label: {
             ActionLabel(title: s.pinned ? "Unpin" : "Pin", symbol: s.pinned ? "pin.slash" : "pin", compact: compact)
         }
         .themedButton()
+    }
+}
+
+/// Profile the session resumes in, next to the main action, and the choice of another one. A resume elsewhere first
+/// brings that profile's copy up to date; a running session is moved there (put to sleep, copied, resumed).
+struct ResumeProfileMenu: View {
+    @EnvironmentObject var model: AppModel
+    let session: SessionSummary
+    let detail: SessionDetail
+    var compact = false
+
+    var body: some View {
+        let s = session
+        let current = detail.resumeProfile
+        Menu {
+            if let c = current { Section(Self.reason(c)) {} }
+            Section(s.state.isLive ? L("Move and resume in") : L("Resume in")) {
+                ForEach(model.enabledProfiles.filter { !(s.state.isLive && $0.id == current?.profileID) }, id: \.id) { p in
+                    Button { model.resume(s, in: p) } label: {
+                        let title = itemTitle(p)
+                        if !s.state.isLive && p.id == current?.profileID { Label(title, systemImage: "checkmark") } else { Text(title) }
+                    }
+                }
+            }
+        } label: {
+            if let c = current {
+                ActionLabel(title: "in \(c.label)", symbol: "person.crop.circle", compact: compact)
+            } else {
+                ActionLabel(title: "Profile", symbol: "person.crop.circle", compact: compact)
+            }
+        }
+        .menuStyle(.borderedButton).fixedSize()
+        .help(current.map(Self.reason) ?? L("Choose the profile to resume in"))
+        .accessibilityLabel(current.map(Self.reason) ?? L("Choose the profile to resume in"))
+    }
+
+    static func reason(_ c: ResumeProfile) -> String {
+        switch c.reason {
+        case .running: L(format: "Running in %@", c.label)
+        case .asleep: L(format: "Put to sleep in %@: resumes there", c.label)
+        case .mostComplete: L(format: "Resumes in %@: most complete copy", c.label)
+        }
+    }
+
+    /// "claude-1 — copy up to date · 5 h 40 % · week 12 %"
+    func itemTitle(_ p: ProfileRow) -> String {
+        let copy = detail.copies.first { !$0.isSubagent && $0.state != "gone" && $0.configDir == p.configDir }
+        let state: String
+        switch copy?.state {
+        case "identical": state = L("copy up to date")
+        case "behind": state = L("copy behind: updated first")
+        case "diverged": state = L("copies differ: merged first")
+        default: state = L("no copy: copied first")
+        }
+        return ([p.displayLabel + " — " + state] + quota(p)).joined(separator: " · ")
+    }
+
+    func quota(_ p: ProfileRow) -> [String] {
+        guard let q = model.quotaCards.first(where: { $0.profileID == p.id }) else { return [] }
+        let now = Date()
+        var out: [String] = []
+        if let f = q.session(now: now) { out.append("5 h \(Int(f.used.rounded())) %") }
+        if let w = q.forecast("seven_day"), w.reset > now { out.append(L(format: "week %lld %%", Int(w.used.rounded()))) }
+        return out
     }
 }
 

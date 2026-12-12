@@ -203,6 +203,27 @@ public struct SessionDetail: Codable, Sendable {
     public var children: Int64?
     /// Native task list (`TaskCreate`, `TaskUpdate`, `TodoWrite`), rebuilt without a model.
     public var tasks: TaskListSummary? = nil
+    /// Profile a resume goes to by default, and why.
+    public var resumeProfile: ResumeProfile? = nil
+}
+
+/// Profile a session resumes in when none is chosen: the profile of its running process, else the one it was put
+/// to sleep in, else the profile of its most complete copy (on a tie, the copy written last: where it last ran).
+public struct ResumeProfile: Codable, Sendable, Hashable {
+    public enum Reason: String, Codable, Sendable { case running, asleep, mostComplete = "most_complete" }
+    public var profileID: Int64
+    public var configDir: String
+    public var label: String
+    public var reason: Reason
+
+    public init(profileID: Int64, configDir: String, label: String, reason: Reason) {
+        self.profileID = profileID; self.configDir = configDir; self.label = label; self.reason = reason
+    }
+
+    /// "claude-2" for `~/.claude-2`, or the profile's own label.
+    public static func label(_ label: String?, configDir: String) -> String {
+        label ?? (configDir as NSString).lastPathComponent.trimmingCharacters(in: CharacterSet(charactersIn: "."))
+    }
 }
 
 public struct SearchHit: Codable, Sendable, Hashable, Identifiable {
@@ -411,24 +432,42 @@ public enum Queries {
         }
         let tools = try Int.fetchOne(db, sql: "SELECT count(*) FROM tool_calls t JOIN messages m ON m.uuid=t.message_uuid WHERE m.session_id=? AND m.subagent_id IS NULL", arguments: [id]) ?? 0
         let sleep = try Row.fetchOne(db, sql: "SELECT resume_command, note FROM sleep_states WHERE session_id=?", arguments: [id])
+        let target = try resumeProfile(db, sessionID: id)
         var resume: String? = sleep?["resume_command"]
-        if resume == nil, s.state.isResumable, let c = copies.first(where: { !$0.isSubagent && $0.state != "gone" }) {
-            resume = resumeCommand(sessionID: id, configDir: c.configDir, cwd: s.cwd ?? s.project)
+        if resume == nil, s.state.isResumable, let t = target {
+            resume = resumeCommand(sessionID: id, configDir: t.configDir, cwd: s.cwd ?? s.project)
         }
         return SessionDetail(summary: s, copies: copies, subagents: subs, texts: texts, openPoints: points, files: files,
                              toolCallCount: tools, resumeCommand: resume, sleepNote: sleep?["note"], children: nil,
-                             tasks: try tasks(db, session: id))
+                             tasks: try tasks(db, session: id), resumeProfile: target)
     }
 
-    /// Resume command of a session, without loading its whole detail: the one from falling asleep, otherwise that of the
-    /// first copy still present (same rule as `detail`).
+    /// Resume command of a session, without loading its whole detail: the one from falling asleep, otherwise that of
+    /// `resumeProfile` (same rule as `detail`).
     public static func resumeCommand(_ db: Database, summary s: SessionSummary) throws -> String? {
         if let r = try String.fetchOne(db, sql: "SELECT resume_command FROM sleep_states WHERE session_id=?", arguments: [s.id]) { return r }
-        guard s.state.isResumable, let dir = try String.fetchOne(db, sql: """
-            SELECT pr.config_dir FROM session_copies c JOIN profiles pr ON pr.id=c.profile_id
-            WHERE c.session_id=? AND c.is_subagent=0 AND c.state IS NOT 'gone' ORDER BY c.uuid_count DESC LIMIT 1
-            """, arguments: [s.id]) else { return nil }
-        return resumeCommand(sessionID: s.id, configDir: dir, cwd: s.cwd ?? s.project)
+        guard s.state.isResumable, let t = try resumeProfile(db, sessionID: s.id) else { return nil }
+        return resumeCommand(sessionID: s.id, configDir: t.configDir, cwd: s.cwd ?? s.project)
+    }
+
+    /// See `ResumeProfile`. Nil when the session has no copy left and is neither running nor asleep.
+    public static func resumeProfile(_ db: Database, sessionID id: String) throws -> ResumeProfile? {
+        func profile(_ pid: Int64?, _ reason: ResumeProfile.Reason) throws -> ResumeProfile? {
+            guard let pid, let r = try Row.fetchOne(db, sql: "SELECT config_dir, label FROM profiles WHERE id=?", arguments: [pid]) else { return nil }
+            let dir: String = r["config_dir"]
+            return ResumeProfile(profileID: pid, configDir: dir, label: ResumeProfile.label(r["label"], configDir: dir), reason: reason)
+        }
+        let running = try Int64.fetchOne(db, sql: """
+            SELECT profile_id FROM live_processes WHERE session_id=? AND profile_id IS NOT NULL ORDER BY seen_at DESC LIMIT 1
+            """, arguments: [id])
+        if let p = try profile(running, .running) { return p }
+        let asleep = try Int64.fetchOne(db, sql: "SELECT profile_id FROM sleep_states WHERE session_id=?", arguments: [id])
+        if let p = try profile(asleep, .asleep) { return p }
+        let best = try Int64.fetchOne(db, sql: """
+            SELECT profile_id FROM session_copies WHERE session_id=? AND is_subagent=0 AND state IS NOT 'gone'
+            ORDER BY uuid_count DESC, coalesce(last_ingested_at, 0) DESC, id LIMIT 1
+            """, arguments: [id])
+        return try profile(best, .mostComplete)
     }
 
     /// Claude Code resume command (the daemon's agent source produces the same one).
