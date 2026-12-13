@@ -14,7 +14,7 @@ struct AgtCommand: ParsableCommand {
         commandName: "agco",
         abstract: L("Agent Companion — Claude Code sessions in the terminal."),
         version: AgtIdentity.version,
-        subcommands: [SessionsCommand.self, ShowCommand.self, SearchCommand.self, ResumeCommandCommand.self,
+        subcommands: [SessionsCommand.self, AnalyticsCommand.self, ShowCommand.self, SearchCommand.self, ResumeCommandCommand.self,
                       OpenCommand.self, SleepCommand.self, WakeCommand.self, KeepCommand.self, UnkeepCommand.self,
                       RestoreCommand.self, MoveCommand.self, DeleteCommand.self, MoveProjectCommand.self,
                       HibernateCommand.self, LeftoversCommand.self, RecapCommand.self, StallAlertCommand.self, ITermCommand.self, TerminalCommand.self, EditCommand.self, PointCommand.self, AnalyzeCommand.self,

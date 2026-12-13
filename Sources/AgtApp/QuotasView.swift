@@ -103,8 +103,6 @@ struct QuotasView: View {
     @AppStorage("quotas.profile") private var selectedRaw = 0
     @ObservedObject private var store = QuotasStore.shared
     @State private var refreshing = false
-    /// Profile whose recent sessions are being moved (`ProfileSwitchSheet`).
-    @State private var switching: QuotaCardData?
     var readings: [Int64: [String: [QuotaReading]]] { store.readings }
 
     struct TopSession: Identifiable, Hashable { var id: String; var title: String; var tokens: Int64 }
@@ -124,11 +122,6 @@ struct QuotasView: View {
                     }
                     .padding(.top, 40)
                 }
-                ForEach(model.quotaCards.filter { $0.advice != nil }) { c in
-                    SwitchBanner(text: c.advice ?? "", canSwitch: model.quotaCards.contains { ProfileSwitchSheet.isTarget($0, for: c) }) {
-                        switching = c
-                    }
-                }
                 if model.quotaCards.count > 1 {
                     ProfileTabs(cards: model.quotaCards, readings: readings, selected: selected?.profileID) { selectedRaw = Int($0) }
                 }
@@ -138,7 +131,7 @@ struct QuotasView: View {
                         let history = readings[card.profileID] ?? [:]
                         VStack(alignment: .leading, spacing: 16) {
                             ProfileQuotaCard(card: card, readings: history, now: now, refreshing: refreshing, refresh: { refresh(card.profileID) },
-                                             onSwitch: model.quotaCards.contains { ProfileSwitchSheet.isTarget($0, for: card) } ? { switching = card } : nil)
+                                             onSwitch: model.quotaCards.contains { ProfileSwitchSheet.isTarget($0, for: card) } ? { model.switchFrom = card } : nil)
                             let advice = adviceFor(card, now: now)
                             if !advice.isEmpty { AdviceCard(advice: advice) }
                         }
@@ -160,7 +153,6 @@ struct QuotasView: View {
         .onChange(of: selectedRaw) { _, _ in load(force: false) }
         // The view title is the window title; the alert setting goes in the toolbar.
         .toolbar { ToolbarItem(placement: .primaryAction) { QuotaAlertsToggle() } }
-        .sheet(item: $switching) { ProfileSwitchSheet(from: $0) }
     }
 
     func refresh(_ profile: Int64) {
@@ -241,25 +233,6 @@ struct QuotasView: View {
 }
 
 // MARK: - Profile switching and tabs
-
-struct SwitchBanner: View {
-    @Environment(\.theme) private var theme
-    let text: String
-    var canSwitch = false
-    var onSwitch: () -> Void = {}
-
-    var body: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "arrow.left.arrow.right").foregroundStyle(theme.warn).accessibilityHidden(true)
-            Text(text).font(Typo.body).foregroundStyle(theme.text).fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 0)
-            if canSwitch { Button("Move recent sessions…", action: onSwitch).themedButton() }
-        }
-        .padding(.horizontal, 14).padding(.vertical, 10)
-        .background(theme.warn.opacity(0.09), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .accessibilityElement(children: .combine)
-    }
-}
 
 /// One tab per profile, with what remains of the week: green, orange under 35 %, red under 15 % or behind
 /// the pace, gray if the sample is more than an hour old (Agent Burn's sidebar).
@@ -345,7 +318,15 @@ struct ProfileQuotaCard: View {
                 Text(card.title).font(.system(size: 15, weight: .semibold)).foregroundStyle(theme.text)
                 Text(card.label).font(Typo.secondary).foregroundStyle(theme.muted)
                 Spacer()
-                if let onSwitch { Button("Move recent sessions…", action: onSwitch).themedButton() }
+                // The switch advice lives on this button (highlighted, text in the tooltip) rather than in a banner
+                // above every profile: the card already says when the limit runs out.
+                if let onSwitch {
+                    Button(action: onSwitch) {
+                        Label("Move recent sessions…", systemImage: "arrow.left.arrow.right")
+                    }
+                    .themedButton(primary: card.advice != nil)
+                    .help(card.advice ?? L("Move the sessions of this profile active recently to another account."))
+                }
                 if let price = card.pricePerMonth {
                     Text("\(Format.dollars(price)) / month").font(Typo.secondary).foregroundStyle(theme.muted).monospacedDigit()
                 }

@@ -666,7 +666,6 @@
 "Permission to control %@: %@" = "Autorisation de piloter %@ : %@";
 "Previous" = "Précédent";
 "Put to sleep when memory runs short" = "Endormir quand la mémoire manque";
-"Reading the quotas queries Anthropic with Claude Code's token. Everything else only goes to the LLM providers you set up for summaries." = "Le relevé des quotas interroge Anthropic avec le jeton de Claude Code. Le reste ne part que vers les fournisseurs LLM que tu configures pour les résumés.";
 "Terminal" = "Terminal";
 "Terminal and notifications" = "Terminal et notifications";
 "The agco command in the terminal" = "La commande agco dans le terminal";
@@ -4128,3 +4127,18 @@
 "With --from: sessions active within this time (90m, 24h, 2d; default 24h)." = "Avec --from : sessions actives depuis cette durée (90m, 24h, 2d ; 24h par défaut).";
 "With --from, moves every recent session of a profile, for example when it runs short of quota: an open session is stopped at the end of its turn, copied, then resumed in its iTerm tab on the target profile; a sleeping one will wake up there. The original copies stay.\n\nExamples:\n  agco move --from perso --to work --since 24h --dry-run\n  agco move --from perso --to work --since 6h --yes" = "Avec --from, déplace toutes les sessions récentes d'un profil, par exemple quand son quota s'épuise : une session ouverte est arrêtée à la fin de son tour, copiée, puis reprise dans son onglet iTerm sur le profil cible ; une session endormie s'y réveillera. Les copies d'origine restent.\n\nExemples :\n  agco move --from perso --to work --since 24h --dry-run\n  agco move --from perso --to work --since 6h --yes";
 "%@ over the week, empty around %@" = "%@ sur la semaine, vide vers %@";
+"Move the sessions of this profile active recently to another account." = "Déplace vers un autre compte les sessions de ce profil actives récemment.";
+"Move recent sessions from" = "Déplacer les sessions récentes de";
+"Send anonymous usage statistics" = "Envoyer des statistiques d'utilisation anonymes";
+"Once a day: the app version, the macOS version, a random identifier for this Mac, and a few rounded counts (followed profiles, sessions this week, bus on or off). Never a name, a path, a session title or any content. Sent to PostHog (EU), without the IP address. Details in docs/privacy.md." = "Une fois par jour : la version de l'app, celle de macOS, un identifiant aléatoire propre à ce Mac et quelques nombres arrondis (profils suivis, sessions de la semaine, bus activé ou non). Jamais un nom, un chemin, un titre de session ni aucun contenu. Envoyé à PostHog (UE), sans l'adresse IP. Détails dans docs/privacy.md.";
+"Reading the quotas queries Anthropic with Claude Code's token. Summaries only go to the LLM providers you set up." = "La lecture des quotas interroge Anthropic avec le jeton de Claude Code. Les résumés ne partent que vers les fournisseurs de LLM que vous configurez.";
+"Once a day, an anonymous count of use: version, macOS, a random identifier, no content. Off in Settings › Daemon." = "Une fois par jour, un comptage anonyme d'utilisation : version, macOS, un identifiant aléatoire, aucun contenu. Désactivable dans Réglages › Démon.";
+"Show the anonymous daily usage ping (what it sends), or turn it on or off." = "Affiche le ping quotidien anonyme d'utilisation (ce qu'il envoie), ou l'active et le désactive.";
+"on or off; without a value, shows what is sent." = "on ou off ; sans valeur, affiche ce qui est envoyé.";
+"Anonymous usage ping: on" = "Ping anonyme d'utilisation : activé";
+"Anonymous usage ping: off" = "Ping anonyme d'utilisation : désactivé";
+"This copy is not a published build: it never sends anything." = "Cette copie n'est pas une version publiée : elle n'envoie jamais rien.";
+"Identifier of this Mac: %@" = "Identifiant de ce Mac : %@";
+"Last sent: %@" = "Dernier envoi : %@";
+"never" = "jamais";
+"Sent once a day:" = "Envoyé une fois par jour :";

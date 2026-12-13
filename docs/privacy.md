@@ -42,7 +42,7 @@ Deleting that folder erases everything the app produced. Your Claude Code folder
 
 ## What goes over the network
 
-Usage readings go to Anthropic as soon as you follow a profile, and the update check goes to GitHub. Everything else leaves only if you turn it on:
+Usage readings go to Anthropic as soon as you follow a profile, the update check goes to GitHub, and an anonymous daily count of use goes to PostHog. Everything else leaves only if you turn it on:
 
 | Setting | Recipient | What is sent |
 |---|---|---|
@@ -52,6 +52,7 @@ Usage readings go to Anthropic as soon as you follow a profile, and the update c
 | Webhook (off by default) | The URL you enter in Settings › Integrations | Signed JSON events: session, project folder name, profile, states, quota numbers, bus sender name, failed task kind. Session titles only if you choose the `titles` level. Never prompts, messages or transcripts. Details in `docs/integrations.md` |
 | Update check (on by default) | GitHub, which hosts the releases | The app requests the update feed once a day, then downloads the package when you accept a new version. GitHub sees your IP address and the app's version. Turn the daily check off in Settings › Updates |
 | Usage readings (on by default) | Anthropic's usage endpoint, with Claude Code's token | Nothing but the usage request. Claude Code's legal page forbids third-party tools from collecting these tokens: turn it off in Settings › Profiles |
+| Anonymous usage statistics (on by default, published builds only) | PostHog, EU region (`eu.i.posthog.com`), in a project used only for this | Once a day, one `daily_active` event: a random identifier created on this Mac, app version and build, macOS version, processor type, interface language, number of followed profiles, rounded number of sessions active this week (0, 1-5, 6-20, 21-100, 100+), whether a bus is on and its rounded message count, whether sessions were moved between profiles this week. Never a name, email, path, project, session title or content. The IP address is not stored. `agco analytics` shows what would be sent; Settings › Daemon turns it off |
 | Team bus | The NATS server declared in `~/.agent-bus` | The messages you send on the bus |
 | Team space | The server your team hosts | Your email address, the name and public keys of your Mac, then content that is end-to-end encrypted by the members' Macs: session cards, messages, the kit, sessions you send to a colleague, rooms. The server cannot read it. It sees who is in which team, who writes, when and how much |
 | Share my quotas (Team, peer to peer, off by default) | The Macs of the team's members, through the peer-to-peer node and its relay | For each Claude account read on this Mac: profile name, plan, percentage used of each window (5 hours, week, per model) and reset times. Never the account's email, sessions, projects or costs. Encrypted with the team key and signed by your Mac: the relay sees only its size. Turning it off sends a withdrawal |

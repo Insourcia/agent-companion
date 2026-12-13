@@ -44,6 +44,9 @@ extension Services {
             }
             guard !busy else { throw AgtError.refused(L("a move is already in progress")) }
             let localOK = p?["local_ok"]?.boolValue ?? false
+            _ = try? d.db.write { db in
+                try db.execute(sql: "INSERT OR REPLACE INTO settings(key, value) VALUES(?, ?)", arguments: [UsagePing.switchUsedKey, "\(nowMs())"])
+            }
             DispatchQueue.global(qos: .utility).async {
                 transfer.switchSessions(ids, from: from, to: to, localOK: localOK) { item in
                     switchRun.set { s in

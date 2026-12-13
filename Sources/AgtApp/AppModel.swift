@@ -210,6 +210,8 @@ final class AppModel: ObservableObject {
     @Published var mergeStep: String?
     @Published var shownAnalysis: AnalysisInfo?
     @Published var exportTarget: ExportTarget?
+    /// Profile whose recent sessions are being moved to another account (`ProfileSwitchSheet`).
+    @Published var switchFrom: QuotaCardData?
 
     let paths = AgtPaths()
     let client: AgtEventClient

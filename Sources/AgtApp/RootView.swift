@@ -77,6 +77,7 @@ struct RootView: View {
         }
         .sheet(item: $model.shownAnalysis) { a in AnalysisSheet(analysis: a) }
         .sheet(item: $model.exportTarget) { t in ExportSheet(target: t) }
+        .sheet(item: $model.switchFrom) { ProfileSwitchSheet(from: $0) }
         .navigationTitle(model.pane.label)
         .onChange(of: model.settingsRequest) { _, pane in
             guard let pane else { return }
@@ -324,6 +325,13 @@ struct AppCommands: Commands {
             Button("Next waiting session") { model.selectNextWaiting() }
                 .keyboardShortcut("j", modifiers: [.command, .shift])
                 .disabled(model.waitingSessions.isEmpty)
+            Divider()
+            // Always reachable, whatever the quotas: one entry per profile that has another account to move to.
+            let movable = model.quotaCards.filter { c in model.quotaCards.contains { ProfileSwitchSheet.isTarget($0, for: c) } }
+            Menu("Move recent sessions from") {
+                ForEach(movable) { c in Button(c.label) { model.switchFrom = c } }
+            }
+            .disabled(movable.isEmpty)
             Divider()
             Button("Go to tab / Wake") { model.primaryAction(model.selection) }
                 .keyboardShortcut("o", modifiers: [.command])

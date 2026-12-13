@@ -1413,6 +1413,8 @@ struct DaemonSettings: View {
     @State private var errors: [(String, Int)] = []
     @State private var reindexing = false
     @State private var message: SettingsMessage?
+    /// Anonymous daily ping (`UsagePing.enabledKey`, on unless turned off).
+    @State private var usagePing = true
 
     private var summary: String {
         guard model.daemonConnected else { return L("Views are no longer updating. Restart it; if it does not come back, check the registration below.") }
@@ -1443,6 +1445,20 @@ struct DaemonSettings: View {
                             .foregroundStyle(theme.warn)
                     }
                 }
+            }
+            Section {
+                Toggle("Send anonymous usage statistics", isOn: Binding(get: { usagePing }, set: { on in
+                    usagePing = on
+                    Task { await model.act("settings.set", ["key": .string(UsagePing.enabledKey), "value": .bool(on)], onRefused: { message = .failure($0) }) }
+                }))
+            } footer: {
+                SettingsNote {
+                    Text("Once a day: the app version, the macOS version, a random identifier for this Mac, and a few rounded counts (followed profiles, sessions this week, bus on or off). Never a name, a path, a session title or any content. Sent to PostHog (EU), without the IP address. Details in docs/privacy.md.")
+                }
+            }
+            .onAppear {
+                let v = (try? model.openDB()?.read { try String.fetchOne($0, sql: "SELECT value FROM settings WHERE key=?", arguments: [UsagePing.enabledKey]) }) ?? nil
+                usagePing = v != "false"
             }
             Section("Details") {
                 LabeledContent("Registration", value: model.registration)

@@ -35,6 +35,7 @@ enum Services {
         registerHookMethods(d)
         registerRoomInboxMethods(d)
         registerHelpSkillMethods(d)
+        startUsagePing(d)
         startMCPBridge(d)
         wireEventSources(d)
         startPeer(d)

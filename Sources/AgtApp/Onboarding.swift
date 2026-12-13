@@ -103,7 +103,8 @@ private struct WelcomeStep: View {
         VStack(alignment: .leading, spacing: 8) {
             Label("It reads the transcripts and account files of the ~/.claude* folders you choose to follow.", systemImage: "doc.text.magnifyingglass")
             Label("Everything stays on this Mac, in ~/Library/Application Support/AgentCompanion. No transcript is modified.", systemImage: "lock")
-            Label("Reading the quotas queries Anthropic with Claude Code's token. Everything else only goes to the LLM providers you set up for summaries.", systemImage: "network")
+            Label("Reading the quotas queries Anthropic with Claude Code's token. Summaries only go to the LLM providers you set up.", systemImage: "network")
+            Label("Once a day, an anonymous count of use: version, macOS, a random identifier, no content. Off in Settings › Daemon.", systemImage: "chart.bar")
         }
         .font(Typo.secondary)
         Paragraph("The next steps set the minimum: which profiles to follow, which terminal to drive, whether to put idle sessions to sleep, and the agco command. Quotas are read with Claude Code's token. A second channel, the statusline relay, is in Settings › Profiles.")
