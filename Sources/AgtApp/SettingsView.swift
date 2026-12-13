@@ -451,6 +451,8 @@ struct ProfilesSettings: View {
     @State private var recovery = true
     /// Automatic resume of sessions a limit stopped mid-task (`LimitWake.autoKey`, off by default).
     @State private var autoResume = false
+    /// `agent-companion` help skill in the followed profiles (`UserHelpSkill.settingKey`, on by default).
+    @State private var helpSkill = true
     @State private var shellConflict: String?
     @State private var shellOutdated = false
     @State private var addingAccount = false
@@ -476,6 +478,8 @@ struct ProfilesSettings: View {
         recovery = r != "false"
         let a = (try? model.openDB()?.read { try String.fetchOne($0, sql: "SELECT value FROM settings WHERE key=?", arguments: [LimitWake.autoKey]) }) ?? nil
         autoResume = a == "true"
+        let h = (try? model.openDB()?.read { try String.fetchOne($0, sql: "SELECT value FROM settings WHERE key=?", arguments: [UserHelpSkill.settingKey]) }) ?? nil
+        helpSkill = h != "false"
     }
 
     private func follow(_ p: ProfileRow) -> Binding<Bool> {
@@ -697,6 +701,21 @@ struct ProfilesSettings: View {
             } footer: {
                 SettingsNote {
                     Text("Every 5 minutes, with Claude Code's token. When off, quotas arrive through the statusline, with each reply.")
+                }
+            }
+            Section {
+                Toggle("Agent Companion help in Claude Code", isOn: Binding(get: { helpSkill }, set: { on in
+                    helpSkill = on
+                    Task {
+                        if let r = await model.act("help_skill.set", ["enabled": .bool(on)], onRefused: { message = .failure($0) }),
+                           let failed = r["results"]?.arrayValue?.first(where: { $0["error"] != nil }) {
+                            message = .failure(L(format: "%@: %@", failed["config_dir"]?.stringValue ?? "", failed["error"]?.stringValue ?? ""))
+                        }
+                    }
+                }))
+            } footer: {
+                SettingsNote {
+                    Text("Adds an agent-companion skill to the skills folder of each followed profile, so a session can explain the app's screens and agco commands. Updated with the app; turning it off removes it.")
                 }
             }
         }

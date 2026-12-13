@@ -345,6 +345,28 @@ public enum Scripts {
         """
     }
 
+    /// Runs a command in the tty's tab, only if it is back at the shell prompt: ^U first clears whatever was typed
+    /// on the line. Same outputs as `typeAtPrompt`.
+    public static func runAtPrompt(tty: String, text: String) -> String {
+        """
+        tell application "iTerm2"
+          repeat with w in windows
+            repeat with t in tabs of w
+              repeat with s in sessions of t
+                if tty of s is \(q(tty)) then
+                  if not (is at shell prompt of s) then return "pas a l'invite"
+                  tell s to write text (character id 21) newline no
+                  tell s to write text \(q(text))
+                  return "ok"
+                end if
+              end repeat
+            end repeat
+          end repeat
+          return "absent"
+        end tell
+        """
+    }
+
     /// Opens a tab (in the current window, or a new window) and runs or types a command in it.
     public static func newTab(command: String, execute: Bool = true) -> String {
         """

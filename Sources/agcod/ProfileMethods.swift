@@ -61,6 +61,7 @@ extension Services {
             }
             AgtLog.shared.info("profil ajouté : \(dir)")
             d.server.notifyChanged(["profiles"])
+            helpSkillQueue.async { syncHelpSkill(d) }
             // First launch of Claude Code in this folder: it offers the sign-in itself.
             let command = "CLAUDE_CONFIG_DIR=\(shellQuoted(dir)) claude"
             var o: [String: JSONValue] = ["profile_id": .int(id), "config_dir": .string(dir), "label": .string(label),

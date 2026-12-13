@@ -99,3 +99,16 @@ import Testing
         }
     }
 }
+
+@Suite struct MoveBulkTests {
+    @Test func durations() {
+        #expect(MoveCommand.hours("90m") == 1.5 && MoveCommand.hours("24h") == 24 && MoveCommand.hours("2d") == 48 && MoveCommand.hours("6") == 6)
+        #expect(MoveCommand.hours("x") == nil && MoveCommand.hours("0h") == nil && MoveCommand.hours("") == nil)
+    }
+
+    @Test func bulkOptionsParse() throws {
+        let c = try #require(try AgtCommand.parseAsRoot(["move", "--from", "perso", "--to", "work", "--since", "6h", "--dry-run"]) as? MoveCommand)
+        #expect(c.from == "perso" && c.to == "work" && c.since == "6h" && c.dryRun && c.ref.session == nil)
+        _ = try AgtCommand.parseAsRoot(["hook", "install", "--profile", "x", "--write"])
+    }
+}

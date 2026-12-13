@@ -116,6 +116,8 @@ if [[ -n ${AGT_RELEASE:-} ]]; then
 fi
 cp "Resources/bundle/$BUNDLE_ID.daemon.plist" "$OUT/Contents/Library/LaunchAgents/"
 cp -R Resources/bundle/fr.lproj Resources/bundle/en.lproj "$OUT/Contents/Resources/"
+# Help skill copied by the daemon into the followed Claude Code profiles (UserHelpSkill).
+cp -R Resources/bundle/skills "$OUT/Contents/Resources/"
 cp Resources/bundle/AppIcon.icns "$OUT/Contents/Resources/"   # fabriqué par scripts/make-icon.sh
 # Licences de ce qui est compilé ou embarqué dans le paquet (docs/dependencies.md).
 LIC="$OUT/Contents/Resources/Licenses"

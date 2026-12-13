@@ -206,16 +206,99 @@ struct RestoreCommand: ParsableCommand {
 }
 
 struct MoveCommand: ParsableCommand {
-    static let configuration = CommandConfiguration(commandName: "move", abstract: L("Copy a sleeping or stopped session to another profile."))
+    static let configuration = CommandConfiguration(commandName: "move", abstract: L("Copy a sleeping or stopped session to another profile."),
+        discussion: L("""
+            With --from, moves every recent session of a profile, for example when it runs short of quota: an open \
+            session is stopped at the end of its turn, copied, then resumed in its iTerm tab on the target profile; a \
+            sleeping one will wake up there. The original copies stay.
+
+            Examples:
+              agco move --from perso --to work --since 24h --dry-run
+              agco move --from perso --to work --since 6h --yes
+            """))
     @OptionGroup var ref: SessionRef
     @Option(name: .long, help: ArgumentHelp(L("Target profile (label or folder)."))) var to: String
+    @Option(name: .long, help: ArgumentHelp(L("Move the recent sessions of this profile (instead of one session)."))) var from: String?
+    @Option(name: .long, help: ArgumentHelp(L("With --from: sessions active within this time (90m, 24h, 2d; default 24h)."))) var since: String = "24h"
+    @Flag(name: .long, help: ArgumentHelp(L("With --from: list the sessions without moving anything."))) var dryRun = false
+    @Flag(name: .long, help: ArgumentHelp(L("With --from: also move sessions running a command in the background (stopped with them)."))) var includeBackground = false
+    @Flag(name: .long, help: ArgumentHelp(L("With --from: confirmation (open sessions are stopped and resumed)."))) var yes = false
     @OptionGroup var opts: JSONOption
 
+    /// "90m", "24h", "2d", or a number of hours.
+    static func hours(_ s: String) -> Double? {
+        let t = s.trimmingCharacters(in: .whitespaces).lowercased()
+        guard let unit = t.last else { return nil }
+        if let v = Double(t) { return v }
+        guard let v = Double(t.dropLast()), v > 0 else { return nil }
+        switch unit { case "m": return v / 60; case "h": return v; case "d": return v * 24; default: return nil }
+    }
+
     func run() throws {
+        if let from { return try bulk(from) }
         let r = daemonCall("sessions.move", ["id": .string(resolveForAction(ref)), "to": .string(to)])
         if opts.json { printJSON(r); return }
         print(L(format: "%@ to %@: %@", moveActionLabel(r["action"]?.stringValue ?? ""), r["to"]?.stringValue ?? "", r["transcript"]?.stringValue ?? ""))
         print(L(format: "resume: %@", r["resume_command"]?.stringValue ?? ""))
+    }
+}
+
+extension MoveCommand {
+    func bulk(_ from: String) throws {
+        guard ref.session == nil && !ref.current else { fail(L("--from moves several sessions: no session argument"), code: ExitCode.validationFailure.rawValue) }
+        guard let h = Self.hours(since) else { fail(L(format: "invalid duration: %@ (90m, 24h, 2d)", since), code: ExitCode.validationFailure.rawValue) }
+        let plan = daemonCall("sessions.switch_plan", ["from": .string(from), "to": .string(to), "since_hours": .double(h)])
+        let items = plan["items"]?.arrayValue ?? []
+        let chosen = items.filter { includeBackground || $0["caution"] == nil }
+        if dryRun || !yes {
+            if opts.json { printJSON(plan); return }
+            print(L(format: "%@ → %@: %lld session(s) active within %@", plan["from"]?.stringValue ?? from, plan["to"]?.stringValue ?? to, items.count, since))
+            for i in items {
+                let mark = chosen.contains(i) ? "•" : "-"
+                print("  \(mark) \((i["id"]?.stringValue ?? "").prefix(8))  \(switchStateLabel(i["state"]?.stringValue ?? ""))  \(i["title"]?.stringValue ?? "")")
+                if let c = i["caution"]?.stringValue { print("      " + L(format: "left out: %@ (--include-background to move it)", c)) }
+            }
+            let hooks = plan["missing_hooks"]?.stringArray ?? [], mcp = plan["missing_mcp"]?.stringArray ?? []
+            if !hooks.isEmpty { print(L(format: "warning: %@ lacks the agco hooks (%@): bus and wake-ups will not reach the moved sessions. agco hook install --profile %@ --write", plan["to"]?.stringValue ?? to, hooks.joined(separator: ", "), to)) }
+            if !mcp.isEmpty { print(L(format: "warning: MCP servers missing from %@: %@. agco profiles share %@ %@", plan["to"]?.stringValue ?? to, mcp.joined(separator: ", "), from, to)) }
+            if !dryRun && !chosen.isEmpty { print(L("Nothing moved: run again with --yes.")) }
+            return
+        }
+        guard !chosen.isEmpty else { print(L("No session to move.")); return }
+        _ = daemonCall("sessions.switch", ["from": .string(from), "to": .string(to), "ids": .array(chosen.compactMap { $0["id"] })])
+        var shown = 0
+        while true {
+            let st = daemonCall("sessions.switch_status", [:])
+            let done = st["items"]?.arrayValue ?? []
+            for i in done.dropFirst(shown) {
+                let detail = i["detail"]?.stringValue.map { " (\($0))" } ?? ""
+                print("  \((i["id"]?.stringValue ?? "").prefix(8))  \(switchOutcomeLabel(i["outcome"]?.stringValue ?? ""))\(detail)  \(i["title"]?.stringValue ?? "")")
+            }
+            shown = done.count
+            if st["running"]?.boolValue != true { break }
+            Thread.sleep(forTimeInterval: 1)
+        }
+        if opts.json { printJSON(daemonCall("sessions.switch_status", [:])) }
+    }
+}
+
+func switchStateLabel(_ s: String) -> String {
+    switch s {
+    case "idle": return L("open, idle")
+    case "busy": return L("open, working")
+    case "asleep": return L("asleep")
+    default: return L("stopped")
+    }
+}
+
+func switchOutcomeLabel(_ s: String) -> String {
+    switch s {
+    case "relaunched": return L("resumed on the target profile")
+    case "ready_in_tab": return L("stopped: Return in its tab resumes it on the target profile")
+    case "asleep_moved": return L("will wake up on the target profile")
+    case "moved": return L("copied")
+    case "skipped": return L("left in place")
+    default: return L("failed")
     }
 }
 

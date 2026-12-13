@@ -34,6 +34,7 @@ enum Services {
         registerAskMethods(d)
         registerHookMethods(d)
         registerRoomInboxMethods(d)
+        registerHelpSkillMethods(d)
         startMCPBridge(d)
         wireEventSources(d)
         startPeer(d)
@@ -65,6 +66,7 @@ enum Services {
             }
             d.server.notifyChanged(["profiles"])
             svc.scanNow { _ in }
+            if p?["enabled"]?.boolValue == true { helpSkillQueue.async { syncHelpSkill(d) } }
             return ["ok": true]
         }
     }

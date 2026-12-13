@@ -103,6 +103,8 @@ struct QuotasView: View {
     @AppStorage("quotas.profile") private var selectedRaw = 0
     @ObservedObject private var store = QuotasStore.shared
     @State private var refreshing = false
+    /// Profile whose recent sessions are being moved (`ProfileSwitchSheet`).
+    @State private var switching: QuotaCardData?
     var readings: [Int64: [String: [QuotaReading]]] { store.readings }
 
     struct TopSession: Identifiable, Hashable { var id: String; var title: String; var tokens: Int64 }
@@ -123,7 +125,9 @@ struct QuotasView: View {
                     .padding(.top, 40)
                 }
                 ForEach(model.quotaCards.filter { $0.advice != nil }) { c in
-                    SwitchBanner(text: c.advice ?? "")
+                    SwitchBanner(text: c.advice ?? "", canSwitch: model.quotaCards.contains { ProfileSwitchSheet.isTarget($0, for: c) }) {
+                        switching = c
+                    }
                 }
                 if model.quotaCards.count > 1 {
                     ProfileTabs(cards: model.quotaCards, readings: readings, selected: selected?.profileID) { selectedRaw = Int($0) }
@@ -155,6 +159,7 @@ struct QuotasView: View {
         .onChange(of: selectedRaw) { _, _ in load(force: false) }
         // The view title is the window title; the alert setting goes in the toolbar.
         .toolbar { ToolbarItem(placement: .primaryAction) { QuotaAlertsToggle() } }
+        .sheet(item: $switching) { ProfileSwitchSheet(from: $0) }
     }
 
     func refresh(_ profile: Int64) {
@@ -239,12 +244,15 @@ struct QuotasView: View {
 struct SwitchBanner: View {
     @Environment(\.theme) private var theme
     let text: String
+    var canSwitch = false
+    var onSwitch: () -> Void = {}
 
     var body: some View {
         HStack(spacing: 10) {
             Image(systemName: "arrow.left.arrow.right").foregroundStyle(theme.warn).accessibilityHidden(true)
             Text(text).font(Typo.body).foregroundStyle(theme.text).fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
+            if canSwitch { Button("Move recent sessions…", action: onSwitch).themedButton() }
         }
         .padding(.horizontal, 14).padding(.vertical, 10)
         .background(theme.warn.opacity(0.09), in: RoundedRectangle(cornerRadius: 10, style: .continuous))

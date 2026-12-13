@@ -104,6 +104,17 @@ public enum ProfileSetup {
         return r
     }
 
+    /// User-scope MCP servers of `source` that `target` lacks: a session moved there would start without them.
+    public static func missingMCP(from source: String, to target: String) -> [String] {
+        func servers(_ dir: String) -> [String: Any] {
+            guard let d = FileManager.default.contents(atPath: ClaudeAccount.file(configDir: dir)),
+                  let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { return [:] }
+            return o["mcpServers"] as? [String: Any] ?? [:]
+        }
+        let mine = servers(target)
+        return servers(source).keys.filter { mine[$0] == nil }.sorted()
+    }
+
     /// Adds to the target the user-scope MCP servers it lacks; removes or modifies nothing.
     /// The other keys of the account file (login, preferences) are kept as they are.
     static func shareMCP(from source: String, to target: String) throws -> [String] {

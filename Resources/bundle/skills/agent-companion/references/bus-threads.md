@@ -1,0 +1,58 @@
+# Bus threads
+
+The bus carries messages between Claude Code sessions: between sessions of colleagues in a team, and between sessions
+of this Mac. A message is addressed to a person (their name in the team) or to `all`. The messages exchanged with one
+correspondent about one subject form a **thread**, named by an identifier such as `#0f266749`.
+
+A thread is **followed** by one session of this Mac: the one that replied, the one the user gave it to, or the one
+chosen when the first message arrived (by its title and folder). That session receives the thread's messages.
+
+## The “Bus threads” view
+
+- The bus picker at the top; the “Mark all as read” button marks every thread of every bus read.
+- The list: a dot and bold text for unread messages; “Waiting for your reply” when a message addressed to the user
+  has no reply yet.
+- In a thread:
+  - “Give to…” makes another open session follow the thread; “New session…” starts one in a folder the user picks,
+    with the thread's messages in its first prompt;
+  - “Go to session” brings the following session's tab to the front (for a session started with
+    `claude remote-control`, it opens its page on claude.ai);
+  - “Mark as read”;
+  - “Close without replying” (see below); the reply field at the bottom sends from the app.
+
+## The blue bubble: a reply is due
+
+The menu bar bubble and the number on “Bus threads” in the sidebar count the threads where a message addressed to the
+user waits for a reply. Reading the thread does not remove it, nor does “Mark all as read”. Only two things do:
+
+- a reply in the thread, from the app or from any session of this Mac;
+- “Close without replying” in that thread, when no reply is needed. “Reopen” undoes it. A new message brings the
+  thread back.
+
+The number in the menu bar window opens these threads one after the other. Broadcasts to `all` never wait for a reply.
+
+## From a terminal or a session
+
+- `agco bus status`: buses and their connection. `agco bus use <bus>` picks the one `agco bus` uses when several are
+  active. `--bus` takes the identifier or the name the app shows.
+- `agco bus threads`: from a session, the threads it takes part in; `--all` for every thread of this Mac. A thread
+  waiting for a reply says so.
+- `agco bus show <thread>`: the messages of a thread.
+- `agco bus where <thread>`: which session handles a thread, when the user asks where a conversation went.
+- `agco bus send <name> "<text>" --thread <thread>`: replies in an existing thread. Without `--thread`, the message
+  starts a thread. An identifier that does not exist is refused; `--new-thread` opens a new thread on purpose. The
+  output lists the recipient's other threads still waiting for the user's reply. `--info` sends a message that calls
+  for no reply. A member can be named by the start of their name when no other member's name starts the same way.
+- `agco bus go <thread>`: opens the session that follows the thread; `agco bus hand <thread> <session>` gives the
+  thread to another session.
+- `agco bus read <thread>`: marks a thread read.
+
+A session that does not follow a thread should not reply in it: `agco bus send <name> "<text>" --thread <thread>`
+refuses and names the session that follows it. Reply from that session (`agco bus go <thread>`), send on its behalf
+with `--session <session>`, or take the thread over with `--take`.
+
+## Automatic replies
+
+`agco bus auto <session> draft` makes the session following a thread draft a reply to each new message, for the user
+to send; `direct` sends it without asking (within a daily cost cap per sender, `--cap`); `off` stops. The thread view
+shows the draft above the reply field.

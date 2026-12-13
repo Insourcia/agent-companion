@@ -1,0 +1,51 @@
+# Sessions, sleep and waking
+
+The “Sessions” view lists the Claude Code sessions of every profile: live ones (a process runs), asleep ones (stopped
+by Agent Companion, ready to resume) and older ones. `agco sessions` gives the same list; `agco search "<text>"`
+searches prompts, replies and tool calls; `agco show <session>` details one session.
+
+## A session waits for the user
+
+A session waiting for a permission or an answer shows the orange hand in the menu bar and a number on “Sessions”.
+The menu bar window lists them; a click brings their tab to the front. In the window, “Next waiting session”
+(⇧⌘J) goes from one to the next.
+
+## Actions on a session
+
+From its context menu or its detail:
+
+- “Go to tab”: brings a live session's tab to the front. “Resume in a new tab” resumes a stopped one;
+  “Copy resume command” copies the command instead. The terminal used is set in Settings › “Terminal”.
+- “Sleep” and “Wake” (below). “Pin”: never put this session to sleep automatically; “Unpin” undoes it.
+- “Ask this session…”: asks it a question without waking it up or disturbing it.
+- “Send to a colleague…”: sends the session to a member of a team on a server, who can resume it on their Mac.
+- “Open a room…”: makes several open sessions talk to each other.
+- “Delete…”: moves the session to the Trash and removes it from the index.
+
+From a terminal: `agco open <session>`, `agco sleep <session>`, `agco wake <session>`, `agco keep <session>`
+(pin), `agco unkeep <session>`. `agco move <session> --to <profile>` copies a sleeping or stopped session to another profile.
+
+## Sleep
+
+Putting a session to sleep records how to resume it, then stops its process and the processes it started: it frees
+their memory. Waking resumes it in a new terminal tab, with its conversation.
+
+Settings › “Hibernation” › “Automatic sleep”:
+
+- “Off”; “Observe”: logs what it would do, puts nothing to sleep; “On”.
+- “When to put to sleep”: “Based on memory”, or “After a fixed delay” without activity.
+- “Tighten the rules when memory runs low”.
+
+Never put to sleep automatically: pinned or busy sessions, and those with a running command or a scheduled wakeup.
+`agco hibernate` shows what a pass would do now; `agco hibernate --run` runs it. `agco recap` sums up the week:
+sessions put to sleep, memory freed.
+
+## After a restart of the Mac
+
+`agco restore` recreates the terminal tabs from before the restart and resumes their sessions; `--dry-run` shows the
+plan first.
+
+## Processes left behind
+
+Closed sessions sometimes leave processes running (servers, watchers). Settings › “Leftover processes” and
+`agco leftovers` list them and stop them, by hand or automatically.

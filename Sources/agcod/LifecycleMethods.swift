@@ -66,6 +66,7 @@ extension Services {
         snaps.start()
         startRoomGuard(d, lc)
         registerLifecycleMethods(d)
+        registerSwitchMethods(d)
         startLeftovers(d)
         registerRecapMethods(d)
     }

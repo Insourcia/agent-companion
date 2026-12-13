@@ -104,7 +104,10 @@ struct TeamQuotasCard: View {
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 28, alignment: .top), count: min(2, max(1, a.windows.count))),
                               alignment: .leading, spacing: 8) {
                         ForEach(a.windows, id: \.window) { w in
-                            MeterRow(title: QuotaCardData.windowLabel(w.window), used: Double(w.used), tint: theme.accent)
+                            HStack(spacing: 10) {
+                                MeterRow(title: QuotaCardData.windowLabel(w.window), used: Double(w.used), tint: theme.accent)
+                                if let d = Self.pace(w, readAt: a.read_at) { PaceBadge(delta: d) }
+                            }
                         }
                     }
                     if let resets = resets(a, now: now) {
@@ -116,6 +119,13 @@ struct TeamQuotasCard: View {
         }
         .opacity(stale ? 0.7 : 1)
         .accessibilityElement(children: .combine)
+    }
+
+    /// Gap to the steady pace at the colleague's reading, as on this Mac's own cards (`QuotaForecast.paceDelta`): what is
+    /// left minus what would be left at a steady pace until the reset. nil without a reset after the reading.
+    static func pace(_ w: TeamQuotaTeam.Win, readAt: Int64) -> Double? {
+        guard let r = w.resets_at, r > readAt else { return nil }
+        return QuotaForecast(window: w.window, used: Double(w.used), observedAt: Date(ms: readAt), reset: Date(ms: r)).paceDelta
     }
 
     /// "5 h: resets 14:20 · Week: resets Fri 20:59", for the windows whose reset is known.
