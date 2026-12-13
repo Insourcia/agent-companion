@@ -4081,3 +4081,7 @@
 "Closed without replying" = "Classé sans réponse";
 "Reopen" = "Rouvrir";
 ", waiting for a reply" = ", attend une réponse";
+"unknown thread #%@: nothing was sent. Check the identifier (agco bus threads --all), or open a new thread on purpose with --new-thread." = "fil #%@ inconnu : rien n'est parti. Vérifie l'identifiant (agco bus threads --all), ou ouvre exprès un nouveau fil avec --new-thread.";
+"%@ is waiting for your reply on #%@ (followed by %@)." = "%@ attend ta réponse sur #%@ (suivi par %@).";
+"%@ is waiting for your reply on #%@." = "%@ attend ta réponse sur #%@.";
+"Open a new thread named by --thread (otherwise an unknown thread is refused)." = "Ouvre un nouveau fil nommé par --thread (sinon un fil inconnu est refusé).";

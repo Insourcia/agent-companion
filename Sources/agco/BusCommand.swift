@@ -406,6 +406,7 @@ struct BusSendCommand: ParsableCommand {
     @Flag(name: .long, help: ArgumentHelp(L("Calls for no reply: does not wake the recipient."))) var info = false
     @Option(name: .customLong("to-session"), help: ArgumentHelp(L("Recipient's session: the 8 characters after # in its label."))) var toSession: String?
     @Flag(name: .long, help: ArgumentHelp(L("Reply in the thread even though another session follows it: the thread comes to this session."))) var take = false
+    @Flag(name: .customLong("new-thread"), help: ArgumentHelp(L("Open a new thread named by --thread (otherwise an unknown thread is refused)."))) var newThread = false
     @OptionGroup var opts: JSONOption
     func run() throws {
         var text = self.text
@@ -420,6 +421,7 @@ struct BusSendCommand: ParsableCommand {
                                       "cwd": .string(FileManager.default.currentDirectoryPath)]
         if info { p["info"] = .bool(true) }
         if take { p["take"] = .bool(true) }
+        if newThread { p["new_thread"] = .bool(true) }
         if let scope { p["scope"] = .string(scope) }
         if let thread { p["thread"] = .string(thread.hasPrefix("#") ? String(thread.dropFirst()) : thread) }
         if let session { p["session"] = .string(session) }

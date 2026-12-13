@@ -389,6 +389,14 @@ extension Services {
             }
             let c = try svc.config(name)
             let thread = p?["thread"]?.stringValue
+            // An unknown thread opened a new one without a word (2026-12-11: a reply meant for #0f266749 went to a new
+            // thread, the peer never saw it there). A new thread is asked for with `new_thread`.
+            if let thread, p?["new_thread"]?.boolValue != true,
+               try d.db.read({ try Bool.fetchOne($0, sql: "SELECT 1 FROM bus_threads WHERE bus_id=? AND thread=?", arguments: [name, thread]) }) != true {
+                let open = try awaitingFrom(d, bus: name, remote: to)
+                throw AgtError.invalid(L(format: "unknown thread #%@: nothing was sent. Check the identifier (agco bus threads --all), or open a new thread on purpose with --new-thread.", thread)
+                                       + (open.isEmpty ? "" : "\n" + open.joined(separator: "\n")))
+            }
             var sid = try p?["session"]?.stringValue.map { try d.resolveSession($0) }
             // Session running `agco`: not indexed yet if it just started, hence the tolerated failure.
             if sid == nil, let current = p?["current_session"]?.stringValue {
@@ -408,10 +416,30 @@ extension Services {
             let session = try sid.flatMap { id in try sessionCwd(d, id).map { (id: id, cwd: $0) } }
             let (scope, note) = BusDelivery.sendScope(p?["scope"]?.stringValue, cwd: session?.cwd ?? p?["cwd"]?.stringValue, thread: thread)
             let r = try svc.send(bus: name, to: to, text: text, scope: scope, thread: thread, file: file, session: session)
-            let output = [note, r.output].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n")
+            // Threads where the recipient still waits for a reply, other than this one: a session that follows only its
+            // own threads does not see them in `agco bus threads` (2026-12-11, #0f266749 followed by another session).
+            let pending = (try? awaitingFrom(d, bus: name, remote: to, except: thread)) ?? []
+            let output = ([note, r.output] + pending).compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: "\n")
             var o: [String: JSONValue] = ["ok": true, "output": .string(output), "via": .string(r.via)]
             if let session { o["session"] = .string(session.id) }
             return .object(o)
+        }
+    }
+}
+
+/// One line per thread where `remote` waits for this Mac's reply (`bus_threads.awaiting`), with the session following it.
+func awaitingFrom(_ d: Daemon, bus: String, remote: String, except: String? = nil) throws -> [String] {
+    guard remote != "all" else { return [] }
+    return try d.db.read { db in
+        try Row.fetchAll(db, sql: """
+            SELECT thread, claimed_by FROM bus_threads WHERE bus_id=? AND remote=? AND awaiting > 0 AND thread <> coalesce(?, '')
+            ORDER BY updated_at DESC LIMIT 5
+            """, arguments: [bus, remote, except]).map { r in
+            let t: String = r["thread"]
+            if let sid = r["claimed_by"] as String?, !sid.isEmpty {
+                return L(format: "%@ is waiting for your reply on #%@ (followed by %@).", remote, t, String(sid.prefix(8)))
+            }
+            return L(format: "%@ is waiting for your reply on #%@.", remote, t)
         }
     }
 }
