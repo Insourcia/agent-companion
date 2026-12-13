@@ -91,19 +91,44 @@ extension AppModel {
     func reloadBusUnread() {
         guard let db = openDB() else { return }
         Task {
-            let n = (try? await db.read { db in try Int.fetchOne(db, sql: "SELECT coalesce(sum(unread), 0) FROM bus_threads") ?? 0 }) ?? 0
-            busUnread = n
+            let rows = (try? await db.read { db in
+                try Row.fetchAll(db, sql: "SELECT bus_id, sum(unread) AS n FROM bus_threads GROUP BY bus_id HAVING n > 0")
+            }) ?? []
+            busUnreadByBus = Dictionary(rows.map { (($0["bus_id"] as String?) ?? "", ($0["n"] as Int?) ?? 0) }, uniquingKeysWith: +)
         }
     }
 
     /// Go to a thread's session: resolved by the daemon, then opened as from the list (P1).
+    /// When the session cannot be reached, or no session follows the thread, the alert offers a new session for it
+    /// (`busStart`) rather than only the resume command (seen on 2026-12-13).
     func busGo(bus: String, thread: String) {
+        let ref = BusThreadRef(bus: bus, thread: thread)
         Task {
-            guard let r = await act("bus.resolve", ["bus": .string(bus), "thread": .string(thread)]),
+            guard let r = await act("bus.resolve", ["bus": .string(bus), "thread": .string(thread)],
+                                    onRefused: { self.openFailure = OpenFailure(session: nil, message: $0, thread: ref) }),
                   let sid = r["session"]?.stringValue else { return }
             await act("bus.read", ["bus": .string(bus), "thread": .string(thread)])
-            if let s = session(sid) { open(s) } else { await act("bus.go", ["bus": .string(bus), "thread": .string(thread), "ask": true]) }
+            if let s = session(sid) {
+                await act("sessions.open", ["id": .string(s.id), "ask": true],
+                          onRefused: { self.openFailure = OpenFailure(session: s, message: $0, thread: ref) })
+            } else {
+                await act("bus.go", ["bus": .string(bus), "thread": .string(thread), "ask": true],
+                          onRefused: { self.openFailure = OpenFailure(session: nil, message: $0, thread: ref) })
+            }
         }
+    }
+
+    /// New session for a thread: the user picks its folder (that of the session holding the thread, by default), then a
+    /// tab starts with the thread's messages and takes the thread over (`bus.start`).
+    func busStart(bus: String, thread: String, near holder: String? = nil) {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true; panel.canChooseFiles = false; panel.allowsMultipleSelection = false
+        panel.canCreateDirectories = true
+        panel.message = L(format: "Folder of the new session for thread #%@", thread)
+        panel.prompt = L("Start the session")
+        if let s = holder.flatMap({ session($0) }), let dir = s.cwd ?? s.project { panel.directoryURL = URL(fileURLWithPath: dir) }
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        Task { await act("bus.start", ["bus": .string(bus), "thread": .string(thread), "cwd": .string(url.path), "ask": true]) }
     }
 
     func showBusThread(bus: String, thread: String) {
@@ -223,7 +248,12 @@ struct BusView: View {
     var header: some View {
         HStack(spacing: 10) {
             Picker("Bus", selection: Binding(get: { model.busSelected ?? "" }, set: { model.busSelected = $0; model.busThreadSelection = nil })) {
-                ForEach(active, id: \.bus) { b in Text(b.local ? "\(b.bus) (local)" : b.label).tag(b.bus) }
+                ForEach(active, id: \.bus) { b in
+                    let name = b.local ? "\(b.bus) (local)" : b.label
+                    let n = model.busUnreadByBus[b.bus] ?? 0
+                    // The count per bus says where the badge's unread messages are when the bus shown has none.
+                    Text(n > 0 ? L(format: "%@ · %lld unread", name, n) : name).tag(b.bus)
+                }
             }
             .frame(width: 200)
             if let c = current {
@@ -243,10 +273,16 @@ struct BusView: View {
                 .accessibilityElement(children: .combine)
             }
             Spacer()
+            // Every bus being read, like the badge: the unread messages may be on a bus other than the one shown.
             Button("Mark all as read") {
-                if let b = model.busSelected { Task { await model.act("bus.read", ["bus": .string(b)]) } }
+                let buses = active.map(\.bus).filter { (model.busUnreadByBus[$0] ?? 0) > 0 }
+                Task {
+                    for b in buses { await model.act("bus.read", ["bus": .string(b)]) }
+                    model.reloadBusUnread()
+                }
             }
-            .disabled(threads.allSatisfy { $0.unread == 0 })
+            .help("Marks the threads of every bus you read as read, not only the one shown.")
+            .disabled(model.busUnread == 0)
             Menu {
                 ForEach(model.busInfos, id: \.bus) { b in
                     Button(b.enabled ? "Stop reading “\(b.label)”" : "Read “\(b.label)”") {
@@ -399,6 +435,8 @@ struct BusThreadDetail: View {
                 }
                 Spacer()
                 Menu("Give to…") {
+                    Button("New session…") { model.busStart(bus: thread.bus, thread: thread.thread, near: thread.claimedBy) }
+                    Divider()
                     ForEach(model.sessions.filter { $0.pid != nil && $0.id != thread.claimedBy }.prefix(30)) { s in
                         Button(s.title.isEmpty ? String(s.id.prefix(8)) : s.title) {
                             Task { await model.act("bus.hand", ["bus": .string(thread.bus), "thread": .string(thread.thread),
@@ -406,7 +444,7 @@ struct BusThreadDetail: View {
                         }
                     }
                 }
-                .help("This session follows the thread from now on and receives its messages still waiting for an answer.")
+                .help("The session you pick follows the thread from now on and receives its messages still waiting for an answer. New session: started in the folder you choose, with the thread's messages.")
                 .disabled(!model.daemonConnected)
                 .fixedSize()
                 Button("Go to session") { model.busGo(bus: thread.bus, thread: thread.thread) }

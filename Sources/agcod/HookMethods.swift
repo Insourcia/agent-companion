@@ -12,6 +12,8 @@ extension Services {
     static let hookQueue = DispatchQueue(label: "agcod.hooks", qos: .userInitiated)
     /// Idle sessions whose watch is running: they can be elected for a new message (`BusElection`).
     static let busWatchers = BusWatchers()
+    /// Sessions started for a bus thread (`bus.start`): the thread is handed to them on their first hook.
+    static let busStarts = BusStarts()
 
     /// PID of the `claude` process that ran the hook: the live session carrying this identifier, otherwise the
     /// hook's first ancestor (`ppid`, walking up) that is a live session or a `claude` process.
@@ -69,6 +71,9 @@ extension Services {
             }
             var out: [String: JSONValue] = ["ok": true]
             if !previous.isEmpty { moveChannels(d, from: previous, to: e.sessionID) }
+            // First hook of a session started for a thread: the thread is its own from now on, before its first prompt
+            // reads its queue.
+            if let start = busStarts.take(e.sessionID, now: now) { handStartedThread(d, session: e.sessionID, start, now: now) }
             if e.event == "UserPromptSubmit" {
                 busWatchers.left(e.sessionID)
                 claimSpaceMessages(d, session: e.sessionID, cwd: e.cwd)
@@ -142,6 +147,20 @@ extension Services {
         }
     }
 
+    /// Hands the thread to the session started for it (`BusStart`), then removes its first prompt's file.
+    static func handStartedThread(_ d: Daemon, session: String, _ p: BusStarts.Pending, now: Int64) {
+        do {
+            let queued = try d.db.write {
+                try BusDelivery.handToStarted($0, bus: p.bus, identity: p.identity, thread: p.thread, to: session, carried: p.carried, now: now)
+            }
+            AgtLog.shared.info("space: thread #\(p.thread) handed to \(session.prefix(8)), the session opened for it (\(queued) later message(s) put in its queue)")
+            d.server.notifyChanged(["bus_threads", "room_inbox"])
+        } catch {
+            AgtLog.shared.error("space: thread #\(p.thread) could not be handed to \(session.prefix(8)), the session opened for it: \(error)")
+        }
+        if let f = p.promptFile { try? FileManager.default.removeItem(atPath: f) }
+    }
+
     /// The sessions that can take a new message now: `me` (the session asking, none when a message arrives), the idle
     /// sessions whose watch is running and whose process is alive, and the sessions tuned to a channel (asleep or busy,
     /// on their channel only). For each, its scopes, channels, title and folder (`BusElection.Rival`).
@@ -168,18 +187,23 @@ extension Services {
             }
         }
         return try who.map { s in
+            // The title the app shows (`Queries.summary`): renamed in the app, Claude Code's, then the app's generated one.
             let row = try Row.fetchOne(db, sql: """
-                SELECT coalesce(cc_custom_title, cc_ai_title, first_prompt, '') AS title, coalesce(last_message_at, 0) AS at,
+                SELECT coalesce((SELECT user_value FROM text_fields WHERE session_id=s.id AND field='title'),
+                                cc_custom_title, cc_ai_title,
+                                (SELECT generated_value FROM text_fields WHERE session_id=s.id AND field='title')) AS title,
+                       first_prompt, coalesce(last_message_at, 0) AS at,
                        coalesce((SELECT cwd FROM live_processes WHERE session_id=s.id LIMIT 1), s.cwd, p.cwd) AS cwd
                 FROM sessions s LEFT JOIN projects p ON p.id=s.project_id WHERE s.id=?
                 """, arguments: [s.session])
             let known: String? = row?["cwd"]
-            let title: String = row?["title"] ?? ""
             let at: Int64 = row?["at"] ?? 0
             let cwd = s.cwd.flatMap { $0.isEmpty ? nil : $0 } ?? known
             let channels = tuned.channels(of: s.session, now: now)
             return BusElection.Rival(session: s.session, scopes: BusChannels.merge(BusDelivery.scopes(from: cwd), channels),
-                                     channels: channels, about: "\(title) \(cwd ?? "")", lastActive: at,
+                                     channels: channels,
+                                     about: BusElection.about(title: row?["title"], firstPrompt: row?["first_prompt"], cwd: cwd),
+                                     lastActive: at,
                                      asleep: asleep.contains(s.session),
                                      waiting: channels.reduce(into: [:]) { out, c in
                                          if let t = tuned.topic(of: s.session, channel: c, now: now), t.state == .waiting {

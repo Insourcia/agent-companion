@@ -19,8 +19,14 @@ public struct RegistryEntry: Codable, Sendable, Hashable {
     public var waitingFor: String?
     /// Socket for inter-session messaging: the `uds:<path>` address does not change when the session is renamed.
     public var messagingSocketPath: String?
+    /// Remote Control session (`claude remote-control`, `/remote-control`): its identifier on claude.ai
+    /// (`session_…`). Such a session is used from claude.ai or the phone, often with no terminal tab to go to.
+    public var bridgeSessionId: String?
 
-    enum K: String, CodingKey { case pid, sessionId, cwd, procStart, status, name, version, kind, updatedAt, statusUpdatedAt, waitingFor, messagingSocketPath }
+    enum K: String, CodingKey {
+        case pid, sessionId, cwd, procStart, status, name, version, kind, updatedAt, statusUpdatedAt, waitingFor, messagingSocketPath
+        case bridgeSessionId
+    }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: K.self)
         pid = try c.decode(Int32.self, forKey: .pid)
@@ -35,6 +41,14 @@ public struct RegistryEntry: Codable, Sendable, Hashable {
         statusUpdatedAt = try? c.decodeIfPresent(Int64.self, forKey: .statusUpdatedAt)
         waitingFor = try? c.decodeIfPresent(String.self, forKey: .waitingFor)
         messagingSocketPath = try? c.decodeIfPresent(String.self, forKey: .messagingSocketPath)
+        bridgeSessionId = try? c.decodeIfPresent(String.self, forKey: .bridgeSessionId)
+    }
+
+    /// Page of a Remote Control session on claude.ai, where it is read and answered.
+    public var remoteURL: String? {
+        guard let id = bridgeSessionId, id.hasPrefix("session_"),
+              id.dropFirst("session_".count).allSatisfy({ $0.isLetter || $0.isNumber }) else { return nil }
+        return "https://claude.ai/code/\(id)"
     }
 
     /// Rereads the registry entry for this PID.

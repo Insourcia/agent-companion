@@ -176,6 +176,7 @@ extension Services {
             }
             var o = outcome(r.outcome); o["action"] = .string(r.action); o["session"] = .string(id)
             if let c = r.command { o["command"] = .string(c) }
+            if let u = r.url { o["url"] = .string(u) }
             return .object(o)
         }
         // Rooms: discussion between open sessions, led by a moderator session (Rooms).
@@ -239,6 +240,7 @@ extension Services {
             let r = try lifecycle.wake(id, ask: p?["ask"]?.boolValue ?? false, localOK: p?["local_ok"]?.boolValue ?? false)
             var o = outcome(r.outcome); o["action"] = .string(r.action); o["session"] = .string(id)
             if let c = r.command { o["command"] = .string(c) }
+            if let u = r.url { o["url"] = .string(u) }
             return .object(o)
         }
         s.register("sessions.wake_here") { p in

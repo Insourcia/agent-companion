@@ -89,18 +89,24 @@ struct RootView: View {
         } message: {
             Text(model.errorMessage ?? "")
         }
-        .alert(item: $model.openFailure) { f in
-            Alert(title: Text("Can't go to the tab of “\(f.session.title)”"),
-                  message: Text(f.message + (f.session.state.isLive
-                      ? L(". The session runs outside iTerm: its resume command can reopen it elsewhere once it stops.")
-                      : ".")),
-                  primaryButton: f.session.state.isLive
-                      ? .default(Text("Copy resume command")) { model.copyResumeCommand(f.session) }
-                      : .default(Text("Resume in a new tab")) {
-                          Task { await model.act("sessions.open", ["id": .string(f.session.id), "ask": true]) } },
-                  secondaryButton: f.session.state.isLive
-                      ? .cancel(Text("Close"))
-                      : .default(Text("Copy resume command")) { model.copyResumeCommand(f.session) })
+        .alert(openFailureTitle, isPresented: Binding(get: { model.openFailure != nil }, set: { if !$0 { model.openFailure = nil } }),
+               presenting: model.openFailure) { f in
+            // From a bus thread: a new session takes the thread over, the offer that matters when the session holding it
+            // runs elsewhere (Remote Control, another terminal) or does not exist.
+            if let t = f.thread {
+                Button("New session for this thread…") {
+                    DispatchQueue.main.async { model.busStart(bus: t.bus, thread: t.thread, near: f.session?.id) }
+                }
+            }
+            if let s = f.session {
+                if !s.state.isLive {
+                    Button("Resume in a new tab") { Task { await model.act("sessions.open", ["id": .string(s.id), "ask": true]) } }
+                }
+                Button("Copy resume command") { model.copyResumeCommand(s) }
+            }
+            Button("Close", role: .cancel) { model.openFailure = nil }
+        } message: { f in
+            Text(openFailureMessage(f))
         }
         .confirmationDialog(deleteTitle, isPresented: Binding(get: { model.confirmDelete != nil }, set: { if !$0 { model.confirmDelete = nil } }),
                             titleVisibility: .visible) {
@@ -123,6 +129,21 @@ struct RootView: View {
         } message: {
             Text("When a bus message arrives on a thread of this session, it drafts the reply without tools, from what it knows, and the reply is sent in your name without you reviewing it. It starts with “[réponse automatique … non relue]”. Cap per sender and per day at API prices, paid by your account: $\(Int(BusAutoReply.defaultDailyUSD)) by default (agco bus auto --cap).")
         }
+    }
+
+    var openFailureTitle: String {
+        guard let f = model.openFailure else { return "" }
+        if let s = f.session { return L(format: "Can't go to the tab of “%@”", s.title) }
+        return L(format: "No session follows thread #%@", f.thread?.thread ?? "")
+    }
+
+    func openFailureMessage(_ f: AppModel.OpenFailure) -> String {
+        var text = f.message
+        if let s = f.session {
+            text += s.state.isLive ? L(". The session runs outside iTerm: its resume command can reopen it elsewhere once it stops.") : "."
+        }
+        if f.thread != nil { text += " " + L("A new session can take the thread over: it starts with its messages.") }
+        return text
     }
 
     var deleteTitle: String {

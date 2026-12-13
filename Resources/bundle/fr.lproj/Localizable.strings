@@ -3796,7 +3796,6 @@
 "Give a thread to a session: it follows the thread from now on, with the messages not yet delivered." = "Confier un fil à une session : elle le suit désormais, avec les messages pas encore remis.";
 "Thread #%@ given to session %@ (%lld unanswered message(s) put in its queue)" = "Fil #%@ confié à la session %@ (%lld message(s) sans réponse mis dans sa file)";
 "Give to…" = "Confier à…";
-"This session follows the thread from now on and receives its messages still waiting for an answer." = "Cette session suit désormais le fil et reçoit ses messages encore en attente de réponse.";
 "Recipient's session: the 8 characters after # in its label." = "Session destinataire : les 8 caractères après # dans son étiquette.";
 "--to-session expects the 8 characters after # in the session's label, not %@" = "--to-session attend les 8 caractères après # dans l'étiquette de la session, pas %@";
 "new thread, addressed to you by name." = "nouveau fil, adressé à toi nommément.";
@@ -4049,5 +4048,28 @@
 "copy behind: updated first" = "copie en retard : mise à jour d'abord";
 "copies differ: merged first" = "copies différentes : fusionnées d'abord";
 "no copy: copied first" = "pas de copie : copiée d'abord";
-"week %lld %%" = "semaine %lld %%";
+"week %lld %% left" = "semaine %lld %% restants";
+"5 h %lld %% left" = "5 h %lld %% restants";
 "Profile to resume in (claude-1, ~/.claude-2…): its copy is brought up to date first; a session running elsewhere is moved." = "Profil où reprendre (claude-1, ~/.claude-2…) : sa copie est d'abord mise à jour ; une session qui tourne ailleurs y est déplacée.";
+
+/* Bus threads: unread count per bus, new session for a thread, Remote Control sessions (2026-12-13) */
+"%@ · %lld unread" = "%@ · %lld non lus";
+"Marks the threads of every bus you read as read, not only the one shown." = "Marque comme lus les fils de tous les bus que vous lisez, pas seulement celui affiché.";
+"Remote Control session: claude.ai page opened (%@)" = "Session Remote Control : page claude.ai ouverte (%@)";
+"Remote Control session: claude.ai page opened" = "Session Remote Control : page claude.ai ouverte";
+"--- %@, you (%@):" = "--- %@, toi (%@) :";
+"--- %@, %@:" = "--- %@, %@ :";
+"Agent Companion: the user opened this session to handle thread #%@ of the bus “%@” with %@. Its messages, oldest first:" = "Agent Companion : l'utilisateur a ouvert cette session pour traiter le fil #%@ du bus « %@ » avec %@. Ses messages, du plus ancien au plus récent :";
+"(%lld earlier messages left out: agco bus show #%@ --bus %@ shows them.)" = "(%lld messages plus anciens omis : agco bus show #%@ --bus %@ les affiche.)";
+"Start with what the last message of %@ asks. To reply in this thread: agco bus send %@ \"<reply>\" --bus %@ --thread #%@. Show the user your reply before sending it: it goes out in their name." = "Commence par ce que demande le dernier message de %@. Pour répondre dans ce fil : agco bus send %@ \"<réponse>\" --bus %@ --thread #%@. Montre ta réponse à l'utilisateur avant de l'envoyer : elle part en son nom.";
+"first prompt of the session: cannot write %@" = "premier prompt de la session : impossible d'écrire %@";
+"thread of the session the user opened for it; this message came while it was starting." = "fil de la session que l'utilisateur a ouverte pour lui ; ce message est arrivé pendant son démarrage.";
+"no Claude Code profile followed: none to start the session in" = "aucun profil Claude Code suivi : aucun où démarrer la session";
+"no message in thread #%@" = "aucun message dans le fil #%@";
+"Folder of the new session for thread #%@" = "Dossier de la nouvelle session pour le fil #%@";
+"Start the session" = "Démarrer la session";
+"New session…" = "Nouvelle session…";
+"The session you pick follows the thread from now on and receives its messages still waiting for an answer. New session: started in the folder you choose, with the thread's messages." = "La session choisie suit désormais le fil et reçoit ses messages encore en attente de réponse. Nouvelle session : démarrée dans le dossier que vous choisissez, avec les messages du fil.";
+"New session for this thread…" = "Nouvelle session pour ce fil…";
+"No session follows thread #%@" = "Aucune session ne suit le fil #%@";
+"A new session can take the thread over: it starts with its messages." = "Une nouvelle session peut reprendre le fil : elle démarre avec ses messages.";

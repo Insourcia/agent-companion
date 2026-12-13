@@ -416,8 +416,9 @@ struct ResumeProfileMenu: View {
         guard let q = model.quotaCards.first(where: { $0.profileID == p.id }) else { return [] }
         let now = Date()
         var out: [String] = []
-        if let f = q.session(now: now) { out.append("5 h \(Int(f.used.rounded())) %") }
-        if let w = q.forecast("seven_day"), w.reset > now { out.append(L(format: "week %lld %%", Int(w.used.rounded()))) }
+        // Left, like the menu bar and the Quotas pane: "86 %" read as what remains when it was what was used.
+        if let f = q.session(now: now) { out.append(L(format: "5 h %lld %% left", Int((100 - f.used).rounded()))) }
+        if let w = q.forecast("seven_day"), w.reset > now { out.append(L(format: "week %lld %% left", Int((100 - w.used).rounded()))) }
         return out
     }
 }

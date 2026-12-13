@@ -8,6 +8,21 @@ import GRDB
 /// `profiles.*` methods from the multi-account spec: add an account, share the configuration, pick the profile of a
 /// new session.
 extension Services {
+    /// Profile a new session starts in (`bus.start`): the shell `claude` function's rule, the pinned profile, then the
+    /// folder rule, then the most headroom (`ProfilePicker`).
+    static func newSessionProfile(_ d: Daemon, cwd: String) throws -> String {
+        let all = try d.db.read { try ProfileRow.fetchAll($0) }.filter { $0.agent == "claude-code" }
+        let candidates = all.map { ProfilePicker.Candidate(id: $0.id, configDir: $0.configDir, label: $0.label, enabled: $0.enabled,
+                                                           account: $0.accountUUID) }
+        let current = try d.db.read { try QuotaQueries.current($0) }
+        let rules = FolderRules.decode(try d.db.read { try String.fetchOne($0, sql: "SELECT value FROM settings WHERE key=?", arguments: [FolderRules.key]) })
+        guard case .chosen(let c) = ProfilePicker.choose(candidates, pinned: d.setting("profiles.pinned", as: Int64.self), rules: rules,
+                                                         cwd: cwd, current: current) else {
+            throw AgtError.refused(L("no Claude Code profile followed: none to start the session in"))
+        }
+        return c.profile.configDir
+    }
+
     static func registerProfileMethods(_ d: Daemon) {
         let s = d.server
         let home = FileManager.default.homeDirectoryForCurrentUser.path

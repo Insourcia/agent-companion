@@ -162,9 +162,11 @@ public final class Lifecycle: @unchecked Sendable {
     // MARK: open / wake
 
     public struct OpenResult: Sendable {
-        public var action: String         // "focus" or "nouvel_onglet"
+        public var action: String         // "focus", "nouvel_onglet" or "remote"
         public var command: String?
         public var outcome: ScriptOutcome
+        /// "remote": the claude.ai page of the session, which the app opens.
+        public var url: String? = nil
     }
 
     /// `configDir`: profile to resume in, instead of the stored command of the asleep state or the default rule.
@@ -172,6 +174,13 @@ public final class Lifecycle: @unchecked Sendable {
     public func open(_ id: String, configDir: String? = nil, ask: Bool = false, localOK: Bool = false) throws -> OpenResult {
         _ = live.refreshNow()
         if let l = live.live(sessionID: id) {
+            // A Remote Control session with no known tab (run by `claude remote-control`, in tmux or in the
+            // background): its place is its claude.ai page. Seen on 2026-12-13: "Go to session" on a bus thread
+            // offered to copy the resume command of a session that was running, used from the phone.
+            let inTab = l.tty.map { t in live.tabs().contains { $0.tty == t } } ?? false
+            if !inTab, let url = l.entry.remoteURL {
+                return OpenResult(action: "remote", command: nil, outcome: ScriptOutcome(ran: true, output: "remote", handoff: nil, bundleID: nil), url: url)
+            }
             guard let tty = l.tty else { throw AgtError.refused(L(format: "live session (pid %@) without a terminal", "\(l.entry.pid)")) }
             let kinds = kindHosting(tty: tty)
             for k in kinds {

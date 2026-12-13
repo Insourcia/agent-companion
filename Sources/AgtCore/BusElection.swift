@@ -88,6 +88,21 @@ public enum BusElection {
         "here", "some", "more", "does", "done", "like", "thanks",
     ]
 
+    /// What a session's words are matched against: the title the app shows, otherwise its first prompt, and its
+    /// folder below the home folder. A first prompt written by a program (a wake-up by Agent Companion, a task
+    /// notification) says nothing of the topic, and the home folder holds the user's name, which a message greeting them
+    /// shares with every session: on 2026-12-12 a request went to a session on "cette, insourcia, pour, alice", taken
+    /// from such a wake-up and from `/Users/alice`.
+    public static func about(title: String?, firstPrompt: String?, cwd: String?, home: String = NSHomeDirectory()) -> String {
+        let named = title.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.flatMap { $0.isEmpty ? nil : $0 }
+        let prompt = firstPrompt.map { cleanPrompt($0).trimmingCharacters(in: .whitespacesAndNewlines) }
+            .flatMap { $0.isEmpty || $0.hasPrefix("<") ? nil : $0 }
+        var folder = cwd ?? ""
+        let root = home.hasSuffix("/") ? home : home + "/"
+        if folder.hasPrefix(root) { folder = String(folder.dropFirst(root.count)) } else if folder == home { folder = "" }
+        return [named ?? prompt ?? "", folder].filter { !$0.isEmpty }.joined(separator: " ")
+    }
+
     /// Words of a channel name (`cadence-inpi`, `ocr`): chosen on purpose to name a topic, so short ones count too.
     static func channelWords(_ channel: String) -> Set<String> {
         Set(channel.split(whereSeparator: { !$0.isLetter && !$0.isNumber })

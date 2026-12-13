@@ -95,7 +95,15 @@ final class AppModel: ObservableObject {
     @Published var busTeamHome = "~/.agent-bus"
     @Published var busSelected: String?
     @Published var busThreadSelection: String?
-    @Published var busUnread = 0
+    /// Unread messages per bus, every bus the index knows, read or not (`reloadBusUnread`).
+    @Published var busUnreadByBus: [String: Int] = [:]
+    /// Unread messages of the buses being read: the sidebar badge, the menu bar bubble and "Mark all as read". A bus
+    /// no longer read keeps its unread threads out of the count (seen on 2026-12-13: 9 messages of the old NATS bus kept
+    /// the badge at 9 while the bus shown had none, and "Mark all as read" stayed disabled).
+    var busUnread: Int {
+        let read = Set(busInfos.filter(\.enabled).map(\.bus))
+        return busUnreadByBus.reduce(0) { $0 + (busInfos.isEmpty || read.contains($1.key) ? $1.value : 0) }
+    }
     // Team, "observe" step (TeamViews)
     @Published var teamEnabled = false
     @Published var teamDiscreet = Set<String>()
@@ -427,7 +435,12 @@ final class AppModel: ObservableObject {
             scripts += r["applescripts"]?.stringArray ?? []
             scripts += r["handoffs"]?.stringArray ?? []
             for s in scripts { LocalScript.run(s) }
-            if ["sessions.open", "sessions.wake", "send.resume"].contains(method), r["ok"]?.boolValue != false { Self.bringTerminalForward(r["terminal_bundle"]?.stringValue) }
+            if let u = r["url"]?.stringValue, r["action"]?.stringValue == "remote", let url = URL(string: u) {
+                // Remote Control session: its claude.ai page, in the browser or the Claude app.
+                NSWorkspace.shared.open(url)
+            } else if ["sessions.open", "sessions.wake", "send.resume", "bus.go", "bus.start"].contains(method), r["ok"]?.boolValue != false {
+                Self.bringTerminalForward(r["terminal_bundle"]?.stringValue)
+            }
             return r
         } catch AgtClient.Failure.remote(let e) {
             AgtLog.shared.info("refus du démon pour \(method)")
@@ -466,12 +479,15 @@ final class AppModel: ObservableObject {
         Task { await act("sessions.open", ["id": .string(s.id), "ask": true], onRefused: { self.openFailure = OpenFailure(session: s, message: $0) }) }
     }
 
-    /// P1, error case: the tab is unreachable. The sheet then offers to resume or the command.
+    /// P1, error case: the tab is unreachable. The sheet then offers to resume or the command. From a bus thread
+    /// (`thread`), also a new session for the thread; `session` is nil when no session follows it.
     struct OpenFailure: Identifiable {
-        var id: String { session.id }
-        let session: SessionSummary
+        let id = UUID()
+        let session: SessionSummary?
         let message: String
+        var thread: BusThreadRef? = nil
     }
+    struct BusThreadRef: Equatable { var bus: String; var thread: String }
     @Published var openFailure: OpenFailure?
 
     func wake(_ list: [SessionSummary]) {

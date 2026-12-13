@@ -80,7 +80,7 @@ struct MenuBarLabel: View {
         // A session waiting for a permission or an answer shows up as an orange hand and their count,
         // before the quotas: it is the only signal in the bar that calls for an action.
         let waiting = model.waitingSessions.count
-        // Unread bus messages show as a blue chat bubble after the hand: something to read, not to answer.
+        // Unread bus messages show as a blue chat bubble after the hand, without a count: something to read, not to answer.
         let unread = model.busUnread
         if readings.isEmpty && waiting == 0 && unread == 0 {
             Image(nsImage: Self.lantern).accessibilityLabel("Agent Companion")
@@ -138,12 +138,10 @@ private struct MenuBarValues: View {
                 }
                 .foregroundStyle(attention)
             }
+            // The bubble alone: it says there is something to read, the count is in the window's sidebar.
             if unread > 0 {
-                HStack(spacing: 2) {
-                    Image(systemName: "bubble.left.fill").font(.system(size: 11, weight: .semibold))
-                    Text("\(unread)").font(.system(size: 12, weight: .semibold)).monospacedDigit()
-                }
-                .foregroundStyle(message)
+                Image(systemName: "bubble.left.fill").font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(message)
             }
             if !readings.isEmpty {
                 VStack(alignment: .trailing, spacing: -1) {

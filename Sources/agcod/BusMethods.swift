@@ -302,7 +302,48 @@ extension Services {
             var o = outcome(r.outcome)
             o["session"] = .string(id); o["action"] = .string(r.action)
             if let cmd = r.command { o["command"] = .string(cmd) }
+            if let u = r.url { o["url"] = .string(u) }
             return .object(o)
+        }
+        /// New session for a thread ("New session…", `agco bus start`): a tab in `cwd` (default: the folder of the
+        /// session attached to the thread), started with the thread in its first prompt. The thread is handed to it on
+        /// its first hook (`BusStarts`).
+        s.register("bus.start") { p in
+            guard let name = p?["bus"]?.stringValue, let thread = p?["thread"]?.stringValue else { throw AgtError.invalid(L("bus and thread expected")) }
+            let c = try svc.config(name)
+            let messages = try d.db.read { db in
+                try Row.fetchAll(db, sql: "SELECT stream, seq, sender, ts, text FROM bus_messages WHERE bus_id=? AND thread=? ORDER BY ts, seq",
+                                 arguments: [name, thread]).map {
+                    BusStart.Message(stream: $0["stream"] ?? "", seq: $0["seq"] ?? 0, sender: $0["sender"] ?? "?", ts: $0["ts"] ?? 0, text: $0["text"] ?? "")
+                }
+            }
+            guard !messages.isEmpty else { throw AgtError.notFound(L(format: "no message in thread #%@", thread)) }
+            let asked = p?["cwd"]?.stringValue.map { ($0 as NSString).expandingTildeInPath }.flatMap { $0.isEmpty ? nil : $0 }
+            let holder = asked == nil ? (try? resolveThreadSession(d, c, thread)) : nil
+            let cwd = asked ?? holder.flatMap { try? sessionCwd(d, $0) } ?? NSHomeDirectory()
+            var isDir: ObjCBool = false
+            guard FileManager.default.fileExists(atPath: cwd, isDirectory: &isDir), isDir.boolValue else {
+                throw AgtError.invalid(L(format: "folder not found: %@", cwd))
+            }
+            let configDir = try newSessionProfile(d, cwd: cwd)
+            let id = UUID().uuidString.lowercased()
+            let brief = BusStart.prompt(bus: name, busLabel: c.label, thread: thread, me: c.identity, messages: messages)
+            let file = try BusStart.writePrompt(brief.text, session: id)
+            let cmd = BusStart.launchCommand(cwd: cwd, configDir: configDir, session: id, promptFile: file)
+            busStarts.add(id, .init(bus: name, identity: c.identity, thread: thread, carried: brief.carried, promptFile: file, at: nowMs()))
+            var out: [String: JSONValue]
+            do {
+                out = outcome(try lifecycle.newTab(command: cmd, ask: p?["ask"]?.boolValue ?? false, localOK: p?["local_ok"]?.boolValue ?? false))
+            } catch {
+                busStarts.cancel(id)
+                try? FileManager.default.removeItem(atPath: file)
+                throw error
+            }
+            try d.db.write { try BusStore.markRead($0, bus: c, thread: thread) }
+            d.server.notifyChanged(["bus_threads"])
+            AgtLog.shared.info("space: new session \(id.prefix(8)) opened for thread #\(thread) in \(cwd)")
+            out["session"] = .string(id); out["action"] = .string("nouvel_onglet"); out["command"] = .string(cmd); out["cwd"] = .string(cwd)
+            return .object(out)
         }
         /// Draft reply to a thread, written by the session attached to the thread ("Ask this session…").
         /// Nothing is sent: the draft, redacted like a diagnostic, goes back to the app.
