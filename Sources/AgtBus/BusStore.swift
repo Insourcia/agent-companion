@@ -379,8 +379,46 @@ public enum BusStore {
         return thread
     }
 
+    /// `column` names this Mac (`me`, `me@host`, `me#tag`), as an SQL condition.
+    static func mine(_ column: String) -> String {
+        "(\(column) = :me OR \(column) LIKE :me || '@%' OR \(column) LIKE :me || '#%')"
+    }
+
+    /// Messages of the `bus_threads` row being updated that wait for this Mac's reply: addressed to it (a broadcast to
+    /// all does not wait for one), and later than both its last message in the thread and the date the user closed the
+    /// thread without replying. Reading the thread does not count: the menu bar bubble reminds of a message until it is dealt with
+    /// (2026-12-13).
+    static let awaitingSQL = """
+        (SELECT count(*) FROM bus_messages m WHERE m.bus_id=bus_threads.bus_id AND m.thread=bus_threads.thread
+           AND \(mine("m.recipient")) AND NOT \(mine("m.sender"))
+           AND m.ts > max(coalesce(bus_threads.dismissed_upto, 0),
+                          coalesce((SELECT max(o.ts) FROM bus_messages o
+                                    WHERE o.bus_id=bus_threads.bus_id AND o.thread=bus_threads.thread AND \(mine("o.sender"))), 0)))
+        """
+
+    /// Recomputes `awaiting` for every thread of a bus: threads from before the column, or before a rule change.
+    public static func recountAwaiting(_ db: Database, bus: BusConfig) throws {
+        try db.execute(sql: "UPDATE bus_threads SET awaiting=\(awaitingSQL) WHERE bus_id=:bus", arguments: ["bus": bus.name, "me": bus.identity])
+    }
+
+    /// Closes a thread without replying, up to its last message: it no longer waits for a reply until a new message
+    /// comes. `upto` puts back a previous date (`nil`: reopens it). Returns the previous date.
+    @discardableResult
+    public static func dismiss(_ db: Database, bus: BusConfig, thread: String, upto: Int64?? = .none) throws -> Int64? {
+        guard let row = try Row.fetchOne(db, sql: "SELECT dismissed_upto FROM bus_threads WHERE bus_id=? AND thread=?",
+                                         arguments: [bus.name, thread]) else { throw BusStoreError.threadNotFound }
+        let previous: Int64? = row["dismissed_upto"]
+        let date: Int64? = try upto ?? Int64.fetchOne(db, sql: "SELECT max(ts) FROM bus_messages WHERE bus_id=? AND thread=?",
+                                                       arguments: [bus.name, thread])
+        // Two statements: a SET expression reads the row as it was before the UPDATE.
+        try db.execute(sql: "UPDATE bus_threads SET dismissed_upto=? WHERE bus_id=? AND thread=?", arguments: [date, bus.name, thread])
+        try db.execute(sql: "UPDATE bus_threads SET awaiting=\(awaitingSQL) WHERE bus_id=:bus AND thread=:thread",
+                       arguments: ["bus": bus.name, "thread": thread, "me": bus.identity])
+        return previous
+    }
+
     /// Recomputes a thread's aggregates from its messages: subject and kind of the first message,
-    /// last sequence, unread count (messages received after the read position).
+    /// last sequence, unread count (messages received after the read position), messages waiting for a reply.
     public static func rebuild(_ db: Database, bus: BusConfig, thread: String) throws {
         guard let first = try Row.fetchOne(db, sql: """
             SELECT text, kind FROM bus_messages WHERE bus_id=? AND thread=? ORDER BY ts, seq LIMIT 1
@@ -396,7 +434,8 @@ public enum BusStore {
               updated_at=(SELECT max(ts) FROM bus_messages WHERE bus_id=:bus AND thread=:thread),
               unread=(SELECT count(*) FROM bus_messages m WHERE m.bus_id=:bus AND m.thread=:thread
                       AND NOT (m.sender = :me OR m.sender LIKE :me || '@%' OR m.sender LIKE :me || '#%')
-                      AND m.ts > coalesce(bus_threads.last_read_seq, 0))
+                      AND m.ts > coalesce(bus_threads.last_read_seq, 0)),
+              awaiting=\(awaitingSQL)
             WHERE bus_id=:bus AND thread=:thread
             """, arguments: ["subject": subject, "kind": first["kind"] as String?, "bus": bus.name, "thread": thread, "me": bus.identity])
     }
@@ -655,10 +694,11 @@ public enum BusStore {
 }
 
 public enum BusStoreError: Error, CustomStringConvertible {
-    case notFound, notOutgoing
+    case notFound, notOutgoing, threadNotFound
     public var description: String {
         switch self {
         case .notFound: L("message not found")
+        case .threadNotFound: L("thread not found")
         case .notOutgoing: L("only a message sent to a correspondent can change thread")
         }
     }

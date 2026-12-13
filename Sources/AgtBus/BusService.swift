@@ -203,6 +203,7 @@ public final class BusService: @unchecked Sendable {
             states[name] = nil
         }
         spaceNames = spaceConfigs().map(\.name) + peerConfigs().map(\.name)
+        for c in active { recountAwaitingOnce(c) }
         // Peer-to-peer teams have no reader: the node hands their messages over (`receivePeer`).
         for c in active where c.peer == nil && (readers[c.name] == nil || readers[c.name]?.cfg != c) {
             // Space team: no reader as long as this Mac cannot read the registry (invitation not yet
@@ -237,6 +238,24 @@ public final class BusService: @unchecked Sendable {
             r.start()
         }
         onChange(["bus_threads"])
+    }
+
+    /// Once per bus: threads from before `bus_threads.awaiting` get their count of messages waiting for a reply.
+    private func recountAwaitingOnce(_ c: BusConfig) {
+        let key = "bus.awaiting.1.\(c.name)"
+        guard ((try? db.read { try Bool.fetchOne($0, sql: "SELECT 1 FROM settings WHERE key=?", arguments: [key]) }) ?? nil) != true else { return }
+        do {
+            let n = try db.write { db -> Int in
+                try BusStore.recountAwaiting(db, bus: c)
+                try db.execute(sql: "INSERT INTO settings(key, value) VALUES(?, '1') ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                               arguments: [key])
+                return try Int.fetchOne(db, sql: "SELECT count(*) FROM bus_threads WHERE bus_id=? AND awaiting>0", arguments: [c.name]) ?? 0
+            }
+            AgtLog.shared.info("bus \(c.name): \(n) thread(s) waiting for a reply")
+            onChange(["bus_threads"])
+        } catch {
+            AgtLog.shared.error("bus \(c.name): awaiting recount: \(error)")
+        }
     }
 
     /// Once per bus: outgoing messages the old rule had filed in "the last thread with the

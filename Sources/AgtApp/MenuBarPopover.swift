@@ -85,9 +85,11 @@ struct MenuBarPopover: View {
                     .font(.system(size: 11)).foregroundStyle(theme.muted).monospacedDigit()
             }
             Spacer()
-            if model.busUnread > 0 {
-                Button { show(.threads) } label: {
-                    Label("\(model.busUnread)", systemImage: "bubble.left.and.bubble.right")
+            // Threads waiting for a reply, like the menu bar bubble: a click opens the one quiet the longest.
+            let awaiting = model.busAwaiting.count
+            if awaiting > 0 {
+                Button { model.openNextAwaitingThread(); AppActivation.bringToFront(openWindow) } label: {
+                    Label("\(awaiting)", systemImage: "bubble.left.and.bubble.right")
                         .font(.system(size: 11, weight: .semibold)).monospacedDigit()
                         .foregroundStyle(theme.accent)
                         .padding(.horizontal, 7).padding(.vertical, 3)
@@ -96,7 +98,7 @@ struct MenuBarPopover: View {
                 .buttonStyle(.plain)
                 // First focusable element of the window: without it, macOS draws the focus ring around it on open.
                 .focusEffectDisabled()
-                .help(model.busUnread > 1 ? "\(model.busUnread) unread bus messages" : "1 unread bus message")
+                .help(awaiting > 1 ? L(format: "%lld bus threads waiting for your reply", awaiting) : L("1 bus thread waiting for your reply"))
             }
             Circle().fill(model.daemonConnected ? theme.ok : theme.bad).frame(width: 7, height: 7)
                 .help(model.daemonConnected ? L("Daemon running") : L("Daemon unreachable"))

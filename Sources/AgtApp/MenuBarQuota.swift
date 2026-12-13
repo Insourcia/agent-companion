@@ -52,12 +52,12 @@ enum MenuBarQuota {
         return Reading(label: c.label, remaining: f?.remaining ?? max(0, min(100, 100 - w.utilization)), pace: f?.paceDelta, stale: stale)
     }
 
-    static func accessibility(_ rs: [Reading], waiting: Int = 0, unread: Int = 0) -> String {
+    static func accessibility(_ rs: [Reading], waiting: Int = 0, awaiting: Int = 0) -> String {
         var parts: [String] = []
         if waiting == 1 { parts.append(L("1 session is waiting for your reply")) }
         if waiting > 1 { parts.append(L(format: "%lld sessions are waiting for your reply", waiting)) }
-        if unread == 1 { parts.append(L("1 unread bus message")) }
-        if unread > 1 { parts.append(L(format: "%lld unread bus messages", unread)) }
+        if awaiting == 1 { parts.append(L("1 bus thread waiting for your reply")) }
+        if awaiting > 1 { parts.append(L(format: "%lld bus threads waiting for your reply", awaiting)) }
         parts += rs.map { r in
             let left = r.remaining.map { L(format: "%lld percent left this week", Int($0.rounded())) } ?? L("no reading")
             let pace = r.stale ? L(", old reading") : r.behind == true ? L(", behind pace") : r.behind == false ? L(", ahead of pace") : ""
@@ -80,13 +80,15 @@ struct MenuBarLabel: View {
         // A session waiting for a permission or an answer shows up as an orange hand and their count,
         // before the quotas: it is the only signal in the bar that calls for an action.
         let waiting = model.waitingSessions.count
-        // Unread bus messages show as a blue chat bubble after the hand, without a count: something to read, not to answer.
-        let unread = model.busUnread
-        if readings.isEmpty && waiting == 0 && unread == 0 {
+        // A bus message waiting for a reply shows as a blue chat bubble after the hand, without a count. It stays after
+        // the thread is read, until a reply or "Close without replying" (`AppModel.busAwaiting`): a reminder that a
+        // message is still to be dealt with.
+        let awaiting = model.busAwaiting.count
+        if readings.isEmpty && waiting == 0 && awaiting == 0 {
             Image(nsImage: Self.lantern).accessibilityLabel("Agent Companion")
         } else {
-            Image(nsImage: render(readings, waiting: waiting, unread: unread))
-                .accessibilityLabel(MenuBarQuota.accessibility(readings, waiting: waiting, unread: unread))
+            Image(nsImage: render(readings, waiting: waiting, awaiting: awaiting))
+                .accessibilityLabel(MenuBarQuota.accessibility(readings, waiting: waiting, awaiting: awaiting))
         }
     }
 
@@ -108,8 +110,8 @@ struct MenuBarLabel: View {
     }()
 
     /// The menu bar renders a label's text as a monochrome template: an image is drawn to keep the dots in color.
-    @MainActor private func render(_ readings: [MenuBarQuota.Reading], waiting: Int, unread: Int) -> NSImage {
-        let renderer = ImageRenderer(content: MenuBarValues(readings: readings, waiting: waiting, unread: unread, scheme: scheme))
+    @MainActor private func render(_ readings: [MenuBarQuota.Reading], waiting: Int, awaiting: Int) -> NSImage {
+        let renderer = ImageRenderer(content: MenuBarValues(readings: readings, waiting: waiting, awaiting: awaiting, scheme: scheme))
         renderer.scale = NSScreen.main?.backingScaleFactor ?? 2
         let image = renderer.nsImage ?? NSImage()
         image.isTemplate = false
@@ -120,7 +122,7 @@ struct MenuBarLabel: View {
 private struct MenuBarValues: View {
     let readings: [MenuBarQuota.Reading]
     var waiting = 0
-    var unread = 0
+    var awaiting = 0
     let scheme: ColorScheme
     private var neutral: Color { scheme == .dark ? .white : .black }
     /// System orange, readable on a light bar as well as a dark one.
@@ -138,8 +140,8 @@ private struct MenuBarValues: View {
                 }
                 .foregroundStyle(attention)
             }
-            // The bubble alone: it says there is something to read, the count is in the window's sidebar.
-            if unread > 0 {
+            // The bubble alone: it says a message waits for a reply, the count is in the window's sidebar.
+            if awaiting > 0 {
                 Image(systemName: "bubble.left.fill").font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(message)
             }

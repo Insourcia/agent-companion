@@ -133,6 +133,47 @@ import Testing
         #expect(try pool.read { try Int.fetchOne($0, sql: "SELECT count(*) FROM bus_fts WHERE bus_fts MATCH 'verifier'") } == 1)
     }
 
+    @Test func aThreadWaitsForAReplyUntilAnsweredOrClosed() throws {
+        let dir = tempDir()
+        let pool = try AgtDatabase.openWriter(paths: AgtPaths(supportDir: dir.appendingPathComponent("db")))
+        let c = bus(dir)
+        func insert(_ line: String, seq: Int64, ts: Int64) throws -> String? {
+            let e = try #require(BusEnvelope.parse(line))
+            return try pool.write { try BusStore.insert($0, bus: c, stream: "AGENTS", seq: seq, subject: nil, ts: ts, env: e) }
+        }
+        let awaiting = { try pool.read { try Int.fetchOne($0, sql: "SELECT awaiting FROM bus_threads WHERE thread='1234abcd'") } }
+        #expect(try insert("2026-11-21 bob@data#1234abcd>alice: can you check?", seq: 1, ts: 1000) == "1234abcd")
+        #expect(try awaiting() == 1)
+        try pool.write { try BusStore.markRead($0, bus: c, thread: nil) }
+        #expect(try awaiting() == 1, "reading the thread leaves it waiting")
+        // The scripts bind the thread to the session that replies.
+        try FileManager.default.createDirectory(at: dir.appendingPathComponent("threads"), withIntermediateDirectories: true)
+        try "cafe0001-0000-0000-0000-000000000000\n".write(to: dir.appendingPathComponent("threads/1234abcd"), atomically: true, encoding: .utf8)
+        try BusStore.refreshClaims(pool, bus: c)
+        #expect(try insert("2026-11-21 alice@project#cafe0001>bob: done", seq: 2, ts: 2000) == "1234abcd")
+        #expect(try awaiting() == 0, "a reply from a session of this Mac answers it")
+        #expect(try insert("2026-11-21 bob@data#1234abcd>alice: and the next step?", seq: 3, ts: 3000) == "1234abcd")
+        #expect(try awaiting() == 1)
+        // Closing without replying, reopening, then a new message after the closing.
+        #expect(try pool.write { try BusStore.dismiss($0, bus: c, thread: "1234abcd") } == nil)
+        #expect(try awaiting() == 0)
+        #expect(try pool.write { try BusStore.dismiss($0, bus: c, thread: "1234abcd", upto: .some(nil)) } == 3000)
+        #expect(try awaiting() == 1)
+        try pool.write { try BusStore.dismiss($0, bus: c, thread: "1234abcd") }
+        #expect(try insert("2026-11-21 bob@data#1234abcd>alice: one more thing", seq: 4, ts: 4000) == "1234abcd")
+        #expect(try awaiting() == 1)
+        #expect(throws: BusStoreError.self) { try pool.write { try BusStore.dismiss($0, bus: c, thread: "nothere") } }
+        // A broadcast waits for no reply.
+        let info = try #require(try insert("2026-11-21 bob@data#1234abcd>all: deploy at noon", seq: 5, ts: 5000))
+        #expect(try pool.read { try Int.fetchOne($0, sql: "SELECT awaiting FROM bus_threads WHERE thread=?", arguments: [info]) } == (info == "1234abcd" ? 1 : 0))
+        // Threads from before the column get their count back.
+        try pool.write { db in
+            try db.execute(sql: "UPDATE bus_threads SET awaiting=0")
+            try BusStore.recountAwaiting(db, bus: c)
+        }
+        #expect(try awaiting() == 1)
+    }
+
     /// Writes `inbox.log` and, for each claimed message, `claims/<byte offset>/sid` dated `at`, like the scripts'
     /// drain.
     func writeInbox(_ dir: URL, _ messages: [(text: String, session: String?, at: Int64?)]) throws {

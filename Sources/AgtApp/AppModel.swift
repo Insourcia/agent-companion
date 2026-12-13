@@ -97,12 +97,32 @@ final class AppModel: ObservableObject {
     @Published var busThreadSelection: String?
     /// Unread messages per bus, every bus the index knows, read or not (`reloadBusUnread`).
     @Published var busUnreadByBus: [String: Int] = [:]
-    /// Unread messages of the buses being read: the sidebar badge, the menu bar bubble and "Mark all as read". A bus
+    /// Unread messages of the buses being read: "Mark all as read" (the badge and the bubble follow `busAwaiting`). A bus
     /// no longer read keeps its unread threads out of the count (seen on 2026-12-13: 9 messages of the old NATS bus kept
     /// the badge at 9 while the bus shown had none, and "Mark all as read" stayed disabled).
     var busUnread: Int {
         let read = Set(busInfos.filter(\.enabled).map(\.bus))
         return busUnreadByBus.reduce(0) { $0 + (busInfos.isEmpty || read.contains($1.key) ? $1.value : 0) }
+    }
+    /// Threads where a message waits for this Mac's reply, every bus the index knows, least recently active first
+    /// (`reloadBusUnread`, `BusStore.awaitingSQL`).
+    @Published var busAwaitingAll: [BusAwaitingThread] = []
+    /// Threads waiting for a reply on the buses being read: the menu bar bubble, the sidebar badge. Reading a thread does
+    /// not take it out: a reply does, or "Close without replying" on that thread.
+    var busAwaiting: [BusAwaitingThread] {
+        let read = Set(busInfos.filter(\.enabled).map(\.bus))
+        return busAwaitingAll.filter { busInfos.isEmpty || read.contains($0.bus) }
+    }
+
+    /// Opens the thread waiting for a reply that has been quiet the longest, then the next one on each call, in a loop.
+    func openNextAwaitingThread() {
+        let w = busAwaiting
+        guard !w.isEmpty else { pane = .threads; return }
+        let current = busThreadSelection.flatMap { sel in w.firstIndex { $0.id == sel } }
+        let next = current.map { w[($0 + 1) % w.count] } ?? w[0]
+        pane = .threads
+        busSelected = next.bus
+        busThreadSelection = next.id
     }
     // Team, "observe" step (TeamViews)
     @Published var teamEnabled = false
@@ -488,6 +508,13 @@ final class AppModel: ObservableObject {
         var thread: BusThreadRef? = nil
     }
     struct BusThreadRef: Equatable { var bus: String; var thread: String }
+    struct BusAwaitingThread: Hashable, Identifiable {
+        var bus: String
+        var thread: String
+        /// Date of the thread's last message.
+        var updatedAt: Int64
+        var id: String { "\(bus)|\(thread)" }
+    }
     @Published var openFailure: OpenFailure?
 
     func wake(_ list: [SessionSummary]) {

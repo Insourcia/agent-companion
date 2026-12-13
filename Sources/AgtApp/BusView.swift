@@ -15,6 +15,10 @@ struct BusThreadRow: Identifiable, Hashable {
     var updatedAt: Int64
     var unread: Int
     var count: Int
+    /// Messages waiting for this Mac's reply (`BusStore.awaitingSQL`).
+    var awaiting = 0
+    /// Date of the last message when the thread was closed without replying.
+    var dismissedUpto: Int64?
 
     /// Label of the session on this machine that opened the thread, until the peer has replied to it.
     var openedBy: String? { BusThreads.ownTag(thread, remote: remote) }
@@ -95,6 +99,10 @@ extension AppModel {
                 try Row.fetchAll(db, sql: "SELECT bus_id, sum(unread) AS n FROM bus_threads GROUP BY bus_id HAVING n > 0")
             }) ?? []
             busUnreadByBus = Dictionary(rows.map { (($0["bus_id"] as String?) ?? "", ($0["n"] as Int?) ?? 0) }, uniquingKeysWith: +)
+            let awaiting = (try? await db.read { db in
+                try Row.fetchAll(db, sql: "SELECT bus_id, thread, updated_at FROM bus_threads WHERE awaiting > 0 ORDER BY updated_at")
+            }) ?? []
+            busAwaitingAll = awaiting.map { BusAwaitingThread(bus: $0["bus_id"] ?? "", thread: $0["thread"] ?? "", updatedAt: $0["updated_at"] ?? 0) }
         }
     }
 
@@ -339,14 +347,15 @@ struct BusView: View {
         Task {
             let rows: [Row] = (try? await db.read { db in
                 try Row.fetchAll(db, sql: """
-                    SELECT bus_id, thread, subject, remote, kind, claimed_by, updated_at, unread,
+                    SELECT bus_id, thread, subject, remote, kind, claimed_by, updated_at, unread, awaiting, dismissed_upto,
                       (SELECT count(*) FROM bus_messages m WHERE m.bus_id=t.bus_id AND m.thread=t.thread) AS n
                     FROM bus_threads t WHERE bus_id=? ORDER BY updated_at DESC LIMIT 500
                     """, arguments: [bus])
             }) ?? []
             threads = rows.map { r in
                 BusThreadRow(bus: r["bus_id"], thread: r["thread"], subject: r["subject"] ?? "", remote: r["remote"] ?? "", kind: r["kind"] ?? "",
-                             claimedBy: r["claimed_by"], updatedAt: r["updated_at"] ?? 0, unread: r["unread"] ?? 0, count: r["n"] ?? 0)
+                             claimedBy: r["claimed_by"], updatedAt: r["updated_at"] ?? 0, unread: r["unread"] ?? 0, count: r["n"] ?? 0,
+                             awaiting: r["awaiting"] ?? 0, dismissedUpto: r["dismissed_upto"])
             }
             model.reloadBusUnread()
         }
@@ -393,13 +402,20 @@ struct BusThreadCell: View {
                     }
                 }
                 Text(t.subject).font(Typo.secondary.weight(t.unread > 0 ? .semibold : .regular)).foregroundStyle(theme.text).lineLimit(2)
-                Text(L(format: "%@ · %lld message%@", kindLabel, t.count, t.count > 1 ? "s" : "") + (t.unread == 1 ? L(" · 1 unread") : t.unread > 1 ? L(format: " · %lld unread", t.unread) : ""))
-                    .font(Typo.secondary).foregroundStyle(theme.muted)
+                HStack(spacing: 6) {
+                    Text(L(format: "%@ · %lld message%@", kindLabel, t.count, t.count > 1 ? "s" : "") + (t.unread == 1 ? L(" · 1 unread") : t.unread > 1 ? L(format: " · %lld unread", t.unread) : ""))
+                        .foregroundStyle(theme.muted)
+                    // Same mark as the menu bar bubble: it stays once the thread is read, until a reply.
+                    if t.awaiting > 0 {
+                        Label("Waiting for your reply", systemImage: "bubble.left.fill").foregroundStyle(theme.accent)
+                    }
+                }
+                .font(Typo.secondary)
             }
         }
         .padding(.vertical, 3)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(t.unread > 0 ? L("unread, ") : "")\(kindLabel), \(t.remote), \(t.subject)")
+        .accessibilityLabel("\(t.awaiting > 0 ? L("waiting for your reply, ") : "")\(t.unread > 0 ? L("unread, ") : "")\(kindLabel), \(t.remote), \(t.subject)")
     }
 }
 
@@ -432,6 +448,7 @@ struct BusThreadDetail: View {
                         Text(L(format: "Thread #%@ · with %@", thread.thread, thread.remote) + (thread.claimedBy.map { id in L(format: " · claimed by %@", holderName(id)) } ?? ""))
                             .font(Typo.secondary).foregroundStyle(theme.muted)
                     }
+                    replyState
                 }
                 Spacer()
                 Menu("Give to…") {
@@ -451,6 +468,11 @@ struct BusThreadDetail: View {
                     .disabled(!model.daemonConnected)
                 Button("Mark as read") { Task { await model.act("bus.read", ["bus": .string(thread.bus), "thread": .string(thread.thread)]) } }
                     .disabled(thread.unread == 0)
+                if thread.awaiting > 0 {
+                    Button("Close without replying") { dismiss(upto: .none) }
+                        .help("No reply needed: the bubble in the menu bar stops reminding you of this thread until a new message comes.")
+                        .disabled(!model.daemonConnected)
+                }
             }
             .padding(12)
             Rectangle().fill(theme.line).frame(height: 1)
@@ -470,6 +492,32 @@ struct BusThreadDetail: View {
         .onAppear(perform: load)
         .onChange(of: thread) { _, _ in load() }
         .onChange(of: model.lastDataAt) { _, _ in load() }
+    }
+
+    /// Whether the thread waits for a reply, or was closed without one (with a way back).
+    @ViewBuilder var replyState: some View {
+        if thread.awaiting > 0 {
+            Label("Waiting for your reply", systemImage: "bubble.left.fill").font(Typo.secondary).foregroundStyle(theme.accent)
+        } else if let upto = thread.dismissedUpto, upto > lastOwnMessage {
+            HStack(spacing: 6) {
+                Text("Closed without replying").foregroundStyle(theme.muted)
+                Button("Reopen") { dismiss(upto: .some(nil)) }.buttonStyle(.link).disabled(!model.daemonConnected)
+            }
+            .font(Typo.secondary)
+        }
+    }
+
+    /// Date of this Mac's last message in the thread (0: none).
+    var lastOwnMessage: Int64 {
+        let me = info?.identity ?? ""
+        return messages.last { $0.sender == me || $0.sender.hasPrefix("\(me)@") || $0.sender.hasPrefix("\(me)#") }?.ts ?? 0
+    }
+
+    /// "Close without replying" (`upto` absent), or "Reopen" (`upto` nil).
+    func dismiss(upto: Int64??) {
+        var p: [String: JSONValue] = ["bus": .string(thread.bus), "thread": .string(thread.thread)]
+        if let upto { p["upto"] = upto.map { .int($0) } ?? .null }
+        Task { await model.act("bus.dismiss", p) }
     }
 
     /// Title of the session that holds the thread, its identifier when it is not in the list.

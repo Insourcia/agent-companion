@@ -566,8 +566,6 @@
 
 /* AgtApp/MenuBarPopover.swift */
 "%lld live · %lld asleep · %@" = "%lld vivantes · %lld endormies · %@";
-"%lld unread bus messages" = "%lld messages du bus non lus";
-"1 unread bus message" = "1 message du bus non lu";
 "5 hours" = "5 heures";
 "Daemon running" = "Démon actif";
 "Daemon unreachable" = "Démon injoignable";
@@ -933,7 +931,6 @@
 
 /* AgtApp/RootView.swift */
 "%@, %@ of memory for sessions" = "%@, %@ de mémoire pour les sessions";
-"%@, %lld unread" = "%@, %lld non lus";
 "%lld sessions indexed" = "%lld sessions indexées";
 "%lld sessions were open before the restart. Reopen them in iTerm?" = "%lld sessions ouvertes avant le redémarrage. Les rouvrir dans iTerm ?";
 ". The session runs outside iTerm: its resume command can reopen it elsewhere once it stops." = ". La session tourne hors d'iTerm : sa commande de reprise permet de la rouvrir ailleurs une fois arrêtée.";
@@ -4073,3 +4070,14 @@
 "New session for this thread…" = "Nouvelle session pour ce fil…";
 "No session follows thread #%@" = "Aucune session ne suit le fil #%@";
 "A new session can take the thread over: it starts with its messages." = "Une nouvelle session peut reprendre le fil : elle démarre avec ses messages.";
+"thread not found" = "fil introuvable";
+"1 bus thread waiting for your reply" = "1 fil du bus attend votre réponse";
+"%lld bus threads waiting for your reply" = "%lld fils du bus attendent votre réponse";
+"%@, 1 waiting for your reply" = "%@, 1 attend votre réponse";
+"%@, %lld waiting for your reply" = "%@, %lld attendent votre réponse";
+"waiting for your reply, " = "attend votre réponse, ";
+"Close without replying" = "Classer sans répondre";
+"No reply needed: the bubble in the menu bar stops reminding you of this thread until a new message comes." = "Pas de réponse à faire : la bulle de la barre des menus cesse de vous rappeler ce fil jusqu'au prochain message.";
+"Closed without replying" = "Classé sans réponse";
+"Reopen" = "Rouvrir";
+", waiting for a reply" = ", attend une réponse";

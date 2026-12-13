@@ -191,7 +191,7 @@ struct BusThreadsCommand: ParsableCommand {
         let identities = me == nil ? [:] : busIdentities()
         let rows = try db.read { db in
             try Row.fetchAll(db, sql: """
-                SELECT bus_id, thread, subject, remote, kind, claimed_by, updated_at, unread, last_seq,
+                SELECT bus_id, thread, subject, remote, kind, claimed_by, updated_at, unread, awaiting, last_seq,
                   (SELECT count(*) FROM bus_messages m WHERE m.bus_id=t.bus_id AND m.thread=t.thread) AS n
                 FROM bus_threads t WHERE (?1 IS NULL OR bus_id=?1) AND (?2 = 0 OR unread > 0)
                 ORDER BY updated_at DESC LIMIT ?3
@@ -212,7 +212,8 @@ struct BusThreadsCommand: ParsableCommand {
                               "remote": .string(r["remote"] ?? ""), "kind": .string(r["kind"] ?? ""),
                               "claimed_by": (r["claimed_by"] as String?).map { .string($0) } ?? .null,
                               "participants": .array(parts.map { .string($0) }),
-                              "updated_at": .int(r["updated_at"] ?? 0), "unread": .int(r["unread"] ?? 0), "messages": .int(r["n"] ?? 0)])
+                              "updated_at": .int(r["updated_at"] ?? 0), "unread": .int(r["unread"] ?? 0),
+                              "awaiting": .int(r["awaiting"] ?? 0), "messages": .int(r["n"] ?? 0)])
             }
         }
         if opts.json { printJSON(.array(items)); return }
@@ -222,7 +223,8 @@ struct BusThreadsCommand: ParsableCommand {
             let when = formatAgo(i["updated_at"]?.intValue ?? 0)
             let parts = (i["participants"]?.arrayValue ?? []).compactMap(\.stringValue).map { String($0.prefix(8)) }
             print("\(u > 0 ? "●" : " ") #\(i["thread"]?.stringValue ?? "")  \(i["remote"]?.stringValue ?? "")  \(i["kind"]?.stringValue ?? "")  \(when)  \(i["messages"]?.intValue ?? 0) msg"
-                  + (u > 1 ? L(format: ", %lld unread", u) : u == 1 ? L(", 1 unread") : "") + (parts.isEmpty ? "" : "  ↳ " + parts.joined(separator: " + ")))
+                  + (u > 1 ? L(format: ", %lld unread", u) : u == 1 ? L(", 1 unread") : "")
+                  + ((i["awaiting"]?.intValue ?? 0) > 0 ? L(", waiting for a reply") : "") + (parts.isEmpty ? "" : "  ↳ " + parts.joined(separator: " + ")))
             print("    \(i["subject"]?.stringValue ?? "")")
         }
         if me != nil, others + free > 0 {

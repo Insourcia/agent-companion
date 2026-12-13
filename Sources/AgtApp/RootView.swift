@@ -154,13 +154,14 @@ struct RootView: View {
 
     // MARK: Sidebar
 
-    /// Sessions: those waiting for an answer (the only count that calls for action). Threads: unread messages.
+    /// Sessions: those waiting for an answer (the only count that calls for action). Threads: likewise, those where a
+    /// message waits for a reply (`AppModel.busAwaiting`); unread ones show in the list.
     /// Performance: memory of live sessions, subprocesses included (the figure that tells when to sleep them; the
     /// CPU varies too much from one minute to the next for a badge).
     func badge(_ p: Pane) -> Text? {
         switch p {
         case .sessions: model.waitingSessions.isEmpty ? nil : Text("\(model.waitingSessions.count)")
-        case .threads: model.busUnread > 0 ? Text("\(model.busUnread)") : nil
+        case .threads: model.busAwaiting.isEmpty ? nil : Text("\(model.busAwaiting.count)")
         case .performance: model.liveMemory > 0 ? Text(Format.compactBytes(model.liveMemory)) : nil
         default: nil
         }
@@ -171,7 +172,9 @@ struct RootView: View {
         case .sessions:
             let n = model.waitingSessions.count
             return n == 0 ? p.label : n == 1 ? L("Sessions, 1 waiting for your reply") : L(format: "Sessions, %lld waiting for your reply", n)
-        case .threads: return model.busUnread > 0 ? L(format: "%@, %lld unread", p.label, model.busUnread) : p.label
+        case .threads:
+            let n = model.busAwaiting.count
+            return n == 0 ? p.label : n == 1 ? L(format: "%@, 1 waiting for your reply", p.label) : L(format: "%@, %lld waiting for your reply", p.label, n)
         case .performance: return model.liveMemory > 0 ? L(format: "%@, %@ of memory for sessions", p.label, Format.bytes(model.liveMemory)) : p.label
         default: return p.label
         }

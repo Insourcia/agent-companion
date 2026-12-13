@@ -269,6 +269,16 @@ extension Services {
             d.server.notifyChanged(["bus_threads"])
             return ["ok": true]
         }
+        /// Closes a thread without replying ("Close without replying"): the menu bar bubble no longer reminds of it until
+        /// a new message comes. `upto` puts back the date returned by an earlier call (`null`: reopens the thread).
+        s.register("bus.dismiss") { p in
+            guard let name = p?["bus"]?.stringValue, let thread = p?["thread"]?.stringValue else { throw AgtError.invalid(L("bus and thread expected")) }
+            let c = try svc.config(name)
+            let upto: Int64?? = p?["upto"].map(\.intValue)
+            let previous = try d.db.write { try BusStore.dismiss($0, bus: c, thread: thread, upto: upto) }
+            d.server.notifyChanged(["bus_threads"])
+            return ["ok": true, "previous": previous.map { .int($0) } ?? .null]
+        }
         s.register("bus.detach") { p in
             guard let name = p?["bus"]?.stringValue, let stream = p?["stream"]?.stringValue, let seq = p?["seq"]?.intValue
             else { throw AgtError.invalid(L("bus, stream and seq expected")) }
