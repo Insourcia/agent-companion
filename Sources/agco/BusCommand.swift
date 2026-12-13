@@ -17,7 +17,14 @@ struct BusCommand: ParsableCommand {
 
 /// Default bus: the one given by --bus, otherwise the only active one, otherwise the one chosen with `agco bus use`.
 func defaultBus(_ given: String?) -> String {
-    if let given { return given }
+    // The name the app shows ("Insourcia (peer to peer)") names its bus as well as the identifier does. Daemon
+    // unreachable: the name as given, for the commands that only read the database.
+    if let given {
+        let buses = (try? AgtClient().call("bus.status"))?["buses"]?.arrayValue ?? []
+        if buses.contains(where: { $0["bus"]?.stringValue == given }) { return given }
+        let byLabel = buses.filter { $0["label"]?.stringValue?.caseInsensitiveCompare(given) == .orderedSame }.compactMap { $0["bus"]?.stringValue }
+        return byLabel.count == 1 ? byLabel[0] : given
+    }
     let st = daemonCall("bus.status")
     let active = (st["buses"]?.arrayValue ?? []).filter { $0["enabled"]?.boolValue == true }.compactMap { $0["bus"]?.stringValue }
     if active.count == 1 { return active[0] }
@@ -195,7 +202,7 @@ struct BusThreadsCommand: ParsableCommand {
                   (SELECT count(*) FROM bus_messages m WHERE m.bus_id=t.bus_id AND m.thread=t.thread) AS n
                 FROM bus_threads t WHERE (?1 IS NULL OR bus_id=?1) AND (?2 = 0 OR unread > 0)
                 ORDER BY updated_at DESC LIMIT ?3
-                """, arguments: [bus, unread ? 1 : 0, me == nil ? limit : 500])
+                """, arguments: [bus.map { defaultBus($0) }, unread ? 1 : 0, me == nil ? limit : 500])
         }
         var items: [JSONValue] = []
         var others = 0, free = 0
@@ -300,7 +307,7 @@ struct BusShowCommand: ParsableCommand {
             try Row.fetchAll(db, sql: """
                 SELECT bus_id, stream, seq, sender, recipient, scope, kind, ts, text FROM bus_messages
                 WHERE thread=?1 AND (?2 IS NULL OR bus_id=?2) ORDER BY ts, seq
-                """, arguments: [t, bus])
+                """, arguments: [t, bus.map { defaultBus($0) }])
         }
         if rows.isEmpty { fail(L(format: "unknown thread #%@", t), code: Exit.notFound) }
         let items: [JSONValue] = rows.map { r in

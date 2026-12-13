@@ -247,6 +247,16 @@ public final class SpaceChannel: @unchecked Sendable {
 
     // MARK: Messages
 
+    /// Member name for `to`: the exact name, or the only other member whose name starts with it, case aside
+    /// (2026-11-29 to 12-12: sessions sent to "victor" six times, refused, while the member is "victor_jumbou").
+    /// `to` unchanged when nothing or several names match: the send then refuses it with the list of members.
+    public func member(_ to: String) -> String {
+        guard to != "all", let s = try? snapshot(), s.account(of: to) == nil else { return to }
+        let own = s.handle(of: account), prefix = to.lowercased()
+        let found = s.handles.values.filter { $0 != own && $0.lowercased().hasPrefix(prefix) }
+        return found.count == 1 ? found[0] : to
+    }
+
     /// Recipient Macs of a content for `to` (short name): theirs and the sender's, who reads it back.
     /// `all`: every active Mac of the team.
     func recipients(_ to: String) throws -> (Snapshot, [RegistryDevice]) {

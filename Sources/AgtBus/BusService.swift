@@ -602,6 +602,8 @@ public final class BusService: @unchecked Sendable {
     public func send(bus name: String, to: String, text: String, scope: String?, thread: String?, file: String?,
                      session: (id: String, cwd: String)?) throws -> SendResult {
         let c = try config(name)
+        // A team member named by the start of their name gets the message under their full name.
+        let to = teamChannel(c)?.member(to) ?? to
         if file == nil { noteHint(c.name, to: to, session: session, thread: thread) }
         let text = file == nil ? BusThreads.citingThread(text, thread: thread, to: to, sessionTag: session.map { String($0.id.prefix(8)) }) : text
         if c.peer != nil {
