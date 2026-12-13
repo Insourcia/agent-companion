@@ -137,7 +137,8 @@ struct QuotasView: View {
                         let now = ctx.date
                         let history = readings[card.profileID] ?? [:]
                         VStack(alignment: .leading, spacing: 16) {
-                            ProfileQuotaCard(card: card, readings: history, now: now, refreshing: refreshing) { refresh(card.profileID) }
+                            ProfileQuotaCard(card: card, readings: history, now: now, refreshing: refreshing, refresh: { refresh(card.profileID) },
+                                             onSwitch: model.quotaCards.contains { ProfileSwitchSheet.isTarget($0, for: card) } ? { switching = card } : nil)
                             let advice = adviceFor(card, now: now)
                             if !advice.isEmpty { AdviceCard(advice: advice) }
                         }
@@ -321,6 +322,8 @@ struct ProfileQuotaCard: View {
     let now: Date
     let refreshing: Bool
     let refresh: () -> Void
+    /// "Move recent sessions…" in the header, when another account has room (`ProfileSwitchSheet`).
+    var onSwitch: (() -> Void)? = nil
 
     var weekly: QuotaForecast? { card.forecast("seven_day") }
     var session: QuotaForecast? { card.session(now: now) }
@@ -342,6 +345,7 @@ struct ProfileQuotaCard: View {
                 Text(card.title).font(.system(size: 15, weight: .semibold)).foregroundStyle(theme.text)
                 Text(card.label).font(Typo.secondary).foregroundStyle(theme.muted)
                 Spacer()
+                if let onSwitch { Button("Move recent sessions…", action: onSwitch).themedButton() }
                 if let price = card.pricePerMonth {
                     Text("\(Format.dollars(price)) / month").font(Typo.secondary).foregroundStyle(theme.muted).monospacedDigit()
                 }

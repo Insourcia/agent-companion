@@ -43,6 +43,18 @@ import Testing
         #expect(try db.read { try Int.fetchOne($0, sql: "SELECT count(*) FROM quota_readings WHERE profile_id=1") } == 1)
     }
 
+    /// 82 % used halfway through the week runs out before the reset: the advice comes before 90 %.
+    @Test func adviceWhenTheWeekIsOnCourseToRunOut() {
+        let now = nowMs(), day: Int64 = 86_400_000
+        func cur(_ id: Int64, _ used: Double) -> QuotaQueries.Current {
+            QuotaQueries.Current(profileID: id, windows: [QuotaWindow(window: "seven_day", utilization: used, resetsAt: now + 3 * day)],
+                                 source: "endpoint", readAt: now)
+        }
+        let labels: [Int64: String] = [1: "claude-1", 2: "claude-2"]
+        #expect(QuotaQueries.advice([cur(1, 82), cur(2, 18)], labels: labels)[1]?.contains("empty around") == true)
+        #expect(QuotaQueries.advice([cur(1, 40), cur(2, 18)], labels: labels)[1] == nil, "on pace: no advice")
+    }
+
     @Test func adviceNeverPointsToTheSameAccount() {
         let full = QuotaQueries.Current(profileID: 1, windows: [QuotaWindow(window: "seven_day", utilization: 95, resetsAt: nil)], source: "endpoint", readAt: 1)
         let twin = QuotaQueries.Current(profileID: 2, windows: [QuotaWindow(window: "seven_day", utilization: 10, resetsAt: nil)], source: "endpoint", readAt: 1)

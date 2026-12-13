@@ -617,8 +617,15 @@ public enum QuotaQueries {
         func name(_ c: Current) -> String { labels[c.profileID] ?? "\(c.profileID)" }
         for c in current where !c.windows.isEmpty {
             let f = five(c) ?? 0, w = week(c)
-            guard f >= 80 || w >= 90 else { continue }
-            let tight = f >= 80 ? L(format: "%@ over 5 h", left(f)) : L(format: "%@ over the week", left(w))
+            // Half the week used and on course to run out before the reset: moving sessions now spares the rest.
+            let empties = c.windows.first { $0.window == "seven_day" }.flatMap { win in
+                QuotaForecast(window: win.window, utilization: win.utilization, resetsAt: win.resetsAt,
+                              readAt: c.windowReadAt[win.window] ?? c.readAt)
+            }.flatMap { fc in w >= 50 && fc.runsOut ? fc.projectedEnd : nil }
+            guard f >= 80 || w >= 90 || empties != nil else { continue }
+            let tight = f >= 80 ? L(format: "%@ over 5 h", left(f))
+                : w >= 90 ? L(format: "%@ over the week", left(w))
+                : L(format: "%@ over the week, empty around %@", left(w), QuotaText.format(empties!, "EEE HH:mm"))
             let mine = accounts[c.profileID]
             let others = current.filter { $0.profileID != c.profileID && !$0.windows.isEmpty && (five($0) ?? 0) < 50 && week($0) < 80
                 && (mine == nil || accounts[$0.profileID] != mine) }
