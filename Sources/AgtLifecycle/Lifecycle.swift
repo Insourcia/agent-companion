@@ -177,16 +177,22 @@ public final class Lifecycle: @unchecked Sendable {
             // A Remote Control session with no known tab (run by `claude remote-control`, in tmux or in the
             // background): its place is its claude.ai page. Seen on 2026-12-13: "Go to session" on a bus thread
             // offered to copy the resume command of a session that was running, used from the phone.
-            let inTab = l.tty.map { t in live.tabs().contains { $0.tty == t } } ?? false
-            if !inTab, let url = l.entry.remoteURL {
-                return OpenResult(action: "remote", command: nil, outcome: ScriptOutcome(ran: true, output: "remote", handoff: nil, bundleID: nil), url: url)
+            // The terminal is asked first, not the cached tab list: that list can lag behind a tab opened
+            // since its last read, and a session resumed in iTerm with Remote Control on then opened its
+            // claude.ai page instead of its tab (seen on 2026-12-14).
+            let remote = l.entry.remoteURL.map {
+                OpenResult(action: "remote", command: nil, outcome: ScriptOutcome(ran: true, output: "remote", handoff: nil, bundleID: nil), url: $0)
             }
-            guard let tty = l.tty else { throw AgtError.refused(L(format: "live session (pid %@) without a terminal", "\(l.entry.pid)")) }
+            guard let tty = l.tty else {
+                if let remote { return remote }
+                throw AgtError.refused(L(format: "live session (pid %@) without a terminal", "\(l.entry.pid)"))
+            }
             let kinds = kindHosting(tty: tty)
             for k in kinds {
                 let o = try perform(k.focus(tty: tty), on: k, ask: ask, localOK: localOK)
                 if !o.ran || o.output != "absent" { return OpenResult(action: "focus", command: nil, outcome: o) }
             }
+            if let remote { return remote }
             throw AgtError.refused(L(format: "live session (pid %@, %@) outside %@", "\(l.entry.pid)", tty, kinds.map(\.name).joined(separator: L(" and "))))
         }
         let t = try target(id, configDir: configDir)
