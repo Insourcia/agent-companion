@@ -89,6 +89,21 @@ extension Transfer {
         group.wait()
     }
 
+    /// One running session moved to `to` like in a bulk switch: put to sleep, copied, then resumed in its own tab.
+    /// A session in the middle of a turn is refused rather than waited for, the caller is waiting for the answer.
+    public func moveRunning(_ id: String, to: ProfileRow, localOK: Bool) throws -> SwitchItem {
+        guard let l = lifecycle.live.live(sessionID: id) else { throw AgtError.refused(L("the session is not running")) }
+        let neverRan = l.entry.status == nil && l.entry.statusUpdatedAt == nil
+        guard l.entry.status == "idle" || neverRan else {
+            throw AgtError.refused(L("the session is answering: move it once its turn ends"))
+        }
+        guard l.profileID != to.id else { throw AgtError.refused(L(format: "the session already runs in %@", to.displayLabel)) }
+        let t = try lifecycle.target(id)
+        let r = switchOne(SwitchItem(id: id, title: t.title, state: .idle, last_message_at: t.lastMessageAt), to: to, localOK: localOK)
+        if r.outcome == .failed || r.outcome == .skipped { throw AgtError.refused(r.detail ?? L("the session was not moved")) }
+        return r
+    }
+
     func switchOne(_ item: SwitchItem, to: ProfileRow, localOK: Bool) -> SwitchItem {
         var r = item
         do {
@@ -100,7 +115,9 @@ extension Transfer {
                 r.outcome = asleep ? .asleepMoved : .moved
                 return r
             }
-            if l.entry.status != "idle" && !lifecycle.waitForIdle(l, requestedAt: nowMs()) {
+            // No status yet: Claude Code has not run a turn since this process started, it sits at its prompt.
+            let neverRan = l.entry.status == nil && l.entry.statusUpdatedAt == nil
+            if l.entry.status != "idle" && !neverRan && !lifecycle.waitForIdle(l, requestedAt: nowMs()) {
                 r.outcome = .skipped; r.detail = L("still busy, or a new turn started: left on its profile")
                 return r
             }

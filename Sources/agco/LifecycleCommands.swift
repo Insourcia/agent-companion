@@ -238,6 +238,11 @@ struct MoveCommand: ParsableCommand {
         if let from { return try bulk(from) }
         let r = daemonCall("sessions.move", ["id": .string(resolveForAction(ref)), "to": .string(to)])
         if opts.json { printJSON(r); return }
+        if let o = r["outcome"]?.stringValue {
+            // Running session: put to sleep, moved, then resumed in its tab (or left at the prompt there).
+            print(L(format: "%@ to %@", switchOutcomeLabel(o), r["to"]?.stringValue ?? ""))
+            return
+        }
         print(L(format: "%@ to %@: %@", moveActionLabel(r["action"]?.stringValue ?? ""), r["to"]?.stringValue ?? "", r["transcript"]?.stringValue ?? ""))
         print(L(format: "resume: %@", r["resume_command"]?.stringValue ?? ""))
     }

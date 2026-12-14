@@ -359,7 +359,10 @@ public final class Lifecycle: @unchecked Sendable {
                 r.scheduled.append(id)
                 continue
             }
-            if !force && l.entry.status != "idle" {
+            // No status and no status time: Claude Code has not run a turn since this process started (a session
+            // just resumed sits at its prompt). Seen on 2026-12-14: such a session was refused as "busy (status ?)".
+            let neverRan = l.entry.status == nil && l.entry.statusUpdatedAt == nil
+            if !force && l.entry.status != "idle" && !neverRan {
                 r.skipped.append((id, L(format: "busy (status %@): --force to force", l.entry.status ?? "?")))
                 continue
             }

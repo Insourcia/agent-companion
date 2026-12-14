@@ -3549,8 +3549,6 @@
 "The limit has reset, but the session could not be reopened: %@" = "La limite est réinitialisée, mais la session n'a pas pu être rouverte : %@";
 "The limit has reset." = "La limite est réinitialisée.";
 "The limit has reset: the session resumed in a new tab." = "La limite est réinitialisée : la session a repris dans un nouvel onglet.";
-"moved to an account with room left" = "déplacée vers un compte qui a de la marge";
-"session not put to sleep: %@" = "session non endormie : %@";
 "the session is not blocked by a limit" = "la session n'est pas bloquée par une limite";
 "wake-up set for %@ (limit reached)" = "réveil prévu à %@ (limite atteinte)";
 
@@ -4142,3 +4140,8 @@
 "Last sent: %@" = "Dernier envoi : %@";
 "never" = "jamais";
 "Sent once a day:" = "Envoyé une fois par jour :";
+"the session is not running" = "la session ne tourne pas";
+"the session is answering: move it once its turn ends" = "la session est en train de répondre : déplacez-la une fois son tour fini";
+"the session already runs in %@" = "la session tourne déjà dans %@";
+"the session was not moved" = "la session n'a pas été déplacée";
+"%@ to %@" = "%@ vers %@";

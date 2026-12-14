@@ -299,6 +299,10 @@ extension Services {
         s.register("sessions.move") { p in
             let id = try d.resolveSession(try ids(p)[0])
             guard let to = p?["to"]?.stringValue else { throw AgtError.invalid(L("target profile expected (to)")) }
+            // A running session is put to sleep, moved and resumed in its tab, as from the app.
+            if live.refreshNow().contains(where: { $0.entry.sessionId == id }) {
+                return try relocate(d, session: id, to: to, localOK: p?["local_ok"]?.boolValue ?? false)
+            }
             return try JSONValue.from(try transfer.move(id, to: to))
         }
         s.register("sessions.delete") { p in

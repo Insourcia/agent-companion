@@ -101,8 +101,15 @@ extension Services {
     static func relocate(_ d: Daemon, session id: String, to ref: String, localOK: Bool) throws -> JSONValue {
         _ = live.refreshNow()
         if live.live(sessionID: id) != nil {
-            let r = lifecycle.sleep([id], note: L("moved to an account with room left"))
-            if let why = r.skipped.first(where: { $0.0 == id })?.1 { throw AgtError.refused(L(format: "session not put to sleep: %@", why)) }
+            // Running: the bulk-switch path, which resumes the session in its own tab instead of a new one.
+            let dest = try transfer.profile(ref)
+            let r = try transfer.moveRunning(id, to: dest, localOK: localOK)
+            cancelWake(d, session: id)
+            AgtLog.shared.info("session \(id.prefix(8)) déplacée vers \(dest.displayLabel) : \(r.outcome?.rawValue ?? "?")")
+            var out: [String: JSONValue] = ["ok": true, "to": .string(dest.displayLabel), "action": "copie",
+                                            "outcome": .string(r.outcome?.rawValue ?? "")]
+            if let c = try? lifecycle.target(id).resumeCommand { out["resume_command"] = .string(c) }
+            return .object(out)
         }
         let m = try transfer.move(id, to: ref)
         cancelWake(d, session: id)
