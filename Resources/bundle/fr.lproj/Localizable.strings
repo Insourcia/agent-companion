@@ -4145,3 +4145,4 @@
 "the session already runs in %@" = "la session tourne déjà dans %@";
 "the session was not moved" = "la session n'a pas été déplacée";
 "%@ to %@" = "%@ vers %@";
+"%@, %lld %% of the week left on %@" = "%@, %lld %% de la semaine restants sur %@";

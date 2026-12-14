@@ -159,11 +159,13 @@ struct RootView: View {
     /// message waits for a reply (`AppModel.busAwaiting`); unread ones show in the list.
     /// Performance: memory of live sessions, subprocesses included (the figure that tells when to sleep them; the
     /// CPU varies too much from one minute to the next for a badge).
+    /// Quotas: what is left of the week on the profile with the least left (the one that runs out first).
     func badge(_ p: Pane) -> Text? {
         switch p {
         case .sessions: model.waitingSessions.isEmpty ? nil : Text("\(model.waitingSessions.count)")
         case .threads: model.busAwaiting.isEmpty ? nil : Text("\(model.busAwaiting.count)")
         case .performance: model.liveMemory > 0 ? Text(Format.compactBytes(model.liveMemory)) : nil
+        case .quotas: model.lowestWeekLeft.map { Text("\(Int($0.left.rounded())) %") }
         default: nil
         }
     }
@@ -177,6 +179,9 @@ struct RootView: View {
             let n = model.busAwaiting.count
             return n == 0 ? p.label : n == 1 ? L(format: "%@, 1 waiting for your reply", p.label) : L(format: "%@, %lld waiting for your reply", p.label, n)
         case .performance: return model.liveMemory > 0 ? L(format: "%@, %@ of memory for sessions", p.label, Format.bytes(model.liveMemory)) : p.label
+        case .quotas:
+            guard let w = model.lowestWeekLeft else { return p.label }
+            return L(format: "%@, %lld %% of the week left on %@", p.label, Int64(w.left.rounded()), w.label)
         default: return p.label
         }
     }

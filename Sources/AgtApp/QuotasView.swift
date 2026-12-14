@@ -30,6 +30,8 @@ struct QuotaCardData: Identifiable, Hashable {
     var sameAccountAs: [String] = []
     /// Profile of the same account whose sample was reused (this profile's token expired or missing).
     var sharedFrom: String? = nil
+    /// Points of the week used in the last 24 hours.
+    var weekUsed24h: Double = 0
 
     /// "compte x@y · même compte que claude-1", for the card and the tab.
     var accountLine: String? {
@@ -71,6 +73,15 @@ struct QuotaCardData: Identifiable, Hashable {
 }
 
 extension AppModel {
+    /// Week left on this Mac's profile that used the most of its week in the last 24 hours (sidebar badge): the
+    /// figure that moves. A profile left at rest says little, however low it is. Colleagues' quotas are left out.
+    var lowestWeekLeft: (label: String, left: Double)? {
+        quotaCards.filter { $0.sharedFrom == nil }
+            .compactMap { c in c.weeklyLeft.map { (label: c.label, left: $0, used: c.weekUsed24h) } }
+            .max { $0.used < $1.used }
+            .map { (label: $0.label, left: $0.left) }
+    }
+
     func refreshQuotas(force: Bool = false, profile: Int64? = nil) {
         Task {
             var params: [String: JSONValue] = [:]
@@ -89,7 +100,7 @@ extension AppModel {
                               plan: p["plan"]?.stringValue, pricePerMonth: p["price_per_month"]?.doubleValue,
                               accountEmail: p["account_email"]?.stringValue,
                               sameAccountAs: (p["same_account_as"]?.arrayValue ?? []).compactMap(\.stringValue),
-                              sharedFrom: p["shared_from"]?.stringValue)
+                              sharedFrom: p["shared_from"]?.stringValue, weekUsed24h: p["week_used_24h"]?.doubleValue ?? 0)
             }
         }
     }

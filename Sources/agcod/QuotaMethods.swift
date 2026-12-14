@@ -139,6 +139,10 @@ extension Services {
                 })
             }
             if let a = advice[p.id] { o["advice"] = .string(a) }
+            // Points of the week used in the last 24 hours: which profile is in use now (sidebar badge).
+            let dayAgo = nowMs() - 86_400_000
+            let week = (history[p.id]?["seven_day"] ?? []).filter { $0.readAt >= dayAgo }
+            o["week_used_24h"] = .double(zip(week, week.dropFirst()).reduce(0) { $0 + max(0, $1.1.utilization - $1.0.utilization) })
             return .object(o)
         })
     }
