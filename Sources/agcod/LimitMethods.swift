@@ -77,12 +77,18 @@ extension Services {
         // waiting for nothing, and offering it a wake-up would reopen it for no reason.
         let asleep = (try? d.db.read { try Bool.fetchOne($0, sql: "SELECT 1 FROM sleep_states WHERE session_id=?", arguments: [id]) }) ?? nil
         let active = live.live(sessionID: id) != nil || asleep == true
-        guard let b = SessionLimit.block(hit: lastLimitHit(d, session: id), lastPromptAt: lastPromptAt(d, session: id),
-                                         windows: active ? mine?.windows ?? [] : [], readAt: active ? mine?.readAt : nil, now: now)
-        else { return .object(o) }
-        var x: [String: JSONValue] = ["resets_at": .int(b.resetsAt), "source": .string(b.source.rawValue)]
-        if let w = b.window { x["window"] = .string(w) }
-        o["blocked"] = .object(x)
+        if let b = SessionLimit.block(hit: lastLimitHit(d, session: id), lastPromptAt: lastPromptAt(d, session: id),
+                                      windows: active ? mine?.windows ?? [] : [], readAt: active ? mine?.readAt : nil, now: now) {
+            var x: [String: JSONValue] = ["resets_at": .int(b.resetsAt), "source": .string(b.source.rawValue)]
+            if let w = b.window { x["window"] = .string(w) }
+            o["blocked"] = .object(x)
+        } else if live.live(sessionID: id) != nil,
+                  let n = nearLimitJSON(d, session: id, profileID: t.profileID, current: current, now: now) {
+            // Not stopped yet, but the account is about to be: the card says so and offers the move before the limit.
+            o["near"] = n
+        } else {
+            return .object(o)
+        }
         let profiles = quotaProfiles(d)
         let accounts = Dictionary(profiles.compactMap { p in p.accountUUID.map { (p.id, $0) } }, uniquingKeysWith: { a, _ in a })
         if let m = SessionLimit.moveTarget(from: t.profileID, candidates: profiles.map(\.id), current: current, accounts: accounts, now: now),
@@ -208,6 +214,7 @@ extension Services {
 
     /// Every 30 s, on the wake-up queue: wake-ups that are due, cancelled by a user turn, or dropped as too old.
     static func runLimitWakeups(_ d: Daemon) {
+        runLimitGuard(d)
         if autoResumeEnabled(d) { scheduleAutoResumes(d) }
         let plans = wakePlans(d)
         guard !plans.isEmpty else { return }

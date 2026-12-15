@@ -11,7 +11,7 @@ import Foundation
 struct HookCommand: ParsableCommand {
     static let configuration = CommandConfiguration(commandName: "hook",
         abstract: L("Claude Code hooks to the daemon (waiting, end of turn, room messages, watch); install in a profile."),
-        subcommands: [HookInstallCommand.self, HookRewakeCommand.self, HookEventCommand.self], defaultSubcommand: HookEventCommand.self)
+        subcommands: [HookInstallCommand.self, HookRewakeCommand.self, HookPermissionCommand.self, HookEventCommand.self], defaultSubcommand: HookEventCommand.self)
 }
 
 struct HookEventCommand: ParsableCommand {
@@ -23,6 +23,59 @@ struct HookEventCommand: ParsableCommand {
     func run() throws {
         HookForwarder.forward(event: event)
         Foundation.exit(0)
+    }
+}
+
+/// `agco hook permission`: the `PermissionRequest` hook. Declares the request to the daemon, then waits for an
+/// answer given in the app (notification, waiting session). Claude Code shows its dialog in the terminal all along;
+/// the hook leaves without a word as soon as the daemon is unreachable, the request was answered in the terminal
+/// (the session moved on), or after `PermissionAsk.maxWait`.
+struct HookPermissionCommand: ParsableCommand {
+    static let configuration = CommandConfiguration(commandName: "permission",
+        abstract: L("PermissionRequest hook: lets the app answer a permission request (Allow, Deny)."), shouldDisplay: false)
+
+    func run() throws {
+        if let out = PermissionHook.wait() {
+            FileHandle.standardOutput.write(Data((out + "\n").utf8))
+            try? FileHandle.standardOutput.synchronize()
+        }
+        Foundation.exit(0)
+    }
+}
+
+enum PermissionHook {
+    /// The hook output, or nil to leave the request to the terminal.
+    static func wait() -> String? {
+        let input = FileHandle.standardInput.readData(upToCount: HookForwarder.maxInput)
+        guard let o = (try? JSONSerialization.jsonObject(with: input)) as? [String: Any],
+              let sid = o["session_id"] as? String, !sid.isEmpty,
+              let tool = o["tool_name"] as? String, !PermissionAsk.skippedTools.contains(tool) else { return nil }
+        let summary = PermissionAsk.describe(tool: tool, input: (o["tool_input"] as? [String: Any]) ?? [:])
+        let client = AgtClient()
+        let params: JSONValue = ["session_id": .string(sid), "tool": .string(tool), "summary": .string(summary),
+                                 "ppid": .int(Int64(getppid()))]
+        guard let r = try? client.call("permission.open", params, timeout: AgentHooks.callTimeout),
+              let id = r["id"]?.stringValue else { return nil }
+        let deadline = Date().addingTimeInterval(PermissionAsk.maxWait)
+        var failures = 0
+        while Date() < deadline {
+            Thread.sleep(forTimeInterval: PermissionAsk.pollInterval)
+            guard let p = try? client.call("permission.poll", ["id": .string(id)], timeout: AgentHooks.callTimeout) else {
+                // Daemon restarted or gone: the request is no longer known anywhere.
+                failures += 1
+                if failures >= 10 { return nil }
+                continue
+            }
+            failures = 0
+            switch p["decision"]?.stringValue {
+            case "allow": return PermissionAsk.hookOutput(allow: true)
+            case "deny": return PermissionAsk.hookOutput(allow: false)
+            case nil: continue
+            default: return nil
+            }
+        }
+        _ = client.send("permission.cancel", ["id": .string(id)])
+        return nil
     }
 }
 

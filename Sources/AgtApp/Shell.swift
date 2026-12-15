@@ -70,9 +70,14 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         let go = UNNotificationAction(identifier: "bus.go", title: L("Go to session"), options: [.foreground])
         let read = UNNotificationAction(identifier: "bus.read", title: L("Mark as read"), options: [])
         let tab = UNNotificationAction(identifier: "focus", title: L("Go to tab"), options: [])
+        let allow = UNNotificationAction(identifier: "perm.allow", title: L("Allow"), options: [])
+        let deny = UNNotificationAction(identifier: "perm.deny", title: L("Deny"), options: [.destructive])
+        let move = UNNotificationAction(identifier: "move", title: L("Move session"), options: [])
         c.setNotificationCategories([UNNotificationCategory(identifier: "session", actions: [wake], intentIdentifiers: []),
                                      UNNotificationCategory(identifier: "bus", actions: [go, read], intentIdentifiers: []),
-                                     UNNotificationCategory(identifier: "hook", actions: [tab], intentIdentifiers: [])])
+                                     UNNotificationCategory(identifier: "hook", actions: [tab], intentIdentifiers: []),
+                                     UNNotificationCategory(identifier: "permission", actions: [allow, deny, tab], intentIdentifiers: []),
+                                     UNNotificationCategory(identifier: "move", actions: [move], intentIdentifiers: [])])
         c.requestAuthorization(options: [.alert, .sound]) { ok, err in
             if !ok { AgtLog.shared.info("notifications refusées\(err.map { " : \($0)" } ?? "")") }
             Task { @MainActor in Notifier.shared.authorized = ok }
@@ -128,6 +133,18 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         } else if let sid = data?["session"]?.stringValue {
             content.userInfo = ["session": sid]
             if data?["action"]?.stringValue == "wake" { content.categoryIdentifier = "session" }
+            // A permission request held by `agco hook permission`: Allow and Deny answer it, a click brings up the tab.
+            if data?["action"]?.stringValue == "permission", let ask = data?["ask"]?.stringValue {
+                content.userInfo = ["session": sid, "focus": true, "ask": ask]
+                content.categoryIdentifier = "permission"
+                UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "perm.\(ask)", content: content, trigger: nil))
+                return
+            }
+            // Session that stopped before a usage limit: its button moves it to the account with headroom.
+            if data?["action"]?.stringValue == "move", let to = data?["to"]?.stringValue {
+                content.userInfo = ["session": sid, "to": to]
+                content.categoryIdentifier = "move"
+            }
             // Claude Code hooks (permission, finished turn, reminder): a click brings up the session's tab.
             if data?["action"]?.stringValue == "focus" {
                 content.userInfo = ["session": sid, "focus": true]
@@ -160,12 +177,17 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
                                             withCompletionHandler completionHandler: @escaping () -> Void) {
         let info = response.notification.request.content.userInfo
         let sid = info["session"] as? String
-        let bus = info["bus"] as? String, thread = info["thread"] as? String
+        let bus = info["bus"] as? String, thread = info["thread"] as? String, to = info["to"] as? String
+        let ask = info["ask"] as? String
         let action = (info["focus"] as? Bool) == true && response.actionIdentifier == UNNotificationDefaultActionIdentifier
             ? "focus" : response.actionIdentifier
         Task { @MainActor in
             defer { completionHandler() }
-            if let bus, let thread { self.respondBus(action: action, bus: bus, thread: thread) }
+            if let ask, action == "perm.allow" || action == "perm.deny" {
+                AgtLog.shared.info("réponse à la notification : permission \(action) \(ask.prefix(8))")
+                self.model?.decidePermission(id: ask, allow: action == "perm.allow")
+            } else if let bus, let thread { self.respondBus(action: action, bus: bus, thread: thread) }
+            else if let sid, action == "move", let to { self.move(session: sid, to: to) }
             else if let sid { self.respond(action: action, session: sid) }
         }
     }
@@ -197,6 +219,19 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
             model.selection = [sid]
             model.detailTab = .card
             AppActivation.bringToFront()
+        }
+    }
+
+    /// "Move session" on the notification of a session that stopped before a usage limit: the same move as the
+    /// card's button. The app may be hidden, so a refusal comes back as a notification.
+    func move(session sid: String, to configDir: String) {
+        guard let model else { return }
+        AgtLog.shared.info("notification response: move \(sid.prefix(8))")
+        Task {
+            _ = await model.act("sessions.relocate", ["id": .string(sid), "to": .string(configDir)]) { reason in
+                let title = model.session(sid)?.title ?? String(sid.prefix(8))
+                self.post(["title": .string(L(format: "%@ was not moved", title)), "body": .string(reason), "session": .string(sid)])
+            }
         }
     }
 

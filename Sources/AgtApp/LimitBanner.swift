@@ -30,18 +30,57 @@ struct SessionLimitState: Equatable {
     }
 }
 
+/// Running session whose account is about to hit a usage limit (`sessions.limit` → `near`, `LimitGuard`), with the
+/// time Agent Companion asked it to wrap up, if it did.
+struct NearLimitState: Equatable {
+    struct Move: Equatable { var label: String; var configDir: String; var headroom: Int }
+    var window: String
+    var used: Double
+    var resetsAt: Date
+    var runsOutAt: Date?
+    var askedAt: Date?
+    var profile: String
+    var moveTo: Move?
+
+    init?(_ v: JSONValue) {
+        guard let n = v["near"], let w = n["window"]?.stringValue, let used = n["used"]?.doubleValue,
+              let r = n["resets_at"]?.intValue else { return nil }
+        window = w
+        self.used = used
+        resetsAt = Self.date(r)
+        runsOutAt = n["runs_out_at"]?.intValue.map(Self.date)
+        askedAt = n["asked_at"]?.intValue.map(Self.date)
+        profile = v["profile"]?.stringValue ?? ""
+        if let m = v["move_to"], let l = m["label"]?.stringValue, let c = m["config_dir"]?.stringValue {
+            moveTo = Move(label: l, configDir: c, headroom: Int(m["headroom"]?.doubleValue ?? 0))
+        }
+    }
+
+    static func date(_ ms: Int64) -> Date { Date(timeIntervalSince1970: Double(ms) / 1000) }
+}
+
 @MainActor
 final class LimitLoader: ObservableObject {
     @Published var state: SessionLimitState?
+    @Published var near: NearLimitState?
     /// Scheduled wake-up, even when the limit is no longer read (past or lifted): it can still be cancelled.
     @Published var wakeAt: Date?
 
     func load(_ model: AppModel, _ id: String) {
+        // Screenshots: `AGT_SNAPSHOT_LIMIT` holds a `sessions.limit` answer, shown on every session.
+        if SceneSnapshots.active, let raw = ProcessInfo.processInfo.environment["AGT_SNAPSHOT_LIMIT"],
+           let v = try? JSONDecoder().decode(JSONValue.self, from: Data(raw.utf8)) {
+            state = SessionLimitState(v)
+            near = NearLimitState(v)
+            return
+        }
         guard model.daemonConnected else { return }
         Task {
             guard let v = try? await model.client.call("sessions.limit", ["id": .string(id)]) else { return }
             let s = SessionLimitState(v)
             if s != state { state = s }
+            let n = NearLimitState(v)
+            if n != near { near = n }
             wakeAt = v["wake_at"]?.intValue.map { Date(timeIntervalSince1970: Double($0) / 1000) }
         }
     }
@@ -53,7 +92,7 @@ final class LimitLoader: ObservableObject {
 struct LimitBanner: View {
     @Environment(\.theme) private var theme
     @EnvironmentObject var model: AppModel
-    @StateObject private var loader = LimitLoader()
+    @ObservedObject var loader: LimitLoader
     let session: SessionSummary
     @State private var busy = false
 
@@ -61,6 +100,8 @@ struct LimitBanner: View {
         Group {
             if let s = loader.state, session.state != .archived {
                 banner(s)
+            } else if let n = loader.near, session.state.isLive {
+                nearBanner(n)
             } else if let w = loader.wakeAt {
                 HStack(spacing: 10) {
                     Image(systemName: "alarm").foregroundStyle(theme.muted).accessibilityHidden(true)
@@ -70,8 +111,6 @@ struct LimitBanner: View {
                 }
             }
         }
-        .onAppear { loader.load(model, session.id) }
-        .onChange(of: model.lastDataAt) { _, _ in loader.load(model, session.id) }
     }
 
     static func time(_ d: Date) -> String {
@@ -123,6 +162,65 @@ struct LimitBanner: View {
         }
         .padding(.horizontal, 14).padding(.vertical, 10)
         .background(theme.warn.opacity(0.09), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+    }
+
+    /// Before the limit: how close the account is, what was asked of the session, and the move to an account with
+    /// headroom. The move waits for the end of the turn: a working session cannot be moved.
+    func nearBanner(_ n: NearLimitState) -> some View {
+        let working = session.liveStatus == "busy"
+        return VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                Image(systemName: "gauge.with.dots.needle.67percent").foregroundStyle(theme.warn).accessibilityHidden(true)
+                Text(L(format: "%1$@ at %2$lld%% of its %3$@", n.profile, Int64(n.used.rounded()), LimitGuard.windowName(n.window)))
+                    .font(Typo.body.weight(.semibold)).foregroundStyle(theme.text).fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
+            }
+            HStack(spacing: 10) {
+                GeometryReader { g in
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(theme.raise)
+                        Capsule().fill(n.used >= LimitGuard.alwaysAbove ? theme.bad : theme.warn)
+                            .frame(width: max(2, g.size.width * min(n.used, 100) / 100))
+                    }
+                }
+                .frame(height: 4)
+                .accessibilityHidden(true)
+                Text(L(format: "resets at %@", Self.time(n.resetsAt))).font(Typo.secondary).foregroundStyle(theme.muted)
+                    .monospacedDigit().fixedSize()
+            }
+            .padding(.leading, 26)
+            Text(nearDetail(n, working: working)).font(Typo.secondary).foregroundStyle(theme.muted).monospacedDigit()
+                .fixedSize(horizontal: false, vertical: true).padding(.leading, 26)
+            if let m = n.moveTo {
+                HStack(spacing: 10) {
+                    Button { relocate(m.configDir) } label: {
+                        Label(L(format: "Move to %@", m.label), systemImage: "arrow.left.arrow.right")
+                    }
+                    .themedButton(primary: !working)
+                    .fixedSize()
+                    .disabled(busy || working || !model.daemonConnected)
+                    .help(L(format: "%@ has %lld%% left. The session is put to sleep, copied to that account, then resumed in a new tab.", m.label, Int64(m.headroom)))
+                    Text(working ? L("Possible once its turn ends") : L(format: "%lld%% left there", Int64(m.headroom)))
+                        .font(Typo.secondary).foregroundStyle(theme.muted).monospacedDigit()
+                    Spacer(minLength: 0)
+                }
+                .padding(.leading, 26)
+            }
+        }
+        .padding(.horizontal, 14).padding(.vertical, 10)
+        .background(theme.warn.opacity(0.09), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .accessibilityElement(children: .contain)
+    }
+
+    func nearDetail(_ n: NearLimitState, working: Bool) -> String {
+        if let a = n.askedAt {
+            return working ? L(format: "Asked at %@ to finish its step and to end its turn with what is left.", Self.time(a))
+                : L(format: "Asked at %@ to wrap up before the limit: its last reply lists what is left.", Self.time(a))
+        }
+        if let r = n.runsOutAt {
+            return L(format: "At this pace the limit is reached around %@, before the reset.", Self.time(r))
+        }
+        return L("Close to the limit: the session stops wherever it is when the limit is reached.")
     }
 
     func relocate(_ configDir: String) {

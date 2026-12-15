@@ -5,7 +5,7 @@ public enum AgtIdentity {
     public static let bundleID = "app.agentcompanion"
     public static let daemonLabel = "\(bundleID).daemon"
     public static let daemonPlistName = "\(daemonLabel).plist"
-    public static let version = "0.5.34"
+    public static let version = "0.5.35"
 
     /// Keychain services: one per family of secrets, prefixed with the app identifier.
     public static let keychainFamilies = ["espace", "llm", "destinations"]
@@ -46,6 +46,9 @@ public struct AgtPaths: Sendable {
 
     public var database: URL { supportDir.appendingPathComponent("agent-companion.sqlite") }
     public var socket: URL { supportDir.appendingPathComponent("daemon.sock") }
+    /// Exists while someone is at the Mac (unlocked, awake). Claude Code reads it through
+    /// `CLAUDE_CLIENT_PRESENCE_FILE` and skips phone notifications while it is there.
+    public var presenceFile: URL { supportDir.appendingPathComponent("presence") }
     public var logsDir: URL { supportDir.appendingPathComponent("logs", isDirectory: true) }
     public var daemonLog: URL { logsDir.appendingPathComponent("agcod.log") }
     /// cwd of the `claude -p` sessions started by the LLM engine: never ingested (§7.4).

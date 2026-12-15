@@ -67,7 +67,8 @@ extension Services {
             if wake { busWatchers.polled(sid, cwd: p?["cwd"]?.stringValue) }
             claimSpaceMessages(d, session: sid, cwd: p?["cwd"]?.stringValue)
             let pending = try d.db.read { try RoomInbox.pending($0, session: sid) }
-            guard let ctx = wake ? RoomInbox.wakeContext(pending) : RoomInbox.context(pending) else {
+            let working = Services.live?.live(sessionID: sid)?.entry.status == "busy"
+            guard let ctx = wake ? RoomInbox.wakeContext(pending, working: working) : RoomInbox.context(pending) else {
                 return ["session": .string(sid)]
             }
             return ["session": .string(sid), "output": .string(ctx.text), "ids": .array(ctx.ids.map { .int($0) })]

@@ -1,6 +1,6 @@
 ---
 name: agent-companion
-description: How to use Agent Companion, the macOS menu bar app and `agco` command line that follow Claude Code sessions across accounts. Use when the user asks how to do something in Agent Companion or with agco, what an icon, badge or view of the app means, or needs to explain the app to someone. Covers Claude accounts and profiles, quotas and pace, bus threads between sessions and colleagues, teams, sleeping sessions and updates.
+description: How to use Agent Companion, the macOS companion app for Claude Code and its `agco` command line, which follow Claude Code sessions across accounts. Use when the user asks how to do something in Agent Companion or with agco, what an icon, badge or view of the app means, or needs to explain the app to someone. Covers Claude accounts and profiles, quotas and pace, bus threads between sessions and colleagues, teams, sleeping sessions and updates.
 ---
 
 <!-- Maintainers: text in curly quotes is a label of the app, and every `agco …` in backticks is a command. A test

@@ -79,7 +79,7 @@ cask "agent-companion" do
 
   url "https://github.com/$DEPOT/releases/download/v#{version}/Agent-Companion-#{version}.zip"
   name "Agent Companion"
-  desc "Menu bar companion for Claude Code sessions"
+  desc "Companion app for running many Claude Code sessions across several accounts"
   homepage "https://github.com/$DEPOT"
 
   livecheck do

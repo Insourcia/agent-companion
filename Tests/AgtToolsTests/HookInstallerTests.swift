@@ -103,7 +103,7 @@ struct HookInstallerTests {
         // Profile installed before the watch: the six ordinary hooks, nothing else.
         var hooks: [String: Any] = [:]
         for s in HookInstaller.specs where !s.rewake {
-            hooks[s.event] = [["hooks": [["type": "command", "command": HookInstaller.command(agco: agco, event: s.event)]]]]
+            hooks[s.event] = [["hooks": [["type": "command", "command": HookInstaller.command(agco: agco, event: s.arg)]]]]
         }
         let data = try JSONSerialization.data(withJSONObject: ["hooks": hooks])
         let dir = try tempProfile(String(decoding: data, as: UTF8.self))
@@ -148,6 +148,6 @@ struct HookInstallerTests {
         let p = try HookInstaller.preview(configDir: dir.path, agco: agco)
         #expect(p.fingerprint == nil)
         try HookInstaller.install(configDir: dir.path, agco: agco, expected: nil)
-        #expect(Set((try read(dir)["hooks"] as! [String: Any]).keys) == Set(AgentHooks.events).subtracting(["PostToolUse"]))
+        #expect(Set((try read(dir)["hooks"] as! [String: Any]).keys) == Set(AgentHooks.events).subtracting(["PostToolUse"]).union(["PermissionRequest"]))
     }
 }

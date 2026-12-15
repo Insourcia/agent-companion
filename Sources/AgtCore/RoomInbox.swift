@@ -30,6 +30,8 @@ public enum RoomInbox {
     /// Text to deliver and the identifiers of the messages it contains, in arrival order. Whatever exceeds
     /// the cap waits for the next turn. nil: nothing to deliver.
     public static func context(_ pending: [Pending]) -> (text: String, ids: [Int64])? {
+        // A wrap-up request is only for a session at work: the user typing has taken over (`dropHeadsUps`).
+        let pending = pending.filter { $0.source != headsUpSource }
         let limits = pending.filter { $0.source == limitSource }
         let ctx = messages(pending.filter { $0.source != limitSource })
         guard !limits.isEmpty else { return ctx }
@@ -44,6 +46,10 @@ public enum RoomInbox {
     public static var limitResume: String {
         L("AUTOMATIC RESUME by Agent Companion: the usage limit that stopped this session has reset. Pick up the task where it stopped. The user typed nothing and may not be reading: anything that needs their decision waits for them.")
     }
+
+    /// Source of the request to wrap up before a usage limit (`LimitGuard`), written by the daemon. Delivered by the
+    /// watch only while the session works, with the result of its next tool call; dropped when the user types.
+    public static let headsUpSource = "headsup"
 
     static var limitResetNote: String { L("Agent Companion: the usage limit that stopped this session has reset.") }
 
@@ -127,7 +133,13 @@ public enum RoomInbox {
     /// What the watcher delivers when waking the session: nothing as long as the queue holds only `[info]`
     /// messages (they wait for the next turn, or go out with the next real message), otherwise the safeguard followed
     /// by the whole queue.
-    public static func wakeContext(_ pending: [Pending]) -> (text: String, ids: [Int64])? {
+    public static func wakeContext(_ pending: [Pending], working: Bool = false) -> (text: String, ids: [Int64])? {
+        // A wrap-up request goes out alone, and only to a session at work: idle, it would start a turn for nothing.
+        let headsUps = pending.filter { $0.source == headsUpSource }
+        if working, let last = headsUps.max(by: { ($0.createdAt, $0.id) < ($1.createdAt, $1.id) }) {
+            return (arrivalLine(last.createdAt) + "\n" + last.text, headsUps.map(\.id))
+        }
+        let pending = pending.filter { $0.source != headsUpSource }
         // A resume request goes out alone: the other messages would come with the safeguard, which forbids the work
         // it asks for. They wake the session again at the end of that turn.
         let limits = pending.filter { $0.source == limitSource }
@@ -170,6 +182,12 @@ public enum RoomInbox {
             INSERT INTO room_inbox(room_id, session_id, author, text, created_at, source, ref, route) VALUES(?,?,?,?,?,?,?,?)
             """, arguments: [room, session, author, text, now, source, ref, route])
         return db.lastInsertedRowID
+    }
+
+    /// The user typed in the session: a wrap-up request still waiting no longer applies.
+    public static func dropHeadsUps(_ db: Database, session: String, now: Int64 = nowMs()) throws {
+        try db.execute(sql: "UPDATE room_inbox SET delivered_at=? WHERE session_id=? AND source=? AND delivered_at IS NULL",
+                       arguments: [now, session, headsUpSource])
     }
 
     public static func markDelivered(_ db: Database, ids: [Int64], now: Int64 = nowMs()) throws {

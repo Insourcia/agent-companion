@@ -33,6 +33,8 @@ public enum HookInstaller {
     /// Watch timeout: 12 h. It stops on its own before that (`HookRewake.maxAge`), and Stop restarts it at
     /// the end of every turn.
     public static let rewakeTimeout = 43_200
+    /// Permission hook timeout: an hour. It gives up on its own just before (`PermissionAsk.maxWait`).
+    public static let permissionTimeout = 3_600
     /// Line shown in the terminal when the watch wakes the session, in the app's language at install time.
     /// The 📬 sets it apart from Claude Code's other events (Victor's request of 2026-11-29). The arrival time cannot go
     /// here: Claude Code reads this line from settings.json, so it is written at the top of the wake text instead
@@ -53,6 +55,8 @@ public enum HookInstaller {
         Spec(event: "Notification", matcher: "permission_prompt|idle_prompt|elicitation_dialog", async: true, timeout: 5),
         Spec(event: "Stop", matcher: nil, async: true, timeout: 5),
         Spec(event: "StopFailure", matcher: nil, async: true, timeout: 5),
+        // Waits for an answer given in the app; Claude Code's own dialog stays on screen meanwhile.
+        Spec(event: "PermissionRequest", matcher: nil, async: false, timeout: permissionTimeout, arg: "permission"),
         // Watch for an idle session: armed at startup, restarted at the end of every turn (one per process).
         Spec(event: "SessionStart", matcher: nil, async: false, timeout: rewakeTimeout, arg: "rewake", rewake: true),
         Spec(event: "Stop", matcher: nil, async: false, timeout: rewakeTimeout, arg: "rewake", rewake: true),

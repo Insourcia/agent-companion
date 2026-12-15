@@ -147,6 +147,7 @@ struct WakeCommand: ParsableCommand {
             fail(L(format: "folder %@ not accessible", cwd), code: Exit.error)
         }
         setenv("CLAUDE_CONFIG_DIR", dir, 1)
+        if getenv("CLAUDE_CLIENT_PRESENCE_FILE") == nil { setenv("CLAUDE_CLIENT_PRESENCE_FILE", AgtPaths().presenceFile.path, 1) }
         guard let bin = ClaudeCLI.binary() else { fail(L("claude binary not found"), code: Exit.error) }
         let args = [bin, "--resume", id]
         var argv = args.map { strdup($0) } + [nil]

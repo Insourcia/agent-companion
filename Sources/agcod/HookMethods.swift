@@ -76,6 +76,7 @@ extension Services {
             if let start = busStarts.take(e.sessionID, now: now) { handStartedThread(d, session: e.sessionID, start, now: now) }
             if e.event == "UserPromptSubmit" {
                 busWatchers.left(e.sessionID)
+                _ = try? d.db.write { try RoomInbox.dropHeadsUps($0, session: e.sessionID, now: now) }
                 claimSpaceMessages(d, session: e.sessionID, cwd: e.cwd)
             }
             if e.event == "UserPromptSubmit",
@@ -84,6 +85,11 @@ extension Services {
                 // output will deliver them on the next turn rather than lose them.
                 out["output"] = .string(RoomInbox.hookOutput(context: ctx.text))
                 out["ids"] = .array(ctx.ids.map { .int($0) })
+            }
+            // The session went on (next turn, end of turn, a question): a permission request it left open is over.
+            if ["Stop", "StopFailure", "UserPromptSubmit", "SessionStart", "PreToolUse"].contains(e.event),
+               !permissionAsks.cancel(where: { $0.sessionID == e.sessionID }).isEmpty {
+                d.server.notifyChanged(["permission_asks"])
             }
             hookQueue.async { afterHook(d, e, outcome, state) }
             return .object(out)
@@ -235,5 +241,6 @@ extension Services {
         default: break
         }
         notifyHook(d, e, outcome, state)
+        if case .turnEnded = outcome { offerMove(d, session: e.sessionID) }
     }
 }

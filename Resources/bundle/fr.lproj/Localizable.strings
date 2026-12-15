@@ -3924,7 +3924,7 @@
 "resumed where they left off" = "reprises là où elles en étaient";
 "Counted since %@" = "Compté depuis le %@";
 "Nothing put to sleep or stopped over the last 7 days." = "Rien d'endormi ni d'arrêté ces 7 derniers jours.";
-"Every Claude Code session on your Mac, in your menu bar." = "Toutes les sessions Claude Code de votre Mac, dans la barre des menus.";
+"A Mac companion app for running many Claude Code sessions across several accounts." = "Une app compagnon pour Mac, pour mener de nombreuses sessions Claude Code sur plusieurs comptes.";
 "Share image…" = "Partager l'image…";
 "Agent Companion: this week" = "Agent Companion : cette semaine";
 "Share…" = "Partager…";
@@ -4146,3 +4146,109 @@
 "the session was not moved" = "la session n'a pas été déplacée";
 "%@ to %@" = "%@ vers %@";
 "%@, %lld %% of the week left on %@" = "%@, %lld %% de la semaine restants sur %@";
+
+/* Presence marker (Settings › Notifications) */
+"Phone notifications (Remote Control)" = "Notifications sur le téléphone (Remote Control)";
+"Hold them while I'm at this Mac" = "Les retenir quand je suis devant ce Mac";
+"Claude Code sends a notification to your phone when a Remote Control session needs you. While this Mac is unlocked and awake, Agent Companion keeps a marker file that tells Claude Code you are here, and it holds those notifications back, along with its own phone notifications (ntfy). Lock the screen or let the Mac sleep, and they reach the phone again. Sessions started from the claude shell function after this setting pick it up." = "Claude Code envoie une notification sur ton téléphone quand une session Remote Control a besoin de toi. Tant que ce Mac est déverrouillé et éveillé, Agent Companion tient un fichier témoin qui dit à Claude Code que tu es là, et il retient ces notifications, ainsi que ses propres notifications sur le téléphone (ntfy). Verrouille l'écran ou laisse le Mac se mettre en veille : elles repartent vers le téléphone. Les sessions lancées par la fonction claude après ce réglage en tiennent compte.";
+"Off: phone notifications always go through" = "Désactivé : les notifications partent toujours vers le téléphone";
+"The claude shell function is not installed" = "La fonction claude du shell n'est pas installée";
+"You are at this Mac: phone notifications are held" = "Tu es devant ce Mac : les notifications du téléphone sont retenues";
+"Screen locked: phone notifications go through" = "Écran verrouillé : les notifications partent vers le téléphone";
+"Display asleep: phone notifications go through" = "Écran en veille : les notifications partent vers le téléphone";
+"Mac asleep: phone notifications go through" = "Mac en veille : les notifications partent vers le téléphone";
+"Another user is active: phone notifications go through" = "Un autre utilisateur est actif : les notifications partent vers le téléphone";
+"Without it, sessions do not know where the marker is. It is installed from Settings › Profiles." = "Sans elle, les sessions ne savent pas où est le fichier témoin. Elle s'installe dans Réglages › Profils.";
+"The installed function predates this setting: the app updates it at its next launch, then new terminal tabs pick it up." = "La fonction installée est antérieure à ce réglage : l'app la met à jour à son prochain lancement, puis les nouveaux onglets du terminal en tiennent compte.";
+"Open Profiles…" = "Ouvrir Profils…";
+
+/* Permission requests answered from the app */
+"Allow" = "Autoriser";
+"Deny" = "Refuser";
+"Deny: Claude is told you refused" = "Refuser : Claude apprend que tu as refusé";
+"Allow this once, as “Yes” in the terminal" = "Autoriser cette fois, comme « Oui » dans le terminal";
+"%@ asks to use %@" = "%@ demande à utiliser %@";
+"PermissionRequest hook: lets the app answer a permission request (Allow, Deny)." = "Hook PermissionRequest : permet de répondre à une demande de permission depuis l'app (Autoriser, Refuser).";
+"unreadable permission request" = "demande de permission illisible";
+"id and behavior (allow or deny) expected" = "id et behavior (allow ou deny) attendus";
+"this request was already answered in the terminal" = "cette demande a déjà reçu une réponse dans le terminal";
+"The PermissionRequest hook lets you answer a permission request from its notification or the waiting list, with Allow or Deny. The terminal's dialog stays open meanwhile, and whichever answers first wins." = "Le hook PermissionRequest permet de répondre à une demande de permission depuis sa notification ou la liste d'attente, avec Autoriser ou Refuser. Le dialogue du terminal reste ouvert pendant ce temps, et la première réponse l'emporte.";
+
+/* Keep the Mac awake while a session works */
+"Keep the Mac awake while a session works" = "Garder le Mac éveillé pendant qu'une session travaille";
+"Kept awake: 1 session is working" = "Gardé éveillé : 1 session travaille";
+"Kept awake: %lld sessions are working" = "Gardé éveillé : %lld sessions travaillent";
+"No session is working: the Mac sleeps as usual" = "Aucune session ne travaille : le Mac se met en veille comme d'habitude";
+"Idle sleep only: closing the lid or choosing Sleep still puts the Mac to sleep, and the display still turns off. Released 2 minutes after the last session stops working." = "Seulement la mise en veille par inactivité : fermer l'écran ou choisir Suspendre met toujours le Mac en veille, et l'écran s'éteint quand même. Relâché 2 minutes après que la dernière session a fini de travailler.";
+
+/* Shared checkouts */
+"Two sessions are editing %@" = "Deux sessions modifient %@";
+"%lld sessions are editing %@" = "%lld sessions modifient %@";
+"%@ and %@" = "%@ et %@";
+"%@ changed files in the same checkout. A commit or a stash from one can take the other's uncommitted changes." = "%@ ont modifié des fichiers dans le même checkout. Un commit ou un stash de l'une peut emporter les modifications non commitées de l'autre.";
+"everything committed" = "tout est commité";
+"1 uncommitted file" = "1 fichier non commité";
+"%lld uncommitted files" = "%lld fichiers non commités";
+"Same checkout as %@ (%@): a commit or a stash from one can take the other's uncommitted changes." = "Même checkout que %@ (%@) : un commit ou un stash de l'une peut emporter les modifications non commitées de l'autre.";
+"Same checkout as %@" = "Même checkout que %@";
+"same checkout as %@" = "même checkout que %@";
+"This session" = "Cette session";
+"Show this session" = "Afficher cette session";
+"last edit %@" = "dernière modification %@";
+"Commit by path (git add <files>) rather than git add -A or git commit -a, and avoid git stash, or give one of them its own worktree." = "Commitez par chemin (git add <fichiers>) plutôt qu'avec git add -A ou git commit -a, évitez git stash, ou donnez à l'une des deux son propre worktree.";
+"Two sessions editing the same checkout" = "Deux sessions qui modifient le même checkout";
+"Shared checkouts" = "Checkouts partagés";
+"Live sessions that edited files in the same git checkout over the last 2 hours, while one of them still has uncommitted changes there: a commit or a stash from the other can take them. One notification per pair of sessions; the list and the session card show it as long as it lasts." = "Sessions vivantes qui ont modifié des fichiers dans le même checkout git ces 2 dernières heures, alors que l'une d'elles y a encore des modifications non commitées : un commit ou un stash de l'autre peut les emporter. Une notification par groupe de sessions ; la liste et la fiche de la session le signalent tant que ça dure.";
+
+/* Work not pushed */
+"Every commit from the last %lld days is on a remote." = "Tous les commits des %lld derniers jours sont sur un dépôt distant.";
+"Looking for commits that are only on this Mac…" = "Recherche des commits présents seulement sur ce Mac…";
+"Checking…" = "Vérification…";
+"Check again" = "Vérifier à nouveau";
+"Reads the branches of each repository again, and asks each remote for its branches" = "Relit les branches de chaque dépôt et demande ses branches à chaque dépôt distant";
+"Only on this Mac" = "Seulement sur ce Mac";
+"Branches with a commit in the last %lld days, in the folders sessions worked in. A branch already on the remote under any name, or merged with squash, is not listed; nor are the edits of a session still running." = "Branches avec un commit ces %lld derniers jours, dans les dossiers où les sessions ont travaillé. Une branche déjà sur le dépôt distant, sous n'importe quel nom, ou fusionnée en squash n'est pas listée, pas plus que les modifications d'une session encore ouverte.";
+"1 commit" = "1 commit";
+"%lld commits" = "%lld commits";
+"%@ on %lld branches" = "%@ sur %lld branches";
+"1 edited file left uncommitted" = "1 fichier modifié laissé non commité";
+"%lld edited files left uncommitted" = "%lld fichiers modifiés laissés non commités";
+"Not on any remote yet: if this Mac's disk fails, they are lost." = "Sur aucun dépôt distant pour l'instant : si le disque de ce Mac lâche, ils sont perdus.";
+"%@ did not answer: compared with the branches last fetched" = "%@ n'a pas répondu : comparaison avec les branches du dernier fetch";
+"never pushed" = "jamais poussée";
+"ahead of %@/%@" = "en avance sur %@/%@";
+"%@/%@ moved since the last fetch" = "%@/%@ a bougé depuis le dernier fetch";
+"uncommitted" = "non commité";
+"1 file" = "1 fichier";
+"%lld files" = "%lld fichiers";
+"Show the folder in the Finder" = "Afficher le dossier dans le Finder";
+"up to 1 commit" = "jusqu'à 1 commit";
+"up to %lld commits" = "jusqu'à %lld commits";
+
+/* Limit guardrail (LimitGuard) */
+"%1$@ at %2$lld%% of its %3$@" = "%1$@ à %2$lld %% de sa %3$@";
+"5-hour limit" = "limite de 5 h";
+"weekly limit" = "limite hebdomadaire";
+"weekly limit for one model" = "limite hebdomadaire d'un modèle";
+"Asked the working session to finish its step and write down what is left." = "La session au travail a été priée de finir son étape et de noter ce qui reste.";
+"Asked %lld working sessions to finish their step and write down what is left." = "%lld sessions au travail ont été priées de finir leur étape et de noter ce qui reste.";
+"1 working session could not be asked: its hooks are not installed." = "1 session au travail n'a pas pu être prévenue : ses hooks ne sont pas installés.";
+"%lld working sessions could not be asked: their hooks are not installed." = "%lld sessions au travail n'ont pas pu être prévenues : leurs hooks ne sont pas installés.";
+"Resets at %@." = "Réinitialisation à %@.";
+"%1$@ has %2$lld%% left." = "Il reste %2$lld %% sur %1$@.";
+"%@ stopped before the limit" = "%@ s'est arrêtée avant la limite";
+"Its account resets at %1$@. %2$@ has %3$lld%% left: move the session there to carry on." = "Son compte se réinitialise à %1$@. Il reste %3$lld %% sur %2$@ : déplacez-y la session pour continuer.";
+"USAGE NOTICE from Agent Companion, the session monitor the user runs: the Claude account of this session has used %1$lld%% of its %2$@, which resets at %3$@. When it runs out, this session stops in the middle of whatever it is doing." = "AVIS D'USAGE d'Agent Companion, le moniteur de sessions qu'utilise l'utilisateur : le compte Claude de cette session a consommé %1$lld %% de sa %2$@, qui se réinitialise à %3$@. Quand elle sera épuisée, cette session s'arrêtera au milieu de ce qu'elle fait.";
+"Finish the step you are on and leave the files in a consistent state. Do not start another long task in this turn. End the turn with a short handoff: what is done, what is left, and the next step. The user may move the session to another account, or resume it after the reset." = "Termine l'étape en cours et laisse les fichiers dans un état cohérent. Ne lance pas d'autre tâche longue dans ce tour. Termine le tour par un court passage de relais : ce qui est fait, ce qui reste et la prochaine étape. L'utilisateur pourra déplacer la session vers un autre compte, ou la reprendre après la réinitialisation.";
+"Move session" = "Déplacer la session";
+"%@ was not moved" = "%@ n'a pas été déplacée";
+"resets at %@" = "réinitialisation à %@";
+"Possible once its turn ends" = "Possible une fois son tour fini";
+"%lld%% left there" = "%lld %% restants là-bas";
+"Asked at %@ to finish its step and to end its turn with what is left." = "Priée à %@ de finir son étape et de terminer son tour par ce qui reste.";
+"At this pace the limit is reached around %@, before the reset." = "À ce rythme, la limite est atteinte vers %@, avant la réinitialisation.";
+"Close to the limit: the session stops wherever it is when the limit is reached." = "Limite proche : la session s'arrêtera où qu'elle en soit quand la limite sera atteinte.";
+"Ask working sessions to wrap up before a limit" = "Demander aux sessions au travail de conclure avant une limite";
+"When an account passes the threshold and, at its current pace, runs out before the reset, its working sessions are asked to finish their step and to end their turn with what is left, instead of stopping mid-step. Then a notification offers to move each one to the account with the most headroom. Nothing moves on its own." = "Quand un compte passe le seuil et qu'à son rythme actuel il s'épuise avant la réinitialisation, ses sessions au travail sont priées de finir leur étape et de terminer leur tour par ce qui reste, au lieu de s'arrêter en pleine étape. Une notification propose ensuite de déplacer chacune vers le compte qui a le plus de marge. Rien ne bouge tout seul.";
+"Share of the 5-hour or weekly limit used before the sessions are asked to wrap up." = "Part de la limite de 5 h ou hebdomadaire consommée avant que les sessions soient priées de conclure.";
+"Asked at %@ to wrap up before the limit: its last reply lists what is left." = "Priée à %@ de conclure avant la limite : sa dernière réponse liste ce qui reste.";

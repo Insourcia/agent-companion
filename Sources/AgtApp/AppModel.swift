@@ -83,6 +83,10 @@ final class AppModel: ObservableObject {
     @Published var status: DaemonStatus?
     @Published var registration = ""
     @Published var sessions: [SessionSummary] = []
+    /// Permission requests answerable from the app, by session (`AppModel+Permission`).
+    @Published var permissionAsks: [String: PermissionAsk] = [:]
+    /// Checkouts that several live sessions are editing (`checkouts.shared`).
+    @Published var sharedCheckouts: [SharedCheckout] = []
     @Published var subagents: [String: [SubagentInfo]] = [:]
     @Published var profiles: [ProfileRow] = []
     @Published var pane: Pane = .sessions
@@ -231,7 +235,7 @@ final class AppModel: ObservableObject {
             Task { @MainActor in
                 guard let self else { return }
                 self.daemonConnected = ok
-                if ok { self.refreshStatus(); self.reload(); self.checkRestore(); self.refreshLLMStatus(); self.refreshBus(); self.refreshQuotas(); self.refreshUpdater() }
+                if ok { self.refreshStatus(); self.reload(); self.checkRestore(); self.refreshLLMStatus(); self.refreshBus(); self.refreshQuotas(); self.refreshUpdater(); self.refreshPermissionAsks(); self.refreshSharedCheckouts() }
                 else { self.startDaemonIfStillDown() }
             }
         }
@@ -288,10 +292,12 @@ final class AppModel: ObservableObject {
         switch e.event {
         case "db.changed":
             reload()
+            if e.tables?.contains("permission_asks") == true { refreshPermissionAsks() }
             if e.tables?.contains("profiles") == true || e.tables?.contains("sessions") == true { refreshStatus() }
             if e.tables?.contains("settings") == true || e.tables?.contains("profiles") == true { refreshLLMStatus() }
             if e.tables?.contains("bus_threads") == true || e.tables?.contains("settings") == true { refreshBus() }
             if e.tables?.contains("quota_readings") == true || e.tables?.contains("profiles") == true { refreshQuotas() }
+            if e.tables?.contains("shared_checkouts") == true { refreshSharedCheckouts() }
             if e.tables?.contains("team_quotas") == true || e.tables?.contains("settings") == true { refreshTeamQuotas() }
             if e.tables?.contains("sessions") == true || e.tables?.contains("live_processes") == true { refreshIdleCandidates(throttled: true) }
         case "notify":
@@ -410,6 +416,16 @@ final class AppModel: ObservableObject {
     }
 
     func session(_ id: String) -> SessionSummary? { sessions.first { $0.id == id } }
+
+    /// The checkout this session shares with other live sessions, if any.
+    func sharedCheckout(_ id: String) -> SharedCheckout? { sharedCheckouts.first { $0.member(id) != nil } }
+
+    func refreshSharedCheckouts() {
+        Task {
+            guard let v = try? await client.call("checkouts.shared"), let list = try? v.decode([SharedCheckout].self) else { return }
+            if list != sharedCheckouts { sharedCheckouts = list }
+        }
+    }
 
     /// Memory of live sessions, subprocesses included.
     var liveMemory: Int64 { sessions.filter { $0.state.isLive }.reduce(0) { $0 + ($1.rssBytes ?? 0) } }

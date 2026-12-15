@@ -1,8 +1,8 @@
 <div align="center">
   <img src="Resources/icon/AppIcon.svg" width="128" height="128" alt="Agent Companion icon: a lit lantern on a night-blue background">
   <h1>Agent Companion</h1>
-  <p><strong>Every Claude Code session on your Mac, in your menu bar.</strong></p>
-  <p>Find any session, put idle ones to sleep, wake them where they left off, and keep an eye on your usage limits.</p>
+  <p><strong>A Mac companion app for running many Claude Code sessions across several accounts.</strong></p>
+  <p>Find any session, see which ones need you, put idle ones to sleep and wake them where they left off, and start new work on the account with the most headroom.</p>
 
   ![macOS 14+](https://img.shields.io/badge/macOS-14%2B-0a0a0c?style=flat-square)
   ![Swift 6](https://img.shields.io/badge/Swift-6-f05138?style=flat-square)
@@ -15,11 +15,11 @@
   <img src="docs/screenshots/sessions.png" width="900" alt="The main window: five live sessions, two of which are waiting for a reply, and the selected session's summary card">
 </p>
 
-https://github.com/user-attachments/assets/6e55d5c8-9a3b-4d23-b698-cf5875205d85
+https://github.com/user-attachments/assets/2ee10214-f883-461b-9ff4-f5bc88b87a62
 
-<p align="center"><sub>A 33-second tour on made-up sessions: the menu bar, the session list, search, hibernation and usage limits.</sub></p>
+<p align="center"><sub>A 39-second tour on made-up sessions and accounts: the session list, search, sessions waiting for you, hibernation, usage limits per account and the weekly recap.</sub></p>
 
-Agent Companion is a macOS app for people who run Claude Code in a terminal, with one Claude account or several. It lives in the menu bar, with a main window and a command line tool, `agco`. It reads the session files Claude Code already writes, keeps its own index on your Mac, and sends nothing to its authors.
+Agent Companion is a companion app for people who run many Claude Code sessions in a terminal on a Mac, with one Claude account or several. It has a main window, a small window you open from the menu bar, and a command line tool, `agco`. It reads the session files Claude Code already writes, keeps its own index on your Mac, and sends nothing to its authors.
 
 Agent Companion is an Insourcia project released under the MIT license. It is not affiliated with or endorsed by Anthropic.
 
@@ -28,13 +28,14 @@ Pull requests are welcome, in English or in French: [CONTRIBUTING.md](CONTRIBUTI
 ## Why
 
 - **Find the session you need.** One live list for every profile (`~/.claude`, `~/.claude-*`), with full-text search across prompts, answers and tool calls. You can also describe a session in your own words and let the model find it.
-- **Get your memory back.** A sleeping session frees its `claude` process, its MCP servers and its shells. Waking it resumes at the same point, in a new tab or in the terminal you are in.
-- **Plan around your limits.** The 5-hour window and the weekly window for each account, a projection up to the reset, and a hint to switch to the account with the most headroom.
 - **Use several Claude accounts without logging in and out.** One folder per account, a shared configuration, and a `claude` shell function that picks the account of each new session: by folder (everything under `~/Work` on the work account), by hand with `claude --account <name>`, or the one with the most headroom.
+- **See which sessions need you.** Sessions waiting for a reply or a permission come first, and a session that says it is working while nothing comes out is flagged after 15 minutes.
+- **Get your memory back.** A sleeping session frees its `claude` process, its MCP servers and its shells. Waking it resumes at the same point, in a new tab or in the terminal you are in. Dev servers and watchers left running by closed sessions are listed, and stopped when you click.
+- **Plan around your limits.** The 5-hour window and the weekly window for each account, a projection up to the reset, and a hint to switch to the account with the most headroom.
 - **Stay in control.** Everything stays on your Mac. Each feature that writes to a Claude Code profile or talks to a server is something you turn on.
 
 <p align="center">
-  <img src="docs/screenshots/popover.png" width="270" alt="The menu bar window: sessions waiting for a reply, usage limits, and live sessions">
+  <img src="docs/screenshots/popover.png" width="270" alt="The small window opened from the menu bar: sessions waiting for a reply, usage limits, and live sessions">
   <img src="docs/screenshots/quotas.png" width="540" alt="The Quotas view: the 5-hour and weekly windows with their projections, a tip, and activity per day">
 </p>
 <p align="center"><sub>Screenshots show made-up sessions and accounts.</sub></p>

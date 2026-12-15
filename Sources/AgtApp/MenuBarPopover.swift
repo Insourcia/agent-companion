@@ -144,6 +144,14 @@ struct MenuBarPopover: View {
                 }
                 .buttonStyle(PopoverRowStyle())
                 .help("Go to tab")
+                if let ask = model.permissionAsks[s.id] {
+                    HStack(spacing: 8) {
+                        PermissionAskLine(ask: ask, size: 11)
+                        Spacer(minLength: 6)
+                        PermissionButtons(ask: ask, compact: true)
+                    }
+                    .padding(.leading, 34).padding(.trailing, 8).padding(.bottom, 4)
+                }
             }
         }
         .padding(6)

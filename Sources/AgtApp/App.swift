@@ -97,6 +97,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         Notifier.shared.model = model
         if let link = launchLink { launchLink = nil; show(link, in: model) }
         Notifier.shared.configure()
+        if ProcessInfo.processInfo.environment["AGT_SNAPSHOT_DIR"] == nil { PresenceFile.shared.start() }
         Notifier.shared.simulateFromEnvironment()
         HotKey.shared.action = { [weak model] in
             AppActivation.bringToFront()
@@ -126,6 +127,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// The menu bar icon keeps the app alive when the window closes.
+    func applicationWillTerminate(_ notification: Notification) { PresenceFile.shared.stop() }
+
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
         !(UserDefaults.standard.object(forKey: "menuBarExtra") as? Bool ?? true)
     }
@@ -203,6 +206,28 @@ enum SceneSnapshots {
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { NSApp.terminate(nil) }
                 return
             }
+            // `AGT_SNAPSHOT_ASK=<session>|<tool>|<summary>`: a permission request waiting on that session (the daemon
+            // only holds real ones in memory).
+            if let v = ProcessInfo.processInfo.environment["AGT_SNAPSHOT_ASK"] {
+                let f = v.split(separator: "|", maxSplits: 2).map(String.init)
+                if f.count == 3 {
+                    model.permissionAsks[f[0]] = PermissionAsk(id: "demo", sessionID: f[0], tool: f[1], summary: f[2], createdAt: nowMs())
+                }
+            }
+            // `AGT_SNAPSHOT_SHARED=<root>|<branch>|<session>=<file>,<file>;<session>=`: a checkout shared by those
+            // sessions (the daemon computes real ones from live processes, which a demo does not have).
+            if let v = ProcessInfo.processInfo.environment["AGT_SNAPSHOT_SHARED"] {
+                let f = v.split(separator: "|", maxSplits: 2, omittingEmptySubsequences: false).map(String.init)
+                if f.count == 3 {
+                    let members = f[2].split(separator: ";").enumerated().map { n, m in
+                        let kv = m.split(separator: "=", maxSplits: 1, omittingEmptySubsequences: false)
+                        let files = kv.count > 1 ? kv[1].split(separator: ",").map(String.init) : []
+                        return SharedCheckout.Member(session: String(kv[0]), lastEditAt: nowMs() - Int64(n + 1) * 240_000,
+                                                     pending: files, pendingCount: files.count)
+                    }
+                    model.sharedCheckouts = [SharedCheckout(root: f[0], branch: f[1].isEmpty ? nil : f[1], members: members)]
+                }
+            }
             let parts = scenes[i].split(separator: ":", maxSplits: 1).map(String.init)
             let name = scenes[i].replacingOccurrences(of: ":", with: "-")
             if parts[0] == "vue" {
@@ -218,7 +243,7 @@ enum SceneSnapshots {
                     : sub[0] == "liste" ? NSSize(width: CGFloat(Int(listArgs.first ?? "") ?? 400), height: 640)
                     : sub[0] == "fiche-etroite" || sub[0] == "transcript-etroite" ? NSSize(width: 400, height: 900)
                     : sub[0] == "quotas" ? NSSize(width: 1180, height: 2900) : sub[0] == "performance" ? NSSize(width: 1180, height: 1900) : sub[0] == "profils" ? NSSize(width: 720, height: 1500)
-                    : sub[0] == "assistant" ? NSSize(width: 640, height: 620)
+                    : sub[0] == "assistant" ? NSSize(width: 640, height: 620) : sub[0] == "hibernation" ? NSSize(width: 720, height: 1500)
                     : sub[0] == "separer" || sub[0] == "salle-ouvrir" ? NSSize(width: 560, height: 520)
                     : sub[0] == "salle-collegues" ? NSSize(width: 560, height: 640)
                     : sub[0] == "salles-invitations" ? NSSize(width: 760, height: 300) : sub[0] == "salle-accepter" ? NSSize(width: 520, height: 420)
@@ -236,6 +261,7 @@ enum SceneSnapshots {
                 case "fiche", "fiche-etroite", "transcript-etroite": root = AnyView(DetailPane())
                 case "integrations", "destinations": root = AnyView(DestinationsSettings())
                 case "hibernation": root = AnyView(HibernationSettings())
+                case "notifications": root = AnyView(NotificationSettings())
                 case "equipe", "espace": root = AnyView(TeamView())
                 // `vue:equipe-demo:<état>`: Team pane on a fictional sample (EquipeDemo).
                 case "equipe-demo": root = AnyView(TeamView(demo: TeamDemo.state(sub.count > 1 ? sub[1] : "admin")))

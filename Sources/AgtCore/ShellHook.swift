@@ -17,8 +17,8 @@ public enum ShellHook {
     public static let begin = "# >>> Agent Companion : choix du profil Claude >>>"
     public static let end = "# <<< Agent Companion : choix du profil Claude <<<"
     /// Behaviour of the block. 1: pinned profile, headroom, `--resume`, with no version line. 2: `--account`,
-    /// `--continue`, folder rules, the limit warning.
-    public static let version = 2
+    /// `--continue`, folder rules, the limit warning. 3: `CLAUDE_CLIENT_PRESENCE_FILE`.
+    public static let version = 3
     static let versionLine = "# version "
     /// Exit code of `agco profiles pick --shell` meaning "already explained, start nothing" (unknown account).
     public static let refusedCode: Int32 = 4
@@ -39,6 +39,7 @@ public enum ShellHook {
         return """
         \(begin)
         \(versionLine)\(version). Written by Agent Companion (Settings › Profiles, agco shell install): edits are lost at the next update.
+        [ -n "${CLAUDE_CLIENT_PRESENCE_FILE:-}" ] || export CLAUDE_CLIENT_PRESENCE_FILE=\(shellQuoted(AgtPaths().presenceFile.path))
         claude() {
           local agco_bin=\(shellQuoted(agco)) agco_n=$# agco_a agco_want="" agco_named="" agco_account="" agco_resume="" agco_continue="" agco_rest=""
           local agco_out="" agco_code=0 agco_dir="" agco_nl=$'\\n'

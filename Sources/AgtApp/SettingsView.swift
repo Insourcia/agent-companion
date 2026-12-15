@@ -451,6 +451,9 @@ struct ProfilesSettings: View {
     @State private var recovery = true
     /// Automatic resume of sessions a limit stopped mid-task (`LimitWake.autoKey`, off by default).
     @State private var autoResume = false
+    /// Wrap-up request to working sessions before a usage limit (`LimitGuard`, on by default), and its threshold.
+    @State private var limitGuard = true
+    @State private var limitGuardPercent = LimitGuard.defaultPercent
     /// `agent-companion` help skill in the followed profiles (`UserHelpSkill.settingKey`, on by default).
     @State private var helpSkill = true
     @State private var shellConflict: String?
@@ -478,6 +481,10 @@ struct ProfilesSettings: View {
         recovery = r != "false"
         let a = (try? model.openDB()?.read { try String.fetchOne($0, sql: "SELECT value FROM settings WHERE key=?", arguments: [LimitWake.autoKey]) }) ?? nil
         autoResume = a == "true"
+        let g = (try? model.openDB()?.read { try String.fetchOne($0, sql: "SELECT value FROM settings WHERE key=?", arguments: [LimitGuard.enabledKey]) }) ?? nil
+        limitGuard = g != "false"
+        let gp = (try? model.openDB()?.read { try String.fetchOne($0, sql: "SELECT value FROM settings WHERE key=?", arguments: [LimitGuard.percentKey]) }) ?? nil
+        limitGuardPercent = gp.flatMap(Double.init).flatMap { LimitGuard.percents.contains($0) ? $0 : nil } ?? LimitGuard.defaultPercent
         let h = (try? model.openDB()?.read { try String.fetchOne($0, sql: "SELECT value FROM settings WHERE key=?", arguments: [UserHelpSkill.settingKey]) }) ?? nil
         helpSkill = h != "false"
     }
@@ -691,6 +698,21 @@ struct ProfilesSettings: View {
                     Task { await model.act("settings.set", ["key": "quota.recovery.enabled", "value": .bool(on)], onRefused: { message = .failure($0) }) }
                 }))
                 .help("A notification when a reached limit resets. No session is ever switched to another account on its own.")
+                Toggle("Ask working sessions to wrap up before a limit", isOn: Binding(get: { limitGuard }, set: { on in
+                    limitGuard = on
+                    Task { await model.act("settings.set", ["key": .string(LimitGuard.enabledKey), "value": .bool(on)], onRefused: { message = .failure($0) }) }
+                }))
+                .help("When an account passes the threshold and, at its current pace, runs out before the reset, its working sessions are asked to finish their step and to end their turn with what is left, instead of stopping mid-step. Then a notification offers to move each one to the account with the most headroom. Nothing moves on its own.")
+                if limitGuard {
+                    Picker("Threshold", selection: Binding(get: { limitGuardPercent }, set: { v in
+                        limitGuardPercent = v
+                        Task { await model.act("settings.set", ["key": .string(LimitGuard.percentKey), "value": .double(v)], onRefused: { message = .failure($0) }) }
+                    })) {
+                        ForEach(LimitGuard.percents, id: \.self) { Text(QuotaText.percent($0)).tag($0) }
+                    }
+                    .pickerStyle(.menu)
+                    .help("Share of the 5-hour or weekly limit used before the sessions are asked to wrap up.")
+                }
                 Toggle("Resume sessions stopped by a limit when it resets", isOn: Binding(get: { autoResume }, set: { on in
                     autoResume = on
                     Task { await model.act("settings.set", ["key": .string(LimitWake.autoKey), "value": .bool(on)], onRefused: { message = .failure($0) }) }
@@ -1097,6 +1119,7 @@ struct HibernationSettings: View {
             } header: {
                 SectionHeading("Right now", "What these settings produce right now, given the Mac's current memory.")
             }
+            KeepAwakeSection()
         }
         .formStyle(.grouped)
         .onChange(of: h.enabled) { _, v in h.set(model, "enabled", .bool(v)) }
@@ -1543,6 +1566,48 @@ struct DaemonSettings: View {
                 try Row.fetchAll(db, sql: "SELECT reason, count(*) AS n FROM ingest_errors GROUP BY reason ORDER BY n DESC LIMIT 20")
             }) ?? []
             errors = rows.map { ($0["reason"] as String? ?? "?", $0["n"] as Int) }
+        }
+    }
+}
+
+/// The other sleep: the Mac's. The daemon keeps it from idle-sleeping while a session works (`AwakeKeeper`).
+struct KeepAwakeSection: View {
+    @EnvironmentObject var model: AppModel
+    @Environment(\.theme) private var theme
+    @State private var enabled = true
+    @State private var held = false
+    @State private var working = 0
+
+    var body: some View {
+        Section {
+            Toggle("Keep the Mac awake while a session works", isOn: Binding(get: { enabled }, set: { v in
+                enabled = v
+                Task {
+                    await model.act("settings.set", ["key": "awake.while_working", "value": .bool(v)])
+                    refresh()
+                }
+            }))
+            if enabled {
+                HStack(spacing: 8) {
+                    Image(systemName: held ? "cup.and.saucer.fill" : "moon.zzz").foregroundStyle(held ? theme.warn : theme.muted)
+                        .accessibilityHidden(true)
+                    Text(held ? (working == 1 ? L("Kept awake: 1 session is working") : L(format: "Kept awake: %lld sessions are working", Int64(working)))
+                              : L("No session is working: the Mac sleeps as usual"))
+                        .font(Typo.secondary).foregroundStyle(.secondary)
+                }
+            }
+        } header: {
+            SectionHeading("This Mac", "Idle sleep only: closing the lid or choosing Sleep still puts the Mac to sleep, and the display still turns off. Released 2 minutes after the last session stops working.")
+        }
+        .onAppear { refresh() }
+    }
+
+    private func refresh() {
+        Task {
+            guard let r = try? await model.client.call("awake.status") else { return }
+            enabled = r["enabled"]?.boolValue ?? true
+            held = r["held"]?.boolValue ?? false
+            working = Int(r["working"]?.intValue ?? 0)
         }
     }
 }

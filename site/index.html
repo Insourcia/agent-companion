@@ -3,13 +3,13 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Agent Companion · Claude Code sessions in your Mac menu bar</title>
-<meta name="description" content="A free, open source macOS menu bar app for Claude Code. Find any session, put idle ones to sleep to free memory, wake them where they left off, and keep an eye on your usage limits.">
+<title>Agent Companion · A Mac companion app for Claude Code</title>
+<meta name="description" content="A free, open source Mac companion app for people who run many Claude Code sessions across several accounts. Find any session, see which ones need you, put idle ones to sleep to free memory, and keep an eye on the limits of each account.">
 <link rel="icon" href="assets/icon.svg" type="image/svg+xml">
 <link rel="canonical" href="https://agentcompanion.app/">
 <meta property="og:type" content="website">
 <meta property="og:title" content="Agent Companion">
-<meta property="og:description" content="Every Claude Code session on your Mac, in your menu bar. Free and open source (MIT).">
+<meta property="og:description" content="A Mac companion app for running many Claude Code sessions across several accounts. Free and open source (MIT).">
 <meta property="og:url" content="https://agentcompanion.app/">
 <meta property="og:image" content="https://agentcompanion.app/assets/og.jpg">
 <meta name="twitter:card" content="summary_large_image">
@@ -94,7 +94,7 @@
   .shot img { display: block; width: 100%; height: auto; }
   .shot.narrow { max-width: 300px; justify-self: center; }
 
-  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px; margin-top: 30px; }
+  .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; margin-top: 30px; }
   .card { border: 1px solid var(--line); border-radius: var(--radius); padding: 20px; background: rgba(255, 255, 255, .02); }
   .card h4 { margin: 0 0 6px; font-size: 17px; }
   .card p { margin: 0; color: var(--muted); font-size: 15.5px; }
@@ -138,8 +138,8 @@
 
 <header class="hero wrap">
   <img class="lantern" src="assets/icon.svg" alt="Agent Companion icon: a lit lantern on a night-blue background">
-  <h1>Every Claude Code session, <em>in your menu bar.</em></h1>
-  <p class="lede">Find any session, put idle ones to sleep to free memory, wake them where they left off, and keep an eye on your usage limits. For people who run Claude Code in a terminal on a Mac.</p>
+  <h1>Run many Claude Code sessions <em>without losing track.</em></h1>
+  <p class="lede">Agent Companion follows every session of every Claude account on your Mac. Find any session, see which ones wait for you or have stalled, put idle ones to sleep and wake them where they left off, and start new work on the account with the most headroom.</p>
   <div class="cta">
     <a class="btn primary" href="/download">Download for macOS</a>
     <a class="btn ghost" href="https://github.com/Insourcia/agent-companion">View on GitHub</a>
@@ -153,7 +153,7 @@
   <div class="video">
     <video src="assets/demo.mp4" poster="assets/demo-poster.jpg" controls muted playsinline preload="metadata"></video>
   </div>
-  <p class="caption">A 33-second tour on made-up sessions.</p>
+  <p class="caption">A 39-second tour on made-up sessions and accounts.</p>
 </header>
 
 <main>
@@ -173,26 +173,38 @@
 
   <div class="feature flip">
     <div class="copytext">
-      <h3>Get your memory back</h3>
-      <p>An idle session keeps its <code>claude</code> process, its MCP servers and its shells running. Put it to sleep and all of that is freed. Wake it later and it resumes at the same point, in a new tab or in the terminal you're in.</p>
-      <p>Automatic hibernation follows memory pressure and is off by default. It never touches a session that is working, waiting for you, or pinned.</p>
+      <h3>See which sessions need you</h3>
+      <p>Sessions waiting for a reply or a permission come first, in the main window and in a small window you open from the menu bar, with a notification if you want one.</p>
+      <p>A session that says it is working while nothing comes out for 15 minutes is flagged, so a hung stream doesn't go unnoticed among twenty open tabs.</p>
     </div>
-    <div class="shot narrow"><img src="assets/popover.png" width="841" height="1600" loading="lazy" alt="The menu bar window: sessions waiting for a reply, usage limits, and live sessions"></div>
+    <div class="shot narrow"><img src="assets/popover.png" width="841" height="1600" loading="lazy" alt="The small window opened from the menu bar: sessions waiting for a reply, usage limits, and live sessions"></div>
   </div>
 
   <div class="feature">
     <div class="copytext">
-      <h3>Plan around your limits</h3>
-      <p>The 5-hour window and the weekly window for each account, a projection up to the reset, and a hint to switch to the account with the most headroom.</p>
-      <p>Use several Claude accounts without logging in and out: one folder per account and a shared configuration.</p>
+      <h3>Work across several accounts</h3>
+      <p>One folder per Claude account, a shared configuration, and a <code>claude</code> shell function that starts each session on the right account: by folder, by hand, or the one with the most headroom.</p>
+      <p>The 5-hour and weekly windows of each account, with a projection up to the reset.</p>
     </div>
     <div class="shot"><img src="assets/quotas.png" width="1600" height="1501" loading="lazy" alt="The Quotas view: the 5-hour and weekly windows with their projections, a tip, and activity per day"></div>
+  </div>
+
+  <div class="feature flip">
+    <div class="copytext">
+      <h3>Get your memory back</h3>
+      <p>An idle session keeps its <code>claude</code> process, its MCP servers and its shells running. Put it to sleep and all of that is freed. Wake it later and it resumes at the same point, in a new tab or in the terminal you're in.</p>
+      <p>Dev servers, watchers and browsers left running by closed sessions are listed with the memory they hold, and stopped when you click. Automatic hibernation follows memory pressure and is off by default.</p>
+    </div>
+    <div class="shot"><img src="assets/recap.png" width="1600" height="900" loading="lazy" alt="The weekly recap: memory freed, sessions put to sleep, leftover processes stopped and sessions woken up"></div>
   </div>
 
   <div class="grid">
     <div class="card"><h4>Stays on your Mac</h4><p>No account, no analytics. The index lives in your home folder and nothing is sent to the authors.</p></div>
     <div class="card"><h4>You turn things on</h4><p>Every feature that writes to a Claude Code profile or talks to a server is opt-in.</p></div>
     <div class="card"><h4>A command line too</h4><p><code>agco</code> lists, searches, puts to sleep and wakes sessions from any terminal or script.</p></div>
+    <div class="card"><h4>Shared MCP servers</h4><p>One copy of a stdio MCP server serves every session, in place of one copy per session. Opt-in.</p></div>
+    <div class="card"><h4>A team space</h4><p>Optional and end-to-end encrypted: see when a colleague works on the same topic, and send them a session.</p></div>
+    <div class="card"><h4>Sessions that talk</h4><p>A bus lets sessions send each other messages, and a Notion integration keeps a page per session.</p></div>
   </div>
 </section>
 

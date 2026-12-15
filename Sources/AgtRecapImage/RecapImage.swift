@@ -40,7 +40,7 @@ public struct RecapImageView: View {
             .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 20)
             HStack {
-                Text(verbatim: L("Every Claude Code session on your Mac, in your menu bar.")).font(.system(size: 18)).foregroundStyle(p.muted)
+                Text(verbatim: L("A Mac companion app for running many Claude Code sessions across several accounts.")).font(.system(size: 18)).foregroundStyle(p.muted)
                 Spacer()
                 Text(verbatim: "agentcompanion.app")
                     .font(.system(size: 24, weight: .semibold)).foregroundStyle(p.accent)

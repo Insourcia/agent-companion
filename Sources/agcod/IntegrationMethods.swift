@@ -55,14 +55,22 @@ extension Services {
     /// Every notification shown on the Mac also goes here: the ntfy channel keeps those of the categories the user
     /// picked, if it is on. Called whether or not the app is there to show it: the phone matters most when the Mac
     /// is unattended.
+    ///
+    /// Held back while someone is at the Mac (`AgtPaths.presenceFile`, kept by the app): the same rule as Claude
+    /// Code's own phone notifications, so the phone only buzzes once you have walked away.
     static func mirrorToPhone(_ category: NotificationCategory, title: String, body: String) {
+        if FileManager.default.fileExists(atPath: AgtPaths().presenceFile.path) { return }
         ntfy?.post(PhoneNotification(category, title: title, body: body))
     }
 
     /// Hooks the event sources once the services exist.
     static func wireEventSources(_ d: Daemon) {
         if let live = Services.live {
-            live.onSnapshot = { sessions in publishSessions(d, sessions) }
+            live.onSnapshot = { sessions in
+                publishSessions(d, sessions)
+                awake.update(sessions, enabled: awakeEnabled(d))
+                checkouts.update(d, live: sessions.map(\.entry.sessionId))
+            }
         }
         if let quota = Services.quota {
             quota.onReading = { profile, windows in

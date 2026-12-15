@@ -379,6 +379,9 @@ struct SessionsList: View {
                     Circle().fill(Color.accentColor).frame(width: 7, height: 7)
                         .help("Turn finished, tab not seen yet").accessibilityLabel("unread")
                 }
+                if r.session.state.isLive, let c = model.sharedCheckout(r.session.id) {
+                    SharedCheckoutBadge(checkout: c, session: r.session.id)
+                }
             }
         }
     }
@@ -395,6 +398,7 @@ struct SessionsList: View {
         if let ram = s.rssBytes, ram > 0 { parts.append(L(format: "memory %@", Format.bytes(ram))) }
         if s.pinned { parts.append(L("pinned")) }
         if s.isUnread { parts.append(L("unread")) }
+        if let c = model.sharedCheckout(s.id) { parts.append(L(format: "same checkout as %@", c.otherNames(than: s.id, in: model))) }
         if let n = r.children?.count, n > 0 { parts.append(n > 1 ? L(format: "%lld subagents", n) : L("1 subagent")) }
         if let m = r.match {
             parts.append(m.count == 1 ? L("1 message found") : L(format: "%lld messages found", m.count))
@@ -434,6 +438,7 @@ struct WaitingStrip: View {
                     .help("Session › Next waiting session")
             }
             ForEach(sessions.prefix(Self.shown)) { s in
+                let ask = model.permissionAsks[s.id]
                 HStack(spacing: 10) {
                     Button { model.selection = [s.id]; model.detailTab = .card } label: {
                         HStack(spacing: 8) {
@@ -446,11 +451,13 @@ struct WaitingStrip: View {
                     }
                     .buttonStyle(.plain)
                     .help("Show its overview")
-                    Button { model.open(s) } label: { ActionLabel(title: "Go to tab", symbol: "arrow.up.forward.app") }
-                        .themedButton(primary: s.id == sessions.first?.id)
+                    if let ask { PermissionButtons(ask: ask) }
+                    Button { model.open(s) } label: { ActionLabel(title: "Go to tab", symbol: "arrow.up.forward.app", compact: ask != nil) }
+                        .themedButton(primary: ask == nil && s.id == sessions.first?.id)
                         .disabled(!model.daemonConnected)
                 }
-                .accessibilityElement(children: .combine)
+                .accessibilityElement(children: .contain)
+                if let ask { PermissionAskLine(ask: ask).padding(.leading, 2).padding(.bottom, 2) }
             }
             if sessions.count > Self.shown {
                 Text("and \(sessions.count - Self.shown) more, marked with a hand in the list")
