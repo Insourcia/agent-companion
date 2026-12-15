@@ -4200,30 +4200,6 @@
 "Shared checkouts" = "Checkouts partagés";
 "Live sessions that edited files in the same git checkout over the last 2 hours, while one of them still has uncommitted changes there: a commit or a stash from the other can take them. One notification per pair of sessions; the list and the session card show it as long as it lasts." = "Sessions vivantes qui ont modifié des fichiers dans le même checkout git ces 2 dernières heures, alors que l'une d'elles y a encore des modifications non commitées : un commit ou un stash de l'autre peut les emporter. Une notification par groupe de sessions ; la liste et la fiche de la session le signalent tant que ça dure.";
 
-/* Work not pushed */
-"Every commit from the last %lld days is on a remote." = "Tous les commits des %lld derniers jours sont sur un dépôt distant.";
-"Looking for commits that are only on this Mac…" = "Recherche des commits présents seulement sur ce Mac…";
-"Checking…" = "Vérification…";
-"Check again" = "Vérifier à nouveau";
-"Reads the branches of each repository again, and asks each remote for its branches" = "Relit les branches de chaque dépôt et demande ses branches à chaque dépôt distant";
-"Only on this Mac" = "Seulement sur ce Mac";
-"Branches with a commit in the last %lld days, in the folders sessions worked in. A branch already on the remote under any name, or merged with squash, is not listed; nor are the edits of a session still running." = "Branches avec un commit ces %lld derniers jours, dans les dossiers où les sessions ont travaillé. Une branche déjà sur le dépôt distant, sous n'importe quel nom, ou fusionnée en squash n'est pas listée, pas plus que les modifications d'une session encore ouverte.";
-"1 commit" = "1 commit";
-"%lld commits" = "%lld commits";
-"%@ on %lld branches" = "%@ sur %lld branches";
-"1 edited file left uncommitted" = "1 fichier modifié laissé non commité";
-"%lld edited files left uncommitted" = "%lld fichiers modifiés laissés non commités";
-"Not on any remote yet: if this Mac's disk fails, they are lost." = "Sur aucun dépôt distant pour l'instant : si le disque de ce Mac lâche, ils sont perdus.";
-"%@ did not answer: compared with the branches last fetched" = "%@ n'a pas répondu : comparaison avec les branches du dernier fetch";
-"never pushed" = "jamais poussée";
-"ahead of %@/%@" = "en avance sur %@/%@";
-"%@/%@ moved since the last fetch" = "%@/%@ a bougé depuis le dernier fetch";
-"uncommitted" = "non commité";
-"1 file" = "1 fichier";
-"%lld files" = "%lld fichiers";
-"Show the folder in the Finder" = "Afficher le dossier dans le Finder";
-"up to 1 commit" = "jusqu'à 1 commit";
-"up to %lld commits" = "jusqu'à %lld commits";
 
 /* Limit guardrail (LimitGuard) */
 "%1$@ at %2$lld%% of its %3$@" = "%1$@ à %2$lld %% de sa %3$@";

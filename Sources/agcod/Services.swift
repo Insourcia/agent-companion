@@ -38,7 +38,6 @@ enum Services {
         registerRoomInboxMethods(d)
         registerHelpSkillMethods(d)
         registerCheckoutMethods(d)
-        registerUnpushedMethods(d)
         startUsagePing(d)
         startMCPBridge(d)
         wireEventSources(d)

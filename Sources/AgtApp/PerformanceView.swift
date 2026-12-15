@@ -30,7 +30,6 @@ struct PerformanceView: View {
                 // shown even before the first measurements, when nothing is open.
                 WeeklyRecapCard()
                 LeftoversCard()
-                UnpushedCard()
                 if data.samples.isEmpty {
                     EmptyState(symbol: "chart.xyaxis.line", title: loading ? "Reading measurements…" : "No measurements yet",
                                message: "The daemon measures each live session once a minute: the first curves arrive within two minutes.") { EmptyView() }
