@@ -18,6 +18,7 @@ extension Services {
     nonisolated(unsafe) static var peerStore: PeerStore?
     nonisolated(unsafe) static var peerBuses: PeerBuses?
     nonisolated(unsafe) static var peerQuotas: PeerQuotas?
+    nonisolated(unsafe) static var peerCards: PeerCards?
     static let peerIdentityKey = "peer.identity"
     static let peerRelaysKey = "peer.relays"
     /// Reads and writes of `equipes.json`, one at a time.
@@ -33,7 +34,8 @@ extension Services {
         let buses = PeerBuses(d, node: n, store: store)
         n.onReady = { [weak arrivals] in arrivals?.nodeReady() }
         let quotas = PeerQuotas(d, node: n, store: store, buses: buses)
-        node = n; peerStore = store; peerArrivals = arrivals; peerBuses = buses; peerQuotas = quotas
+        let cards = PeerCards(d, node: n, store: store, buses: buses)
+        node = n; peerStore = store; peerArrivals = arrivals; peerBuses = buses; peerQuotas = quotas; peerCards = cards
         arrivals.start()
         buses.start()
         bus?.refresh()

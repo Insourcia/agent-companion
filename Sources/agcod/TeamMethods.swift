@@ -13,6 +13,7 @@ extension Services {
         team = svc
         svc.resolveBus = { s in teamBus(bus, settings: s) }
         svc.spaceChannel = { spaceBuses?.channel(for: $0) }
+        svc.peerStore = { peerCards?.cardStore($0) }
         svc.onChange = { d.server.notifyChanged($0) }
         svc.start()
         registerTeamMethods(d, svc, bus)

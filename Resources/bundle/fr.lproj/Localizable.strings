@@ -3988,7 +3988,7 @@
 "Agent Companion: team update" = "Agent Companion : nouvelles de l'équipe";
 
 /* Team cards on a peer-to-peer team */
-"team %@ is peer to peer: same-topic cards still need a team space. Messages work: agco bus send" = "l'équipe %@ est en pair à pair : les cartes « même sujet » demandent encore un espace d'équipe. Les messages fonctionnent : agco bus send";
+"team %@ is peer to peer and its node is not running: cards are exchanged once it starts" = "l'équipe %@ est en pair à pair et son nœud ne tourne pas : les cartes s'échangent dès qu'il démarre";
 "cards not available" = "cartes indisponibles";
 "No space on bus %@: %@." = "Pas d'espace sur le bus %@ : %@.";
 
@@ -4253,3 +4253,10 @@
 "Prompt cache warm for %@: a reply before then reads %@ tokens from the cache instead of writing them again." = "Cache du prompt chaud encore %@ : une réponse d'ici là lit %@ tokens dans le cache au lieu de les réécrire.";
 "Prompt cache countdown" = "Décompte du cache du prompt";
 "prompt cache of %@ expires in %@" = "le cache du prompt de %@ expire dans %@";
+
+/* Team cards over a peer-to-peer team */
+"cards of another Mac" = "cartes d'un autre Mac";
+"unreadable cards" = "cartes illisibles";
+"peer-to-peer node stopped or team channel unavailable" = "nœud pair à pair arrêté ou canal de l'équipe indisponible";
+"on a peer-to-peer team, a member only writes their own cards" = "dans une équipe en pair à pair, un membre n'écrit que ses propres cartes";
+"a peer-to-peer team has no shared space description: each Mac chooses its tracked repositories (agco team set --add-repo)" = "une équipe en pair à pair n'a pas de description d'espace partagée : chaque Mac choisit ses dépôts suivis (agco team set --add-repo)";

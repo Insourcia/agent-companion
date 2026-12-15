@@ -249,6 +249,9 @@ final class PeerBuses: @unchecked Sendable {
             case TeamQuotaShare.kind:
                 Services.peerQuotas?.receive(team: team, payload: payload, from: from)
                 return true
+            case TeamCardsShare.kind:
+                Services.peerCards?.receive(team: team, payload: payload, from: from)
+                return true
             default:
                 AgtLog.shared.info("pair à pair : élément de type \(kind) inconnu de \(from.suffix(8)), ignoré")
                 return true
@@ -276,7 +279,11 @@ final class PeerBuses: @unchecked Sendable {
     }
 
     /// Shared quotas (`TeamQuotaShare`): a receipt or a give-up says nothing about the bus threads.
-    private func isQuota(_ e: [String: Any]) -> Bool { (e["id"] as? String)?.hasPrefix(TeamQuotaShare.idPrefix) == true }
+    /// Quota and card snapshots: their receipts and give-ups are not bus messages.
+    private func isQuota(_ e: [String: Any]) -> Bool {
+        guard let id = e["id"] as? String else { return false }
+        return id.hasPrefix(TeamQuotaShare.idPrefix) || id.hasPrefix(TeamCardsShare.idPrefix)
+    }
 
     private func name(of peer: String, team: String) -> String? {
         guard let t = store.load().first(where: { $0.id == team }), let st = try? PeerTeam.state(t),
@@ -306,7 +313,7 @@ final class PeerBuses: @unchecked Sendable {
             if outcome.changed || outcome.removedMe {
                 invalidate(team: team)
                 pushTeams()
-                if !outcome.removedMe { Services.peerQuotas?.teamChanged(team) }
+                if !outcome.removedMe { Services.peerQuotas?.teamChanged(team); Services.peerCards?.teamChanged(team) }
                 Services.bus?.refresh()
                 d.server.notifyChanged(["settings", "bus_threads"])
                 AgtLog.shared.info("pair à pair : registre de \(team) mis à jour depuis \(from.suffix(8)) (\(outcome.choice))")
