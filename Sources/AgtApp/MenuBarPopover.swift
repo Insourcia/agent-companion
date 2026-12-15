@@ -259,9 +259,15 @@ private struct PopoverProfileTabs: View {
         .background(theme.raise.opacity(0.8), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 
-    func tone(_ c: QuotaCardData, _ left: Double) -> Color {
-        let old = c.readAt.map { nowMs() - $0 > 3_600_000 } ?? true
-        let behind = c.forecast("seven_day")?.behindPace ?? false
+    func tone(_ c: QuotaCardData, _ left: Double) -> Color { c.weekTone(left, theme) }
+}
+
+extension QuotaCardData {
+    /// Colour of the week-left figure, shared by the menu bar popover and the sidebar badge: grey when the reading is
+    /// over an hour old, red under 15 % or behind pace, orange under 35 %, green otherwise.
+    func weekTone(_ left: Double, _ theme: Theme) -> Color {
+        let old = readAt.map { nowMs() - $0 > 3_600_000 } ?? true
+        let behind = forecast("seven_day")?.behindPace ?? false
         return old ? theme.muted : left < 15 || behind ? theme.bad : left < 35 ? theme.warn : theme.ok
     }
 }

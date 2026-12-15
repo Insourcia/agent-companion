@@ -165,7 +165,7 @@ struct RootView: View {
         case .sessions: model.waitingSessions.isEmpty ? nil : Text("\(model.waitingSessions.count)")
         case .threads: model.busAwaiting.isEmpty ? nil : Text("\(model.busAwaiting.count)")
         case .performance: model.liveMemory > 0 ? Text(Format.compactBytes(model.liveMemory)) : nil
-        case .quotas: model.lowestWeekLeft.map { Text("\(Int($0.left.rounded())) %") }
+        case .quotas: model.lowestWeekLeft.map { Text("\(Int($0.left.rounded())) %").foregroundColor($0.card.weekTone($0.left, theme)) }
         default: nil
         }
     }

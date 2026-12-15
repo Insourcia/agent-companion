@@ -75,11 +75,11 @@ struct QuotaCardData: Identifiable, Hashable {
 extension AppModel {
     /// Week left on this Mac's profile that used the most of its week in the last 24 hours (sidebar badge): the
     /// figure that moves. A profile left at rest says little, however low it is. Colleagues' quotas are left out.
-    var lowestWeekLeft: (label: String, left: Double)? {
+    var lowestWeekLeft: (card: QuotaCardData, label: String, left: Double)? {
         quotaCards.filter { $0.sharedFrom == nil }
-            .compactMap { c in c.weeklyLeft.map { (label: c.label, left: $0, used: c.weekUsed24h) } }
-            .max { $0.used < $1.used }
-            .map { (label: $0.label, left: $0.left) }
+            .compactMap { c in c.weeklyLeft.map { (card: c, left: $0) } }
+            .max { $0.card.weekUsed24h < $1.card.weekUsed24h }
+            .map { (card: $0.card, label: $0.card.label, left: $0.left) }
     }
 
     func refreshQuotas(force: Bool = false, profile: Int64? = nil) {
