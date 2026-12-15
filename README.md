@@ -1,7 +1,7 @@
 <div align="center">
   <img src="Resources/icon/AppIcon.svg" width="128" height="128" alt="Agent Companion icon: a lit lantern on a night-blue background">
   <h1>Agent Companion</h1>
-  <p><strong>A Mac companion app for running many Claude Code sessions across several accounts.</strong></p>
+  <p><strong>A Mac companion app for running many Claude Code sessions at once.</strong></p>
   <p>Find any session, see which ones need you, put idle ones to sleep and wake them where they left off, and start new work on the account with the most headroom.</p>
 
   ![macOS 14+](https://img.shields.io/badge/macOS-14%2B-0a0a0c?style=flat-square)

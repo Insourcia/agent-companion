@@ -52,8 +52,11 @@ enum MenuBarQuota {
         return Reading(label: c.label, remaining: f?.remaining ?? max(0, min(100, 100 - w.utilization)), pace: f?.paceDelta, stale: stale)
     }
 
-    static func accessibility(_ rs: [Reading], waiting: Int = 0, awaiting: Int = 0) -> String {
+    static func accessibility(_ rs: [Reading], waiting: Int = 0, awaiting: Int = 0, countdown: CacheCountdown? = nil) -> String {
         var parts: [String] = []
+        if let c = countdown {
+            parts.append(L(format: "prompt cache of %@ expires in %@", c.title, CacheUrgency.clock(TimeInterval(c.seconds))))
+        }
         if waiting == 1 { parts.append(L("1 session is waiting for your reply")) }
         if waiting > 1 { parts.append(L(format: "%lld sessions are waiting for your reply", waiting)) }
         if awaiting == 1 { parts.append(L("1 bus thread waiting for your reply")) }
@@ -70,6 +73,12 @@ enum MenuBarQuota {
 /// Menu bar icon label: the quotas, or the icon when there is nothing to show.
 struct MenuBarLabel: View {
     @ObservedObject var model: AppModel
+    @ObservedObject private var countdownStore: CacheCountdownStore
+
+    init(model: AppModel) {
+        self.model = model
+        countdownStore = model.cacheCountdown
+    }
     @AppStorage(MenuBarQuota.settingKey) private var saved = ""
     @Environment(\.colorScheme) private var scheme
 
@@ -84,11 +93,14 @@ struct MenuBarLabel: View {
         // the thread is read, until a reply or "Close without replying" (`AppModel.busAwaiting`): a reminder that a
         // message is still to be dealt with.
         let awaiting = model.busAwaiting.count
-        if readings.isEmpty && waiting == 0 && awaiting == 0 {
+        // The last minutes of a waiting session's prompt cache: a flame and the time left, after the hand. Replying
+        // before it runs out reads the context from the cache instead of writing it all again.
+        let countdown = countdownStore.value
+        if readings.isEmpty && waiting == 0 && awaiting == 0 && countdown == nil {
             Image(nsImage: Self.lantern).accessibilityLabel("Agent Companion")
         } else {
-            Image(nsImage: render(readings, waiting: waiting, awaiting: awaiting))
-                .accessibilityLabel(MenuBarQuota.accessibility(readings, waiting: waiting, awaiting: awaiting))
+            Image(nsImage: render(readings, waiting: waiting, awaiting: awaiting, countdown: countdown))
+                .accessibilityLabel(MenuBarQuota.accessibility(readings, waiting: waiting, awaiting: awaiting, countdown: countdown))
         }
     }
 
@@ -110,8 +122,8 @@ struct MenuBarLabel: View {
     }()
 
     /// The menu bar renders a label's text as a monochrome template: an image is drawn to keep the dots in color.
-    @MainActor private func render(_ readings: [MenuBarQuota.Reading], waiting: Int, awaiting: Int) -> NSImage {
-        let renderer = ImageRenderer(content: MenuBarValues(readings: readings, waiting: waiting, awaiting: awaiting, scheme: scheme))
+    @MainActor private func render(_ readings: [MenuBarQuota.Reading], waiting: Int, awaiting: Int, countdown: CacheCountdown?) -> NSImage {
+        let renderer = ImageRenderer(content: MenuBarValues(readings: readings, waiting: waiting, awaiting: awaiting, countdown: countdown, scheme: scheme))
         renderer.scale = NSScreen.main?.backingScaleFactor ?? 2
         let image = renderer.nsImage ?? NSImage()
         image.isTemplate = false
@@ -123,12 +135,15 @@ private struct MenuBarValues: View {
     let readings: [MenuBarQuota.Reading]
     var waiting = 0
     var awaiting = 0
+    var countdown: CacheCountdown?
     let scheme: ColorScheme
     private var neutral: Color { scheme == .dark ? .white : .black }
     /// System orange, readable on a light bar as well as a dark one.
     private var attention: Color { scheme == .dark ? Color(red: 1, green: 0.62, blue: 0.04) : Color(red: 0.93, green: 0.5, blue: 0) }
     /// System blue, distinct from the orange hand.
     private var message: Color { scheme == .dark ? Color(red: 0.25, green: 0.6, blue: 1) : Color(red: 0, green: 0.48, blue: 1) }
+    /// System red, for the last 30 seconds of a cache.
+    private var urgent: Color { scheme == .dark ? Color(red: 1, green: 0.27, blue: 0.23) : Color(red: 0.86, green: 0.15, blue: 0.1) }
 
     var body: some View {
         let stacked = readings.count > 1
@@ -139,6 +154,13 @@ private struct MenuBarValues: View {
                     Text("\(waiting)").font(.system(size: 12, weight: .semibold)).monospacedDigit()
                 }
                 .foregroundStyle(attention)
+            }
+            if let c = countdown {
+                HStack(spacing: 2) {
+                    Image(systemName: "flame.fill").font(.system(size: 10.5, weight: .semibold))
+                    Text(verbatim: CacheUrgency.clock(TimeInterval(c.seconds))).font(.system(size: 12, weight: .semibold)).monospacedDigit()
+                }
+                .foregroundStyle(c.urgency == .last ? urgent : attention)
             }
             // The bubble alone: it says a message waits for a reply, the count is in the window's sidebar.
             if awaiting > 0 {
@@ -174,10 +196,13 @@ private struct MenuBarValues: View {
 struct MenuBarQuotaMenu: View {
     @EnvironmentObject var model: AppModel
     @AppStorage(MenuBarQuota.settingKey) private var saved = ""
+    @AppStorage(CacheCountdown.settingKey) private var countdown = true
 
     var body: some View {
         let shown = MenuBarQuota.displayed(model.quotaCards, saved: saved).map(\.profileID)
         Menu("Menu bar") {
+            Toggle("Prompt cache countdown", isOn: Binding(get: { countdown }, set: { countdown = $0; model.updateCacheCountdown() }))
+            Divider()
             Toggle("Automatic (one profile per account)", isOn: Binding(get: { saved.isEmpty }, set: { if $0 { saved = "" } }))
             Toggle("Icon only", isOn: Binding(get: { saved == MenuBarQuota.iconOnly }, set: { saved = $0 ? MenuBarQuota.iconOnly : "" }))
             Divider()

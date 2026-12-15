@@ -262,6 +262,7 @@ enum SceneSnapshots {
                 case "integrations", "destinations": root = AnyView(DestinationsSettings())
                 case "hibernation": root = AnyView(HibernationSettings())
                 case "notifications": root = AnyView(NotificationSettings())
+                case "inspecteur": root = AnyView(PaneBackground { SessionInspector() })
                 case "equipe", "espace": root = AnyView(TeamView())
                 // `vue:equipe-demo:<état>`: Team pane on a fictional sample (EquipeDemo).
                 case "equipe-demo": root = AnyView(TeamView(demo: TeamDemo.state(sub.count > 1 ? sub[1] : "admin")))

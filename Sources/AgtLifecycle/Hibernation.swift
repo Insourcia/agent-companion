@@ -211,15 +211,15 @@ public final class Hibernation: @unchecked Sendable {
         let live = lifecycle.live.refreshNow().filter { ($0.entry.kind ?? "interactive") == "interactive" }
         let now = nowMs()
         let starts = live.map(\.startSec)
-        let rows = (try? lifecycle.db.read { db -> [String: Row] in
+        let (rows, caches) = (try? lifecycle.db.read { db -> ([String: Row], [String: PromptCache]) in
             var out: [String: Row] = [:]
             for l in live {
                 if let r = try Row.fetchOne(db, sql: "SELECT last_message_at, pinned FROM sessions WHERE id=?", arguments: [l.entry.sessionId]) {
                     out[l.entry.sessionId] = r
                 }
             }
-            return out
-        }) ?? [:]
+            return (out, try PromptCache.load(db, sessionIDs: live.map(\.entry.sessionId)))
+        }) ?? ([:], [:])
         let table = Processes.all()
         let myID = ProcessInfo.processInfo.environment["CLAUDE_CODE_SESSION_ID"]
 
@@ -235,7 +235,14 @@ public final class Hibernation: @unchecked Sendable {
         }
         let recent = Set(items.sorted { $0.idle < $1.idle }.prefix(keepRecent).map(\.l.entry.sessionId))
         var cands: [Candidate] = []
-        let ordered = items.sorted(by: { $0.idle > $1.idle })
+        // Sessions whose prompt cache already expired go first: putting them to sleep costs nothing
+        // more, while a warm one would have to re-write its whole context on the next message.
+        let nowDate = Date(timeIntervalSince1970: Double(now) / 1000)
+        let warm = Set(caches.filter { $0.value.isWarm(at: nowDate) }.map(\.key))
+        let ordered = items.sorted { a, b in
+            let wa = warm.contains(a.l.entry.sessionId), wb = warm.contains(b.l.entry.sessionId)
+            return wa != wb ? !wa : a.idle > b.idle
+        }
         for it in ordered {
             let id = it.l.entry.sessionId
             var reason: String?

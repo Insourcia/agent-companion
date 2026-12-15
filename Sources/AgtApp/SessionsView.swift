@@ -445,6 +445,7 @@ struct WaitingStrip: View {
                             Text(s.title).font(Typo.body).foregroundStyle(theme.text).lineLimit(1)
                             Text(Waiting.label(s.waitingFor ?? "", since: s.statusSince)).font(Typo.secondary)
                                 .foregroundStyle(theme.warn).lineLimit(1).layoutPriority(-1)
+                            if let c = model.promptCaches[s.id] { CacheTimer(cache: c, size: 12) }
                             Spacer(minLength: 0)
                         }
                         .contentShape(Rectangle())

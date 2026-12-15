@@ -139,6 +139,7 @@ struct MenuBarPopover: View {
                                 .font(.system(size: 10.5)).foregroundStyle(theme.warn).lineLimit(1)
                         }
                         Spacer(minLength: 8)
+                        if let c = model.promptCaches[s.id] { CacheTimer(cache: c) }
                         Text(s.projectName).font(.system(size: 11)).foregroundStyle(theme.muted).lineLimit(1)
                     }
                 }

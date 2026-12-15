@@ -11,21 +11,22 @@ final class InspectorLoader: ObservableObject {
     @Published var copies: [CopyInfo] = []
     /// Cost computed response by response, for sessions whose cost Claude Code has not written yet (in progress).
     @Published var apiCost: (cost: Double, unpriced: Int)?
+    @Published var cache: PromptCache?
 
     func load(_ model: AppModel, _ id: String) {
         guard let db = model.openDB() else { return }
         Task {
-            let r = try? await db.read { db -> (Queries.RoleCounts, [(String, Int64)], [CopyInfo], (cost: Double, unpriced: Int)?) in
+            let r = try? await db.read { db -> (Queries.RoleCounts, [(String, Int64)], [CopyInfo], (cost: Double, unpriced: Int)?, PromptCache?) in
                 let rows = try Row.fetchAll(db, sql: """
                     SELECT model, min(ts) AS a FROM messages WHERE session_id=? AND subagent_id IS NULL AND role='assistant'
                       AND model IS NOT NULL AND model NOT LIKE '<%' GROUP BY model ORDER BY a
                     """, arguments: [id])
                 let d = try Queries.detail(db, id: id)
                 return (try Queries.roleCounts(db, sessionID: id), rows.map { ($0["model"] as String, $0["a"] as Int64? ?? 0) }, d?.copies ?? [],
-                        try UsageLedger.sessionCost(db, sessionID: id))
+                        try UsageLedger.sessionCost(db, sessionID: id), try PromptCache.load(db, sessionID: id))
             }
             guard let r else { return }
-            counts = r.0; models = r.1; copies = r.2; apiCost = r.3
+            counts = r.0; models = r.1; copies = r.2; apiCost = r.3; cache = r.4
         }
     }
 }
@@ -52,6 +53,7 @@ struct SessionInspector: View {
                             Text("No known price for this session's models.").font(Typo.secondary).foregroundStyle(theme.muted)
                         }
                     }
+                    if let c = loader.cache { PromptCacheGroup(cache: c, state: s.state) }
                     group("Tokens") {
                         row("input", Format.number(s.tokensIn))
                         row("output", Format.number(s.tokensOut))
@@ -116,7 +118,7 @@ struct SessionInspector: View {
     func row(_ k: LocalizedStringKey, _ v: String) -> some View { row(Text(k), v) }
 
     /// Variant for a label that must not be translated (model name).
-    func row(verbatim k: String, _ v: String) -> some View { row(Text(verbatim: k), v) }
+    func row(verbatim k: String, _ v: String) -> some View { row(Text(k), v) }
 
     private func row(_ label: Text, _ v: String) -> some View {
         HStack {
@@ -128,3 +130,4 @@ struct SessionInspector: View {
         .accessibilityElement(children: .combine)
     }
 }
+

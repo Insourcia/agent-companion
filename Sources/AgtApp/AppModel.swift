@@ -87,6 +87,12 @@ final class AppModel: ObservableObject {
     @Published var permissionAsks: [String: PermissionAsk] = [:]
     /// Checkouts that several live sessions are editing (`checkouts.shared`).
     @Published var sharedCheckouts: [SharedCheckout] = []
+    /// Prompt cache of each live session, read with the list.
+    @Published var promptCaches: [String: PromptCache] = [:]
+    /// What the menu bar counts down. A separate object: it changes every second for a couple of minutes, and
+    /// only the menu bar label observes it, so the window is not redrawn each time.
+    let cacheCountdown = CacheCountdownStore()
+    private var cacheTimer: Timer?
     @Published var subagents: [String: [SubagentInfo]] = [:]
     @Published var profiles: [ProfileRow] = []
     @Published var pane: Pane = .sessions
@@ -273,15 +279,21 @@ final class AppModel: ObservableObject {
         if reloadTask != nil { pendingReload = true; return }
         guard let db = openDB() else { return }
         reloadTask = Task.detached(priority: .userInitiated) { [weak self] in
-            let r = try? await db.read { db -> ([SessionSummary], [String: [SubagentInfo]], [ProfileRow], [AccountSwitch]) in
+            let r = try? await db.read { db -> ([SessionSummary], [String: [SubagentInfo]], [ProfileRow], [AccountSwitch], [String: PromptCache]) in
                 var f = SessionFilter(); f.scope = .all
+                let sessions = try Queries.sessions(db, filter: f)
                 // `profile_accounts` is missing until the daemon has migrated the database (schema 9).
-                return (try Queries.sessions(db, filter: f), try Queries.subagentsBySession(db), try Queries.profiles(db),
-                        (try? AccountSwitch.detect(db)) ?? [])
+                return (sessions, try Queries.subagentsBySession(db), try Queries.profiles(db),
+                        (try? AccountSwitch.detect(db)) ?? [],
+                        (try? PromptCache.load(db, sessionIDs: sessions.filter { $0.state.isLive }.map(\.id))) ?? [:])
             }
             await MainActor.run {
                 guard let self else { return }
-                if let r { self.sessions = r.0; self.subagents = r.1; self.profiles = r.2; self.accountSwitches = r.3; self.lastDataAt = Date() }
+                if let r {
+                    self.sessions = r.0; self.subagents = r.1; self.profiles = r.2; self.accountSwitches = r.3; self.lastDataAt = Date()
+                    if r.4 != self.promptCaches { self.promptCaches = r.4 }
+                    self.updateCacheCountdown()
+                }
                 self.reloadTask = nil
                 if self.pendingReload { self.pendingReload = false; self.reload() }
             }
@@ -435,6 +447,33 @@ final class AppModel: ObservableObject {
     var waitingSessions: [SessionSummary] {
         sessions.filter { $0.state.isLive && $0.isWaiting }
             .sorted { ($0.statusSince ?? .max) < ($1.statusSince ?? .max) }
+    }
+
+    /// Recomputes the menu bar countdown. A one-second timer runs only while a waiting session has a warm
+    /// cache; the published value changes only in the last stretch, so the bar is redrawn at most once a second
+    /// for a couple of minutes, and not at all otherwise.
+    func updateCacheCountdown(now: Date = Date()) {
+        let warm = waitingSessions.compactMap { s in promptCaches[s.id].flatMap { $0.isWarm(at: now) ? (s, $0) : nil } }
+        let on = UserDefaults.standard.object(forKey: CacheCountdown.settingKey) as? Bool ?? true
+        var next: CacheCountdown?
+        if on, let (s, c) = warm.min(by: { $0.1.expiresAt < $1.1.expiresAt }) {
+            let u = CacheUrgency(c, at: now)
+            if u == .soon || u == .last {
+                next = CacheCountdown(sessionID: s.id, title: s.title, seconds: Int(c.remaining(at: now).rounded(.up)), urgency: u)
+            }
+        }
+        if next != cacheCountdown.value { cacheCountdown.value = next }
+        if warm.isEmpty {
+            cacheTimer?.invalidate(); cacheTimer = nil
+        } else if cacheTimer == nil {
+            let t = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
+                MainActor.assumeIsolated { self?.updateCacheCountdown() }
+            }
+            t.tolerance = 0.1
+            // `.common`: keeps counting while a menu is open.
+            RunLoop.main.add(t, forMode: .common)
+            cacheTimer = t
+        }
     }
 
     /// Session › Next Waiting Session (⇧⌘J): the oldest first, then the next one on each call, in a

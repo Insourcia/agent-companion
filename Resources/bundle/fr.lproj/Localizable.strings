@@ -4147,6 +4147,14 @@
 "%@ to %@" = "%@ vers %@";
 "%@, %lld %% of the week left on %@" = "%@, %lld %% de la semaine restants sur %@";
 
+/* Since your message (card of a waiting session) */
+"Since your message" = "Depuis ton message";
+"under a minute" = "moins d'une minute";
+"%lld tool calls" = "%lld appels d'outils";
+"%lld files changed" = "%lld fichiers modifiés";
+"%lld commands" = "%lld commandes";
+"%lld agents" = "%lld agents";
+"%lld errors" = "%lld erreurs";
 /* Presence marker (Settings › Notifications) */
 "Phone notifications (Remote Control)" = "Notifications sur le téléphone (Remote Control)";
 "Hold them while I'm at this Mac" = "Les retenir quand je suis devant ce Mac";
@@ -4228,3 +4236,20 @@
 "When an account passes the threshold and, at its current pace, runs out before the reset, its working sessions are asked to finish their step and to end their turn with what is left, instead of stopping mid-step. Then a notification offers to move each one to the account with the most headroom. Nothing moves on its own." = "Quand un compte passe le seuil et qu'à son rythme actuel il s'épuise avant la réinitialisation, ses sessions au travail sont priées de finir leur étape et de terminer leur tour par ce qui reste, au lieu de s'arrêter en pleine étape. Une notification propose ensuite de déplacer chacune vers le compte qui a le plus de marge. Rien ne bouge tout seul.";
 "Share of the 5-hour or weekly limit used before the sessions are asked to wrap up." = "Part de la limite de 5 h ou hebdomadaire consommée avant que les sessions soient priées de conclure.";
 "Asked at %@ to wrap up before the limit: its last reply lists what is left." = "Priée à %@ de conclure avant la limite : sa dernière réponse liste ce qui reste.";
+/* Prompt cache (inspector, waiting sessions, menu bar) */
+"Prompt cache" = "Cache du prompt";
+"Warm" = "Chaud";
+"Cold since %@" = "Froid depuis %@";
+"Kept 1 hour after each reply." = "Gardé 1 heure après chaque réponse.";
+"Kept 5 minutes after each reply." = "Gardé 5 minutes après chaque réponse.";
+"%@ tokens" = "%@ tokens";
+"Next message" = "Prochain message";
+"Waking it costs" = "La réveiller coûte";
+"Resuming it costs" = "La reprendre coûte";
+"Once cold" = "Une fois froid";
+"Prompt cache expired: the next message writes %@ tokens again (%@ at API prices)." = "Cache du prompt expiré : le prochain message réécrit %@ tokens (%@ au tarif API).";
+"Prompt cache expired: the next message writes %@ tokens again." = "Cache du prompt expiré : le prochain message réécrit %@ tokens.";
+"Prompt cache warm for %@: a reply before then reads %@ tokens from the cache (%@ at API prices) instead of writing them again (%@)." = "Cache du prompt chaud encore %@ : une réponse d'ici là lit %@ tokens dans le cache (%@ au tarif API) au lieu de les réécrire (%@).";
+"Prompt cache warm for %@: a reply before then reads %@ tokens from the cache instead of writing them again." = "Cache du prompt chaud encore %@ : une réponse d'ici là lit %@ tokens dans le cache au lieu de les réécrire.";
+"Prompt cache countdown" = "Décompte du cache du prompt";
+"prompt cache of %@ expires in %@" = "le cache du prompt de %@ expire dans %@";

@@ -83,6 +83,7 @@ struct SessionCard: View {
     @StateObject private var dest = DestLoader()
     /// `LimitBanner`'s state, loaded with the rest of the card: an empty banner never appears, so it cannot load itself.
     @StateObject private var limit = LimitLoader()
+    @StateObject private var recap = TurnRecapLoader()
     let sessionID: String
 
     var body: some View {
@@ -94,6 +95,7 @@ struct SessionCard: View {
                     SessionActionBar(session: s, destStates: dest.states, detail: d)
                     LimitBanner(loader: limit, session: s)
                     if s.state.isLive, let c = model.sharedCheckout(s.id) { SharedCheckoutBanner(checkout: c, session: s.id) }
+                    if s.state.isLive && s.isWaiting, let r = recap.recap { TurnRecapSection(recap: r) }
                     if let t = d.tasks { tasksSection(t) }
                     JournalSection(sessionID: sessionID, detail: d, runs: analysis.runs, failure: analysis.failures["journal"])
                     if !d.openPoints.isEmpty || !d.texts.isEmpty { PointsSection(sessionID: sessionID, points: d.openPoints) }
@@ -117,7 +119,11 @@ struct SessionCard: View {
                 ProgressView().padding(40)
             }
         }
-        .onAppear { loader.load(model, sessionID); analysis.load(model, sessionID); dest.load(model, sessionID); limit.load(model, sessionID) }
+        .onAppear {
+            loader.load(model, sessionID); analysis.load(model, sessionID); dest.load(model, sessionID); limit.load(model, sessionID)
+            recap.load(model, sessionID, lastMessageAt: model.session(sessionID)?.lastMessageAt)
+        }
+        .onChange(of: model.session(sessionID)?.lastMessageAt) { _, v in recap.load(model, sessionID, lastMessageAt: v) }
         .onChange(of: model.lastDataAt) { _, _ in loader.load(model, sessionID); analysis.load(model, sessionID); dest.load(model, sessionID); limit.load(model, sessionID) }
     }
 
