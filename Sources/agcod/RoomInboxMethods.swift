@@ -14,6 +14,8 @@ extension Services {
             let now = nowMs()
             try d.db.write { try RoomInbox.markDelivered($0, ids: ids, now: now) }
             if !ids.isEmpty { d.server.notifyChanged(["room_inbox"]) }
+            // A bus message a session took no longer calls for the user: the menu bar bubble drops it.
+            bus?.refreshAwaiting(inboxIDs: ids)
             // Acknowledged by the watch: check in the transcript that Claude Code turned the messages into a turn.
             if let w = p?["wake_check"], let sid = w["session"]?.stringValue, let path = w["transcript"]?.stringValue,
                let marker = w["marker"]?.stringValue, !marker.isEmpty, !ids.isEmpty,

@@ -33,6 +33,7 @@ extension Services {
                 guard n > 0 else { return }
                 AgtLog.shared.info("bus: \(n) message(s) handed to session \(c.session.prefix(8)) by its watch never reached the model: back in its queue")
                 d.server.notifyChanged(["room_inbox"])
+                bus?.refreshAwaiting(inboxIDs: c.ids)
             }
         }
     }

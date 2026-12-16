@@ -237,7 +237,7 @@ private struct PopoverProfileTabs: View {
                     HStack(spacing: 6) {
                         Text(c.label).lineLimit(1).truncationMode(.tail)
                         if let left = c.weeklyLeft {
-                            Text(QuotaText.percent(left.rounded())).monospacedDigit().foregroundStyle(tone(c, left))
+                            Text(QuotaText.percent(left.rounded())).monospacedDigit().foregroundStyle(c.tone(theme))
                         }
                     }
                     .font(.system(size: 12, weight: on ? .semibold : .medium))
@@ -260,17 +260,6 @@ private struct PopoverProfileTabs: View {
         .background(theme.raise.opacity(0.8), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
     }
 
-    func tone(_ c: QuotaCardData, _ left: Double) -> Color { c.weekTone(left, theme) }
-}
-
-extension QuotaCardData {
-    /// Colour of the week-left figure, shared by the menu bar popover and the sidebar badge: grey when the reading is
-    /// over an hour old, red under 15 % or behind pace, orange under 35 %, green otherwise.
-    func weekTone(_ left: Double, _ theme: Theme) -> Color {
-        let old = readAt.map { nowMs() - $0 > 3_600_000 } ?? true
-        let behind = forecast("seven_day")?.behindPace ?? false
-        return old ? theme.muted : left < 15 || behind ? theme.bad : left < 35 ? theme.warn : theme.ok
-    }
 }
 
 /// Card of the chosen profile: plan, verdict, both limits side by side and the week's chart.
@@ -356,7 +345,7 @@ private struct PopoverLimit: View {
     }
 
     var body: some View {
-        let behind = (forecast?.paceDelta ?? 0) < -0.05
+        let behind = forecast?.runsOut ?? false
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 4) {
                 Text(title).font(.system(size: 10, weight: .semibold)).textCase(.uppercase).tracking(0.5).foregroundStyle(theme.muted)
@@ -376,7 +365,7 @@ private struct PopoverLimit: View {
                 Text("left").font(.system(size: 11)).foregroundStyle(theme.muted)
             }
             .lineLimit(1).minimumScaleFactor(0.7)
-            if let d = forecast?.paceDelta { PaceBadge(delta: d) }
+            if let forecast { LimitBadge(forecast: forecast) }
         }
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)

@@ -240,9 +240,10 @@ public final class BusService: @unchecked Sendable {
         onChange(["bus_threads"])
     }
 
-    /// Once per bus: threads from before `bus_threads.awaiting` get their count of messages waiting for a reply.
+    /// Once per bus and per rule: threads from before `bus_threads.awaiting`, or before its last rule change (messages
+    /// a session picked up no longer wait, 2026-12-16), get their count of messages waiting for a reply.
     private func recountAwaitingOnce(_ c: BusConfig) {
-        let key = "bus.awaiting.1.\(c.name)"
+        let key = "bus.awaiting.2.\(c.name)"
         guard ((try? db.read { try Bool.fetchOne($0, sql: "SELECT 1 FROM settings WHERE key=?", arguments: [key]) }) ?? nil) != true else { return }
         do {
             let n = try db.write { db -> Int in
@@ -255,6 +256,25 @@ public final class BusService: @unchecked Sendable {
             onChange(["bus_threads"])
         } catch {
             AgtLog.shared.error("bus \(c.name): awaiting recount: \(error)")
+        }
+    }
+
+    /// Messages of the team channels a session just took (`room_inbox` ids acknowledged by its hook), or that went back
+    /// to its queue: their threads' count of messages waiting for a reply follows, so the menu bar bubble only shows
+    /// what no session picked up.
+    public func refreshAwaiting(inboxIDs ids: [Int64]) {
+        guard !ids.isEmpty else { return }
+        do {
+            let changed = try db.write { db -> Int in
+                let refs = try String.fetchAll(db, sql: """
+                    SELECT ref FROM room_inbox WHERE source='bus' AND ref IS NOT NULL AND id IN (\(ids.map { _ in "?" }.joined(separator: ",")))
+                    """, arguments: StatementArguments(ids))
+                guard !refs.isEmpty else { return 0 }
+                return try activeConfigs().filter(\.isTeamChannel).reduce(0) { try $0 + BusStore.refreshAwaiting(db, bus: $1, refs: refs) }
+            }
+            if changed > 0 { onChange(["bus_threads"]) }
+        } catch {
+            AgtLog.shared.error("bus: awaiting refresh after delivery: \(error)")
         }
     }
 

@@ -174,6 +174,34 @@ import Testing
         #expect(try awaiting() == 1)
     }
 
+    /// The menu bar bubble is for messages no session took: one delivered to a session in its turn no longer waits,
+    /// and waits again if it goes back to the session's queue.
+    @Test func aMessageASessionPickedUpNoLongerWaits() throws {
+        let dir = tempDir()
+        let pool = try AgtDatabase.openWriter(paths: AgtPaths(supportDir: dir.appendingPathComponent("db")))
+        let c = bus(dir)
+        let e = try #require(BusEnvelope.parse("2026-11-21 bob@data#1234abcd>alice: can you check?"))
+        try pool.write { _ = try BusStore.insert($0, bus: c, stream: "AGENTS", seq: 7, subject: nil, ts: 1000, env: e) }
+        let awaiting = { try pool.read { try Int.fetchOne($0, sql: "SELECT awaiting FROM bus_threads WHERE thread='1234abcd'") } }
+        let ref = "\(c.name)/AGENTS/7"
+        let id = try pool.write { try RoomInbox.post($0, room: "\(c.name) #1234abcd", session: "s1", author: "bob", text: "can you check?",
+                                                     now: 1000, source: "bus", ref: ref) }
+        #expect(try pool.write { try BusStore.refreshAwaiting($0, bus: c, refs: [ref]) } == 0)
+        #expect(try awaiting() == 1, "queued for a session, not yet taken")
+        try pool.write { try RoomInbox.markDelivered($0, ids: [id], now: 2000) }
+        #expect(try pool.write { try BusStore.refreshAwaiting($0, bus: c, refs: [ref, "other/AGENTS/7", "nonsense"]) } == 1)
+        #expect(try awaiting() == 0, "taken by a session in its turn")
+        _ = try pool.write { try WakeDelivery.requeue($0, ids: [id], deliveredAt: 2000) }
+        try pool.write { _ = try BusStore.refreshAwaiting($0, bus: c, refs: [ref]) }
+        #expect(try awaiting() == 1, "back in the queue: the model never got it")
+        try pool.write { db in
+            try RoomInbox.markDelivered(db, ids: [id], now: 3000)
+            try db.execute(sql: "UPDATE bus_threads SET awaiting=1")
+            try BusStore.recountAwaiting(db, bus: c)
+        }
+        #expect(try awaiting() == 0, "the recount applies the same rule")
+    }
+
     /// Writes `inbox.log` and, for each claimed message, `claims/<byte offset>/sid` dated `at`, like the scripts'
     /// drain.
     func writeInbox(_ dir: URL, _ messages: [(text: String, session: String?, at: Int64?)]) throws {

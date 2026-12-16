@@ -24,8 +24,11 @@ chosen when the first message arrived (by its title and folder). That session re
 ## The blue bubble: a reply is due
 
 The menu bar bubble and the number on “Bus threads” in the sidebar count the threads where a message addressed to the
-user waits for a reply. Reading the thread does not remove it, nor does “Mark all as read”. Only two things do:
+user waits for a reply and no session picked it up. Reading the thread does not remove it, nor does “Mark all as
+read”. Three things do:
 
+- a session of this Mac receives the message in one of its turns (team channels): that session deals with it. If
+  the message goes back to its queue because the model never got it, the thread waits again;
 - a reply in the thread, from the app or from any session of this Mac;
 - “Close without replying” in that thread, when no reply is needed. “Reopen” undoes it. A new message brings the
   thread back.

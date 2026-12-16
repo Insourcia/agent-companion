@@ -70,6 +70,14 @@ struct QuotaCardData: Identifiable, Hashable {
 
     /// The current session, or nil if its window is closed (it restarts with the next request).
     func session(now: Date) -> QuotaForecast? { forecast("five_hour").flatMap { $0.reset > now ? $0 : nil } }
+
+    /// Colour of the percentage next to a profile: the card's verdict, so the badge never says red while the
+    /// card says "On track". Grey when the last reading is over an hour old.
+    func tone(_ theme: Theme, now: Date = Date()) -> Color {
+        if readAt.map({ nowMs() - $0 > 3_600_000 }) ?? true { return theme.muted }
+        let v = QuotaVerdicts.verdict(session: session(now: now), weekly: forecast("seven_day"), now: now)
+        return v?.atRisk == true ? theme.bad : theme.ok
+    }
 }
 
 extension AppModel {
@@ -284,9 +292,7 @@ struct ProfileTabs: View {
 
     @ViewBuilder func badge(_ c: QuotaCardData) -> some View {
         if let left = c.weeklyLeft {
-            let old = c.readAt.map { nowMs() - $0 > 3_600_000 } ?? true
-            let behind = c.forecast("seven_day")?.behindPace ?? false
-            let tone = old ? theme.muted : left < 15 || behind ? theme.bad : left < 35 ? theme.warn : theme.ok
+            let tone = c.tone(theme)
             Text(QuotaText.percent(left.rounded()))
                 .font(.system(size: 11, weight: .semibold)).monospacedDigit()
                 .foregroundStyle(tone)
@@ -454,7 +460,7 @@ struct LimitPanel: View {
         return used.map { max(0, min(100, 100 - $0)) }
     }
     var paceDelta: Double? { forecast?.paceDelta }
-    var behind: Bool { (paceDelta ?? 0) < -0.05 }
+    var behind: Bool { forecast?.runsOut ?? false }
     var atRisk: Bool { forecast?.runsOut ?? false }
 
     var body: some View {
@@ -483,7 +489,7 @@ struct LimitPanel: View {
                     .accessibilityLabel(remaining.map { L(format: "%@: %lld percent left", title, Int($0.rounded())) }
                                         ?? L(format: "%@: no reading", title))
                     Spacer(minLength: 8)
-                    if let paceDelta { PaceBadge(delta: paceDelta) }
+                    if let forecast { LimitBadge(forecast: forecast) }
                 }
             }
             if let forecast {
@@ -530,6 +536,25 @@ struct LimitPanel: View {
 }
 
 /// "+10 pts d'avance" / "−18 pts de retard": what remains minus the steady pace.
+/// Verdict of one limit, the same as the card's headline: red with the time it runs out when it empties before
+/// its reset at this pace, green otherwise. The pace gap stays in the tooltip.
+struct LimitBadge: View {
+    @Environment(\.theme) private var theme
+    let forecast: QuotaForecast
+
+    var body: some View {
+        let out = forecast.runsOut
+        let tone = out ? theme.bad : theme.ok
+        Text(out ? (forecast.remaining <= 0 ? L("Reached") : L(format: "Runs out %@", QuotaText.runOut(forecast))) : L("Lasts until reset"))
+            .font(.system(size: 12, weight: .semibold)).monospacedDigit()
+            .foregroundStyle(tone)
+            .padding(.horizontal, 8).padding(.vertical, 4)
+            .background(tone.opacity(0.14), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .fixedSize()
+            .help(L(format: "At the current pace. Compared with a steady pace: %@.", QuotaText.pace(forecast.paceDelta)))
+    }
+}
+
 struct PaceBadge: View {
     @Environment(\.theme) private var theme
     let delta: Double

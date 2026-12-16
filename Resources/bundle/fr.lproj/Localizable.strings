@@ -591,8 +591,8 @@
 /* AgtApp/MenuBarQuota.swift */
 "%lld percent left this week" = "%lld pour cent restants sur la semaine";
 "%lld sessions are waiting for your reply" = "%lld sessions attendent ta réponse";
-", ahead of pace" = ", en avance sur le rythme";
-", behind pace" = ", en retard sur le rythme";
+", on track" = ", dans les temps";
+", at risk" = ", limite menacée";
 ", old reading" = ", relevé ancien";
 "1 session is waiting for your reply" = "1 session attend ta réponse";
 "Automatic (one profile per account)" = "Automatique (un profil par compte)";
@@ -4267,3 +4267,7 @@
 "no tab showed the session: stopped and resumed in a new tab" = "aucun onglet n'affichait la session : arrêtée et reprise dans un nouvel onglet";
 "no tab shows the session: it will be stopped at the end of its turn and resumed in a new tab" = "aucun onglet n'affiche la session : elle sera arrêtée à la fin de son tour et reprise dans un nouvel onglet";
 "live session (pid %@) that no terminal tab shows" = "session vivante (pid %@) qu'aucun onglet de terminal n'affiche";
+"Reached" = "Atteinte";
+"Runs out %@" = "Épuisée %@";
+"Lasts until reset" = "Tient jusqu'au bout";
+"At the current pace. Compared with a steady pace: %@." = "Au rythme actuel. Par rapport à un rythme régulier : %@.";

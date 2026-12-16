@@ -385,16 +385,47 @@ public enum BusStore {
     }
 
     /// Messages of the `bus_threads` row being updated that wait for this Mac's reply: addressed to it (a broadcast to
-    /// all does not wait for one), and later than both its last message in the thread and the date the user closed the
-    /// thread without replying. Reading the thread does not count: the menu bar bubble reminds of a message until it is dealt with
-    /// (2026-12-13).
+    /// all does not wait for one), later than both its last message in the thread and the date the user closed the
+    /// thread without replying, and that no session of this Mac picked up. Reading the thread does not count: the menu
+    /// bar bubble reminds of a message until it is dealt with (2026-12-13). A message delivered to a session in one of
+    /// its turns (`room_inbox`, team channels) is dealt with by that session: the bubble is for what needs the user,
+    /// a message no session took (2026-12-16).
     static let awaitingSQL = """
         (SELECT count(*) FROM bus_messages m WHERE m.bus_id=bus_threads.bus_id AND m.thread=bus_threads.thread
            AND \(mine("m.recipient")) AND NOT \(mine("m.sender"))
            AND m.ts > max(coalesce(bus_threads.dismissed_upto, 0),
                           coalesce((SELECT max(o.ts) FROM bus_messages o
-                                    WHERE o.bus_id=bus_threads.bus_id AND o.thread=bus_threads.thread AND \(mine("o.sender"))), 0)))
+                                    WHERE o.bus_id=bus_threads.bus_id AND o.thread=bus_threads.thread AND \(mine("o.sender"))), 0))
+           AND NOT EXISTS(SELECT 1 FROM room_inbox i WHERE i.source='bus' AND i.delivered_at IS NOT NULL
+                          AND i.ref = \(inboxRef("m"))))
         """
+
+    /// `room_inbox.ref` of a bus message (`BusDelivery.claim`): `<bus>/<stream>/<seq>`, as an SQL expression.
+    static func inboxRef(_ m: String) -> String { "\(m).bus_id || '/' || \(m).stream || '/' || \(m).seq" }
+
+    /// Recomputes `awaiting` for the threads of the bus messages behind these `room_inbox` refs: a session just took
+    /// them, or they went back to its queue. Returns the number of threads whose count changed.
+    @discardableResult
+    public static func refreshAwaiting(_ db: Database, bus: BusConfig, refs: [String]) throws -> Int {
+        var threads = Set<String>()
+        for ref in refs {
+            // `<bus>/<stream>/<seq>`: the bus name comes first and may be anything, the last two parts are fixed.
+            let parts = ref.split(separator: "/", omittingEmptySubsequences: false)
+            guard parts.count >= 3, let seq = Int64(parts[parts.count - 1]),
+                  parts.dropLast(2).joined(separator: "/") == bus.name else { continue }
+            if let t = try String.fetchOne(db, sql: "SELECT thread FROM bus_messages WHERE bus_id=? AND stream=? AND seq=?",
+                                           arguments: [bus.name, String(parts[parts.count - 2]), seq]) {
+                threads.insert(t)
+            }
+        }
+        var changed = 0
+        for t in threads {
+            try db.execute(sql: "UPDATE bus_threads SET awaiting=\(awaitingSQL) WHERE bus_id=:bus AND thread=:thread AND awaiting IS NOT \(awaitingSQL)",
+                           arguments: ["bus": bus.name, "thread": t, "me": bus.identity])
+            changed += db.changesCount
+        }
+        return changed
+    }
 
     /// Recomputes `awaiting` for every thread of a bus: threads from before the column, or before a rule change.
     public static func recountAwaiting(_ db: Database, bus: BusConfig) throws {

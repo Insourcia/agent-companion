@@ -118,7 +118,7 @@ final class AppModel: ObservableObject {
     /// (`reloadBusUnread`, `BusStore.awaitingSQL`).
     @Published var busAwaitingAll: [BusAwaitingThread] = []
     /// Threads waiting for a reply on the buses being read: the menu bar bubble, the sidebar badge. Reading a thread does
-    /// not take it out: a reply does, or "Close without replying" on that thread.
+    /// not take it out: a session picking the message up does, a reply, or "Close without replying" on that thread.
     var busAwaiting: [BusAwaitingThread] {
         let read = Set(busInfos.filter(\.enabled).map(\.bus))
         return busAwaitingAll.filter { busInfos.isEmpty || read.contains($0.bus) }
