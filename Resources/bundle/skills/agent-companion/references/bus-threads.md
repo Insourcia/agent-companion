@@ -15,8 +15,9 @@ chosen when the first message arrived (by its title and folder). That session re
 - In a thread:
   - “Give to…” makes another open session follow the thread; “New session…” starts one in a folder the user picks,
     with the thread's messages in its first prompt;
-  - “Go to session” brings the following session's tab to the front (for a session started with
-    `claude remote-control`, it opens its page on claude.ai);
+  - “Go to session” brings the following session's tab to the front. When no tab shows it (a session started with
+    `claude remote-control`, a tab closed while its process kept running), the session is stopped and resumed in a
+    new tab, at the end of its turn if it is working;
   - “Mark as read”;
   - “Close without replying” (see below); the reply field at the bottom sends from the app.
 

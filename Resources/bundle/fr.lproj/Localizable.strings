@@ -2238,8 +2238,6 @@
 "busy (status %@): --force to force" = "occupée (status %@) : --force pour forcer";
 "busy again" = "redevenue occupée";
 "command too long to be typed into a terminal (%@ bytes, %@ at most)" = "commande trop longue pour être tapée dans un terminal (%@ octets, %@ au plus)";
-"live session (pid %@) without a terminal" = "session vivante (pid %@) sans terminal";
-"live session (pid %@, %@) outside %@" = "session vivante (pid %@, %@) hors de %@";
 "not live" = "pas vivante";
 "process already ended" = "processus déjà terminé";
 "session %@ has no known transcript" = "session %@ sans transcript connu";
@@ -4047,8 +4045,6 @@
 /* Bus threads: unread count per bus, new session for a thread, Remote Control sessions (2026-12-13) */
 "%@ · %lld unread" = "%@ · %lld non lus";
 "Marks the threads of every bus you read as read, not only the one shown." = "Marque comme lus les fils de tous les bus que vous lisez, pas seulement celui affiché.";
-"Remote Control session: claude.ai page opened (%@)" = "Session Remote Control : page claude.ai ouverte (%@)";
-"Remote Control session: claude.ai page opened" = "Session Remote Control : page claude.ai ouverte";
 "--- %@, you (%@):" = "--- %@, toi (%@) :";
 "--- %@, %@:" = "--- %@, %@ :";
 "Agent Companion: the user opened this session to handle thread #%@ of the bus “%@” with %@. Its messages, oldest first:" = "Agent Companion : l'utilisateur a ouvert cette session pour traiter le fil #%@ du bus « %@ » avec %@. Ses messages, du plus ancien au plus récent :";
@@ -4260,3 +4256,14 @@
 "peer-to-peer node stopped or team channel unavailable" = "nœud pair à pair arrêté ou canal de l'équipe indisponible";
 "on a peer-to-peer team, a member only writes their own cards" = "dans une équipe en pair à pair, un membre n'écrit que ses propres cartes";
 "a peer-to-peer team has no shared space description: each Mac chooses its tracked repositories (agco team set --add-repo)" = "une équipe en pair à pair n'a pas de description d'espace partagée : chaque Mac choisit ses dépôts suivis (agco team set --add-repo)";
+"No tab showed this session: it was stopped, but resuming it in a new tab failed (%@). It is asleep: wake it from the list." = "Aucun onglet n'affichait cette session : elle a été arrêtée, mais sa reprise dans un nouvel onglet a échoué (%@). Elle est endormie : réveille-la depuis la liste.";
+"Session not reopened" = "Session non rouverte";
+"Session reopened" = "Session rouverte";
+"%@: still working after 15 minutes, so it was left running. Click “Go to tab” again later." = "%@ : elle travaille encore après 15 minutes, elle a donc été laissée en marche. Clique à nouveau sur « Aller à l'onglet » plus tard.";
+"%@: no tab showed it, so it was stopped at the end of its turn and resumed in a new tab." = "%@ : aucun onglet ne l'affichait, elle a donc été arrêtée à la fin de son tour et reprise dans un nouvel onglet.";
+"Tab not found: the session will be stopped at the end of its turn and resumed in a new tab." = "Onglet introuvable : la session sera arrêtée à la fin de son tour et reprise dans un nouvel onglet.";
+"Tab not found: the session was stopped and resumed in a new tab." = "Onglet introuvable : la session a été arrêtée et reprise dans un nouvel onglet.";
+"no tab showed the session: stopped and resumed in a new tab: %@" = "aucun onglet n'affichait la session : arrêtée et reprise dans un nouvel onglet : %@";
+"no tab showed the session: stopped and resumed in a new tab" = "aucun onglet n'affichait la session : arrêtée et reprise dans un nouvel onglet";
+"no tab shows the session: it will be stopped at the end of its turn and resumed in a new tab" = "aucun onglet n'affiche la session : elle sera arrêtée à la fin de son tour et reprise dans un nouvel onglet";
+"live session (pid %@) that no terminal tab shows" = "session vivante (pid %@) qu'aucun onglet de terminal n'affiche";

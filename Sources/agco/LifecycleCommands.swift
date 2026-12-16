@@ -6,15 +6,6 @@ import Foundation
 
 // Lifecycle actions: they all go through the daemon's socket (ticket 18).
 
-/// Remote Control session (`action` "remote"): opens its claude.ai page, where it is used.
-func openRemotePage(_ r: JSONValue) {
-    guard r["action"]?.stringValue == "remote", let url = r["url"]?.stringValue, url.hasPrefix("https://claude.ai/") else { return }
-    let p = Process()
-    p.executableURL = URL(fileURLWithPath: "/usr/bin/open")
-    p.arguments = [url]
-    do { try p.run() } catch { FileHandle.standardError.write("agco: open : \(error)\n".data(using: .utf8)!) }
-}
-
 /// Runs locally an AppleScript the daemon could not launch for lack of the "Automation" permission.
 /// The CLI runs in iTerm, which already has the right to control itself. The environment is cleaned of
 /// Claude Code variables: an iTerm launched with them would think all its sessions are subagents.
@@ -73,11 +64,10 @@ struct OpenCommand: ParsableCommand {
         if let profile { p["profile"] = .string(profile) }
         let r = daemonCall("sessions.open", .object(p))
         runHandoffs(r)
-        openRemotePage(r)
         if opts.json { printJSON(r); return }
         switch r["action"]?.stringValue {
-        case "focus": print(L("tab brought to front"))
-        case "remote": print(L(format: "Remote Control session: claude.ai page opened (%@)", r["url"]?.stringValue ?? ""))
+        case "focus", "reopen_scheduled": print(openActionLabel(r["action"]?.stringValue))
+        case "reopened": print(L(format: "no tab showed the session: stopped and resumed in a new tab: %@", r["command"]?.stringValue ?? ""))
         default: print(L(format: "resumed in a new tab: %@", r["command"]?.stringValue ?? ""))
         }
     }

@@ -306,13 +306,13 @@ extension Services {
             guard let name = p?["bus"]?.stringValue, let thread = p?["thread"]?.stringValue else { throw AgtError.invalid(L("bus and thread expected")) }
             let c = try svc.config(name)
             let id = try resolveThreadSession(d, c, thread)
-            let r = try lifecycle.open(id, ask: p?["ask"]?.boolValue ?? false, localOK: p?["local_ok"]?.boolValue ?? false)
+            let r = try lifecycle.open(id, ask: p?["ask"]?.boolValue ?? false, localOK: p?["local_ok"]?.boolValue ?? false,
+                                     reopenLost: true)
             try d.db.write { try BusStore.markRead($0, bus: c, thread: thread) }
             d.server.notifyChanged(["bus_threads"])
             var o = outcome(r.outcome)
             o["session"] = .string(id); o["action"] = .string(r.action)
             if let cmd = r.command { o["command"] = .string(cmd) }
-            if let u = r.url { o["url"] = .string(u) }
             return .object(o)
         }
         /// New session for a thread ("New session…", `agco bus start`): a tab in `cwd` (default: the folder of the

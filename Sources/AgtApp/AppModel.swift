@@ -512,11 +512,18 @@ final class AppModel: ObservableObject {
             scripts += r["applescripts"]?.stringArray ?? []
             scripts += r["handoffs"]?.stringArray ?? []
             for s in scripts { LocalScript.run(s) }
-            if let u = r["url"]?.stringValue, r["action"]?.stringValue == "remote", let url = URL(string: u) {
-                // Remote Control session: its claude.ai page, in the browser or the Claude app.
-                NSWorkspace.shared.open(url)
-            } else if ["sessions.open", "sessions.wake", "send.resume", "bus.go", "bus.start"].contains(method), r["ok"]?.boolValue != false {
+            switch r["action"]?.stringValue {
+            case "reopen_scheduled":
+                // No tab shows the session and it is working: the daemon reopens it at the end of its turn and
+                // says so in a notification. Nothing to bring forward yet.
+                undo = UndoBanner(text: L("Tab not found: the session will be stopped at the end of its turn and resumed in a new tab."), sessions: [])
+            case "reopened":
+                undo = UndoBanner(text: L("Tab not found: the session was stopped and resumed in a new tab."), sessions: [])
                 Self.bringTerminalForward(r["terminal_bundle"]?.stringValue)
+            default:
+                if ["sessions.open", "sessions.wake", "send.resume", "bus.go", "bus.start"].contains(method), r["ok"]?.boolValue != false {
+                    Self.bringTerminalForward(r["terminal_bundle"]?.stringValue)
+                }
             }
             return r
         } catch AgtClient.Failure.remote(let e) {

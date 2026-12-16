@@ -162,39 +162,139 @@ public final class Lifecycle: @unchecked Sendable {
     // MARK: open / wake
 
     public struct OpenResult: Sendable {
-        public var action: String         // "focus", "nouvel_onglet" or "remote"
+        /// "focus", "nouvel_onglet", "reopened" (no tab showed the live session: stopped, then resumed in a new tab)
+        /// or "reopen_scheduled" (same, once its turn ends).
+        public var action: String
         public var command: String?
         public var outcome: ScriptOutcome
-        /// "remote": the claude.ai page of the session, which the app opens.
-        public var url: String? = nil
     }
 
     /// `configDir`: profile to resume in, instead of the stored command of the asleep state or the default rule.
-    /// Ignored for a running session (it is focused where it runs).
-    public func open(_ id: String, configDir: String? = nil, ask: Bool = false, localOK: Bool = false) throws -> OpenResult {
+    /// Ignored for a running session (it is focused where it runs). `reopenLost`: a running session that no tab
+    /// shows is stopped and resumed in a new tab (`reopenElsewhere`); only for a user's request ("Go to tab",
+    /// `agco open`), never for the daemon's own wake-ups, which must not stop a session nobody asked about.
+    public func open(_ id: String, configDir: String? = nil, ask: Bool = false, localOK: Bool = false,
+                     reopenLost: Bool = false) throws -> OpenResult {
         _ = live.refreshNow()
         if let l = live.live(sessionID: id) {
-            // A Remote Control session with no known tab (run by `claude remote-control`, in tmux or in the
-            // background): its place is its claude.ai page. Seen on 2026-12-13: "Go to session" on a bus thread
-            // offered to copy the resume command of a session that was running, used from the phone.
-            // The terminal is asked first, not the cached tab list: that list can lag behind a tab opened
-            // since its last read, and a session resumed in iTerm with Remote Control on then opened its
-            // claude.ai page instead of its tab (seen on 2026-12-14).
-            let remote = l.entry.remoteURL.map {
-                OpenResult(action: "remote", command: nil, outcome: ScriptOutcome(ran: true, output: "remote", handoff: nil, bundleID: nil), url: $0)
+            // The terminal is asked first, not the cached tab list: that list can lag behind a tab opened since
+            // its last read (seen on 2026-12-14).
+            if let tty = l.tty {
+                for k in kindHosting(tty: tty) {
+                    let o = try perform(k.focus(tty: tty), on: k, ask: ask, localOK: localOK)
+                    if !o.ran || o.output != "absent" { return OpenResult(action: "focus", command: nil, outcome: o) }
+                }
             }
-            guard let tty = l.tty else {
-                if let remote { return remote }
-                throw AgtError.refused(L(format: "live session (pid %@) without a terminal", "\(l.entry.pid)"))
+            guard reopenLost else {
+                throw AgtError.refused(L(format: "live session (pid %@) that no terminal tab shows", "\(l.entry.pid)"))
             }
-            let kinds = kindHosting(tty: tty)
-            for k in kinds {
-                let o = try perform(k.focus(tty: tty), on: k, ask: ask, localOK: localOK)
-                if !o.ran || o.output != "absent" { return OpenResult(action: "focus", command: nil, outcome: o) }
-            }
-            if let remote { return remote }
-            throw AgtError.refused(L(format: "live session (pid %@, %@) outside %@", "\(l.entry.pid)", tty, kinds.map(\.name).joined(separator: L(" and "))))
+            return try reopenElsewhere(l, ask: ask, localOK: localOK)
         }
+        return try resumeInNewTab(id, configDir: configDir, ask: ask, localOK: localOK)
+    }
+
+    /// Statuses where a session can be stopped without cutting a turn short: at its prompt, waiting for an answer
+    /// its user cannot give (its tab is lost), or no turn run since the process started (a session just resumed).
+    static func canStopNow(_ e: RegistryEntry) -> Bool {
+        e.status == "idle" || e.status == "waiting" || (e.status == nil && e.statusUpdatedAt == nil)
+    }
+
+    /// Live session that no terminal tab shows: an iTerm session closed or buried while its process kept running,
+    /// a tmux pane, `claude remote-control`. It is stopped cleanly then resumed in a new tab; a busy one at the end
+    /// of its turn, from the daemon. Its claude.ai page is never opened instead: it took the user out of the
+    /// terminal, where the session was meant to be (2026-12-16).
+    func reopenElsewhere(_ l: LiveSession, ask: Bool, localOK: Bool) throws -> OpenResult {
+        let id = l.entry.sessionId
+        // Checked before anything is stopped: a session that cannot be resumed keeps running.
+        try checkResumable(try target(id))
+        if Self.canStopNow(l.entry) { return try haltThenResume(l, ask: ask, localOK: localOK) }
+        if reopening.begin(id) {
+            let requested = nowMs()
+            AgtLog.shared.info("open \(id.prefix(8)): no tab shows the session and it is busy, reopened at the end of its turn")
+            watchQueue.async { [self] in
+                defer { reopening.end(id) }
+                finishScheduledReopen(l, requestedAt: requested)
+            }
+        }
+        return OpenResult(action: "reopen_scheduled", command: nil,
+                          outcome: ScriptOutcome(ran: false, output: "scheduled", handoff: nil, bundleID: nil))
+    }
+
+    /// Stops the session (its resume command recorded as for a sleep), then resumes it in a new tab.
+    func haltThenResume(_ l: LiveSession, ask: Bool, localOK: Bool) throws -> OpenResult {
+        let id = l.entry.sessionId
+        if let g = stopping.join(id) {
+            g.wait()
+        } else {
+            defer { stopping.end(id) }
+            _ = try halt(l, note: nil, reason: .manual, requireIdle: false)
+        }
+        let r: OpenResult
+        do {
+            r = try resumeInNewTab(id, configDir: nil, ask: ask, localOK: localOK)
+        } catch let e as AgtError {
+            // The asleep state recorded by `halt` stays: the session can be woken from the list.
+            throw AgtError.refused(L(format: "No tab showed this session: it was stopped, but resuming it in a new tab failed (%@). It is asleep: wake it from the list.", e.message))
+        }
+        clearSleep([id])
+        AgtLog.shared.info("open \(id.prefix(8)): no tab showed the session, stopped and resumed in a new tab")
+        return OpenResult(action: "reopened", command: r.command, outcome: r.outcome)
+    }
+
+    /// Sessions whose reopening waits for the end of their turn: a second click does not schedule a second one.
+    let reopening = Opening()
+
+    /// Waits for the turn to end (15 min at most), then stops and resumes the session. Run by the daemon with no
+    /// client to hand a script to: the result is told by a notification.
+    func finishScheduledReopen(_ l: LiveSession, requestedAt: Int64) {
+        let id = l.entry.sessionId
+        let title = (try? target(id))?.title ?? String(id.prefix(8))
+        do {
+            switch waitForPause(l, requestedAt: requestedAt) {
+            case .paused:
+                _ = try haltThenResume(l, ask: false, localOK: false)
+            case .ended:
+                // Its process ended on its own while waiting (closed, or put to sleep): resumed all the same, as asked.
+                _ = try wake(id)
+            case .timedOut:
+                AgtLog.shared.info("open \(id.prefix(8)): still busy after 15 min, not reopened")
+                onNotify(L("Session not reopened"), L(format: "%@: still working after 15 minutes, so it was left running. Click “Go to tab” again later.", title), id)
+                return
+            }
+            onNotify(L("Session reopened"), L(format: "%@: no tab showed it, so it was stopped at the end of its turn and resumed in a new tab.", title), id)
+        } catch let e as AgtError {
+            AgtLog.shared.info("open \(id.prefix(8)): scheduled reopening failed: \(e.message)")
+            onNotify(L("Session not reopened"), "\(title): \(e.message)", id)
+        } catch {
+            onNotify(L("Session not reopened"), "\(title): \(error)", id)
+        }
+    }
+
+    enum PauseWait { case paused, ended, timedOut }
+
+    /// Waits until the session can be stopped (`canStopNow`, written after the request, stable for 2 s) or its
+    /// process ends. A registry that cannot be read while the process runs is waited for, not taken as an end: a
+    /// second process must never be started on the same session.
+    func waitForPause(_ l: LiveSession, requestedAt: Int64, timeout: TimeInterval = 900) -> PauseWait {
+        let deadline = Date().addingTimeInterval(timeout)
+        var pausedSince: Date?
+        while Date() < deadline {
+            guard Processes.info(pid: l.entry.pid)?.startSec == l.startSec else { return .ended }
+            if let e = RegistryEntry.reload(configDir: l.configDir, pid: l.entry.pid), e.sessionId == l.entry.sessionId,
+               Self.canStopNow(e), (e.statusUpdatedAt ?? 0) >= requestedAt - 1000 {
+                if pausedSince == nil { pausedSince = Date() }
+                if Date().timeIntervalSince(pausedSince!) >= 2 { return .paused }
+            } else {
+                pausedSince = nil
+            }
+            usleep(500_000)
+        }
+        return .timedOut
+    }
+
+    /// Resumes a session that is not running in a new tab: the command recorded when it was put to sleep, otherwise
+    /// the default one (`configDir`: profile forced).
+    func resumeInNewTab(_ id: String, configDir: String?, ask: Bool, localOK: Bool) throws -> OpenResult {
         let t = try target(id, configDir: configDir)
         let sleep = try db.read { db in try Row.fetchOne(db, sql: "SELECT resume_command, cwd FROM sleep_states WHERE session_id=?", arguments: [id]) }
         let cmd: String

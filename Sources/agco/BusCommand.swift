@@ -264,12 +264,13 @@ func busStatusLabel(_ status: String) -> String {
     }
 }
 
-/// `action` returned by `bus.go` and `sessions.open` (`focus`, `nouvel_onglet`, `remote`), in words.
+/// `action` returned by `bus.go` and `sessions.open` (`focus`, `nouvel_onglet`, `reopened`, `reopen_scheduled`), in words.
 func openActionLabel(_ action: String?) -> String {
     switch action {
     case "focus": return L("tab brought to front")
     case "nouvel_onglet": return L("resumed in a new tab")
-    case "remote": return L("Remote Control session: claude.ai page opened")
+    case "reopened": return L("no tab showed the session: stopped and resumed in a new tab")
+    case "reopen_scheduled": return L("no tab shows the session: it will be stopped at the end of its turn and resumed in a new tab")
     case nil: return L("opened")
     default: return action ?? ""
     }
@@ -365,7 +366,6 @@ struct BusGoCommand: ParsableCommand {
         let t = thread.hasPrefix("#") ? String(thread.dropFirst()) : thread
         let b = defaultBus(bus)
         let r = daemonCall(dryRun ? "bus.resolve" : "bus.go", ["bus": .string(b), "thread": .string(t)])
-        if !dryRun { openRemotePage(r) }
         if opts.json { printJSON(r); return }
         let sid = r["session"]?.stringValue ?? "?"
         print(dryRun ? "Session \(sid)" : L(format: "Session %@: %@", sid, openActionLabel(r["action"]?.stringValue)))

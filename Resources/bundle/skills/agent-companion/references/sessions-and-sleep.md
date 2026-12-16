@@ -14,7 +14,9 @@ The menu bar window lists them; a click brings their tab to the front. In the wi
 
 From its context menu or its detail:
 
-- “Go to tab”: brings a live session's tab to the front. “Resume in a new tab” resumes a stopped one;
+- “Go to tab”: brings a live session's tab to the front. When no tab shows it (a tab closed while its process kept
+  running, `claude remote-control`), the session is stopped and resumed in a new tab, at the end of its turn if it is
+  working; a notification says when it is done. “Resume in a new tab” resumes a stopped one;
   “Copy resume command” copies the command instead. The terminal used is set in Settings › “Terminal”.
 - “Sleep” and “Wake” (below). “Pin”: never put this session to sleep automatically; “Unpin” undoes it.
 - “Ask this session…”: asks it a question without waking it up or disturbing it.
