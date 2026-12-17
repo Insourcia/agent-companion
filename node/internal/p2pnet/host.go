@@ -465,16 +465,20 @@ func LoadRelays(dir string) ([]peer.AddrInfo, error) {
 }
 
 // DefaultRelays are the relays hosted by the project (server/agco-relay,
-// deploy/relay). Every address of a relay is listed: QUIC first, then TCP and
-// secure WebSocket on 443 for networks that only let web traffic out, and the
-// usual libp2p port. AGCO_NODE_RELAYS or relays.txt replace them (app settings,
+// deploy/relay): QUIC first, secure WebSocket on 443 for networks that only let
+// web traffic out, and the usual libp2p port.
+//
+// Raw TCP on 443 is left out on purpose. The swarm drops a /ws or /wss address
+// when a /tcp address shares its IP and port, so listing both meant the
+// WebSocket was never dialled. Networks that only let web traffic out cut raw
+// TCP on 443 (measured on 2026-12-17), so the relay was unreachable there. AGCO_NODE_RELAYS or relays.txt replace them (app settings,
 // a company's own relay).
 var DefaultRelays = relayAddrs("relay.agentcompanion.app", "12D3KooWHriTZsJadiPQKTRfWZuMMMHSJ1w65dk6M1kTR7yB9wW5")
 
 func relayAddrs(name, id string) []string {
 	var out []string
 	for _, family := range []string{"dns4", "dns6"} {
-		for _, t := range []string{"udp/443/quic-v1", "tcp/443", "tcp/443/tls/ws", "udp/4001/quic-v1", "tcp/4001"} {
+		for _, t := range []string{"udp/443/quic-v1", "tcp/443/tls/ws", "udp/4001/quic-v1", "tcp/4001"} {
 			out = append(out, "/"+family+"/"+name+"/"+t+"/p2p/"+id)
 		}
 	}

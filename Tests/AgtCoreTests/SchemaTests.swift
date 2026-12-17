@@ -71,8 +71,8 @@ func tempPaths() -> AgtPaths {
 
         try AgtDatabase.openWriter(paths: paths, knownMigrations: Array(ids.prefix(12))).close()
 
-        #expect(AgtDatabase.backupsKept == 3)
-        #expect(paths.backups() == [11, 10, 9].map { paths.backup(forVersion: $0) })
+        #expect(AgtDatabase.backupsKept == 1)
+        #expect(paths.backups() == [paths.backup(forVersion: 11)])
         #expect(!FileManager.default.fileExists(atPath: paths.backup(forVersion: 2).path))
         #expect(FileManager.default.fileExists(atPath: notes.path))
         #expect(try AgtDatabase.openReader(paths: paths).read { try AgtDatabase.schemaVersion($0) } == 12)
@@ -90,5 +90,20 @@ func tempPaths() -> AgtPaths {
         #expect(throws: (any Error).self) { try AgtDatabase.openWriter(paths: paths, knownMigrations: Array(ids.prefix(5))) }
 
         #expect(paths.backups() == [4, 3, 2, 1].map { paths.backup(forVersion: $0) })
+    }
+
+    @Test func moveBackupsKeepOnlyRecentCopiesUnderTheSizeCap() {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        func e(_ name: String, _ session: String, daysAgo: Double, mb: Int64) -> MoveBackups.Entry {
+            .init(url: URL(fileURLWithPath: "/tmp/\(name)"), session: session, created: now.addingTimeInterval(-daysAgo * 86_400), bytes: mb * 1_000_000)
+        }
+        let newest = e("a2", "a", daysAgo: 0.5, mb: 1_200)  // over the cap alone: still kept, it is the latest
+        let olderSameSession = e("a1", "a", daysAgo: 1, mb: 10)
+        let recent = e("b", "b", daysAgo: 2, mb: 10)
+        let old = e("c", "c", daysAgo: 8, mb: 10)
+        let gone = MoveBackups.expired([old, recent, newest, olderSameSession], now: now).map(\.url.lastPathComponent)
+        #expect(Set(gone) == ["a1", "b", "c"])
+        let small = e("a2", "a", daysAgo: 0.5, mb: 300)
+        #expect(MoveBackups.expired([old, recent, small, olderSameSession], now: now).map(\.url.lastPathComponent).sorted() == ["a1", "c"])
     }
 }

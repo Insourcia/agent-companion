@@ -141,6 +141,7 @@ public final class Transfer: @unchecked Sendable {
             try body.write(to: URL(fileURLWithPath: p), options: .atomic)
             chmod(p, 0o600)
         }
+        MoveBackups.prune(supportDir: supportDir)
         return (action, backup.path)
     }
 

@@ -773,9 +773,9 @@ public enum AgtDatabase {
         return c
     }
 
-    /// Pre-migration backups kept. Each one is the whole database (300 MB at the end of 2026-11), and only the latest
-    /// are useful: going back to an older copy would lose everything the database has received since.
-    public static let backupsKept = 3
+    /// Pre-migration backups kept. Each one is the whole database (480 MB in 2026-12), and only the latest is
+    /// useful: going back to an older copy would lose everything the database has received since.
+    public static let backupsKept = 1
 
     /// Opens the database for writing (daemon only): refuses a newer schema, backs up before migrating and
     /// keeps only the last `backupsKept` copies.
@@ -807,15 +807,17 @@ public enum AgtDatabase {
         try migrator.migrate(pool)
         if backingUp {
             AgtLog.shared.info("schéma : \(pending.count) migration\(pending.count > 1 ? "s" : "") appliquée\(pending.count > 1 ? "s" : "") en \(nowMs() - t1) ms")
-            pruneBackups(paths)
         }
         for f in [url.path, url.path + "-wal", url.path + "-shm"] {
             _ = Darwin.chmod(f, 0o600)
         }
+        // At every daemon start, not only after a migration: copies left by earlier versions go too.
+        pruneBackups(paths)
+        MoveBackups.prune(supportDir: paths.supportDir)
         return pool
     }
 
-    /// Only after a successful migration: a failure leaves all copies in place. A copy that resists
+    /// Runs once the migrations succeeded (a failure throws before): a failed migration leaves all copies in place. A copy that resists
     /// deletion does not prevent the daemon from starting.
     static func pruneBackups(_ paths: AgtPaths) {
         for old in paths.backups().dropFirst(backupsKept) {
