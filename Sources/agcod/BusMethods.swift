@@ -135,7 +135,9 @@ extension Services {
                                                   "status": .string(b.status), "url": .string(b.url), "identity": .string(b.identity)]
                     if let det = b.detail { o["detail"] = .string(det) }
                     if let c = team.first(where: { $0.name == b.bus }) ?? (b.local ? svc.localConfig() : nil) {
-                        o["scripts"] = .bool(svc.script("agent-bus-say.sh", for: c) != nil)
+                        // The local bus publishes by itself when the scripts are missing (`BusService.send`): only
+                        // a team bus needs them.
+                        if !b.local { o["scripts"] = .bool(svc.script("agent-bus-say.sh", for: c) != nil) }
                         o["label"] = .string(c.label)
                     }
                     if let c = space.first(where: { $0.name == b.bus }), let e = c.space {
@@ -416,6 +418,12 @@ extension Services {
             let session = try sid.flatMap { id in try sessionCwd(d, id).map { (id: id, cwd: $0) } }
             let (scope, note) = BusDelivery.sendScope(p?["scope"]?.stringValue, cwd: session?.cwd ?? p?["cwd"]?.stringValue, thread: thread)
             let r = try svc.send(bus: name, to: to, text: text, scope: scope, thread: thread, file: file, session: session)
+            // A reply in the thread: the sessions a message of it had left waiting for the user no longer do.
+            if let thread, !text.hasPrefix(RoomInbox.infoMarker),
+               let n = try? d.db.write({ try HookState.settleReplies($0, room: "\(name) #\(thread)", now: nowMs()) }), n > 0 {
+                d.server.notifyChanged(["session_hooks"])
+                Services.live?.refreshSoon()
+            }
             // Threads where the recipient still waits for a reply, other than this one: a session that follows only its
             // own threads does not see them in `agco bus threads` (2026-12-11, #0f266749 followed by another session).
             let pending = (try? awaitingFrom(d, bus: name, remote: to, except: thread)) ?? []

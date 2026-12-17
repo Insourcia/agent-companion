@@ -13,6 +13,11 @@ public enum AgentHooks {
     public static let questionTools = ["AskUserQuestion", "ExitPlanMode"]
     /// Timeout for a call to the daemon from a hook: beyond it, the hook gives up silently.
     public static let callTimeout: TimeInterval = 0.3
+    /// Text Claude Code puts before the watch's output when it wakes the model (`asyncRewake` hook, `rewakeMessage`).
+    /// Kept in French: installed hooks are compared with it, changing it rewrites every profile's settings.
+    public static let rewakeMessage = "Agent Companion a reçu un message pour cette session pendant qu'elle attendait :"
+    /// A prompt this soon after a wake-up delivery is the wake-up itself, not the user typing.
+    public static let wakePromptWindow: Int64 = 15_000
 }
 
 /// What a hook passes to the daemon: the useful fields of the hook input, nothing more. The prompt text
@@ -39,11 +44,13 @@ public struct HookEvent: Codable, Sendable, Equatable {
     public var source: String?
     /// PreToolUse, PostToolUse.
     public var toolName: String?
+    /// UserPromptSubmit: the prompt is Agent Companion's wake-up (`AgentHooks.rewakeMessage`), not the user typing.
+    public var automatic: Bool?
 
     enum CodingKeys: String, CodingKey {
         case event, sessionID = "session_id", cwd, permissionMode = "permission_mode", notificationType = "notification_type",
              message, title, lastMessage = "last_message", backgroundTasks = "background_tasks", sessionCrons = "session_crons",
-             error, errorDetails = "error_details", source, toolName = "tool_name"
+             error, errorDetails = "error_details", source, toolName = "tool_name", automatic
     }
 
     public init(event: String, sessionID: String) { self.event = event; self.sessionID = sessionID }
@@ -76,6 +83,7 @@ public struct HookEvent: Codable, Sendable, Equatable {
         e.errorDetails = str("error_details")
         e.source = str("source")
         e.toolName = str("tool_name")
+        if let prompt = o["prompt"] as? String, prompt.contains(AgentHooks.rewakeMessage) { e.automatic = true }
         return e
     }
 }
@@ -100,12 +108,19 @@ public struct HookState: Codable, Sendable, Hashable, FetchableRecord, Persistab
     public var failureAt: Int64?
     /// Last known time the tab came to the foreground (seen by the daemon, or a prompt typed in it).
     public var focusedAt: Int64?
+    /// A team message woke the session, which may not reply on its own (`RoomInbox.wakeNotice`): its author is owed a
+    /// reply by the user. Each end of turn then leaves the session waiting (`Waiting.busReply`) until the user types in
+    /// it or a reply goes out in the thread (`owedRoom`, `room_inbox.room_id`).
+    public var owedFrom: String?
+    public var owedRoom: String?
+    public var owedAt: Int64?
     public var updatedAt: Int64 = 0
 
     enum CodingKeys: String, CodingKey, ColumnExpression {
         case sessionID = "session_id", configDir = "config_dir", pid, waitingFor = "waiting_for", waitingAt = "waiting_at",
              promptAt = "prompt_at", stopAt = "stop_at", backgroundTasks = "background_tasks", backgroundDesc = "background_desc",
-             lastMessage = "last_message", failure, failureAt = "failure_at", focusedAt = "focused_at", updatedAt = "updated_at"
+             lastMessage = "last_message", failure, failureAt = "failure_at", focusedAt = "focused_at", owedFrom = "owed_from", owedRoom = "owed_room",
+             owedAt = "owed_at", updatedAt = "updated_at"
     }
 
     public init(sessionID: String) { self.sessionID = sessionID }
@@ -143,8 +158,14 @@ public struct HookState: Codable, Sendable, Hashable, FetchableRecord, Persistab
         case "UserPromptSubmit":
             _ = clearWaiting()
             promptAt = now
-            // The prompt was typed in the tab: it was in the foreground.
-            focusedAt = now
+            // Agent Companion's wake-up also goes through here: it neither puts the tab in the foreground nor answers
+            // the message it carries. The time window covers a wake-up whose prompt the hook could not read.
+            let wake = e.automatic == true || owedAt.map { now >= $0 && now - $0 < AgentHooks.wakePromptWindow } == true
+            if !wake {
+                // The prompt was typed in the tab: it was in the foreground, and the user has taken over.
+                focusedAt = now
+                owedFrom = nil; owedRoom = nil; owedAt = nil
+            }
             failure = nil; failureAt = nil
             return .cleared
         case "Stop":
@@ -154,6 +175,8 @@ public struct HookState: Codable, Sendable, Hashable, FetchableRecord, Persistab
             backgroundTasks = tasks.count
             backgroundDesc = tasks.isEmpty ? nil : tasks.prefix(5).joined(separator: "\n")
             lastMessage = e.lastMessage
+            // The turn handled a message the session may not answer itself: the user has to.
+            if let from = owedFrom { return wait(Waiting.busReply(from: from), now) }
             return .turnEnded(background: tasks.count)
         case "StopFailure":
             _ = clearWaiting()
@@ -207,7 +230,44 @@ public enum HookOverlay {
     public static func waiting(status: String?, waitingFor: String?, statusUpdatedAt: Int64?, hook: HookState?) -> (what: String, since: Int64?)? {
         if status == "waiting" { return (waitingFor ?? "input needed", statusUpdatedAt) }
         guard let h = hook, let w = h.waitingFor, let at = h.waitingAt else { return nil }
-        if let s = statusUpdatedAt, s > at { return nil }
+        // A reply owed on the bus outlasts the registry going idle after the Stop hook: only a new turn hides it.
+        if let s = statusUpdatedAt, s > at, !(Waiting.isBusReply(w) && status != "busy") { return nil }
         return (w, at)
+    }
+}
+
+/// Replies owed on the team bus (`HookState.owedFrom`).
+extension HookState {
+    /// Messages the watch just handed to sessions it woke (`rooms.inbox.ack`): a team message that is not `[info]`
+    /// leaves its author owed a reply, which the woken session may not send itself (`RoomInbox.wakeNotice`). The
+    /// latest message of each session wins. Returns the sessions concerned.
+    @discardableResult
+    public static func oweReplies(_ db: Database, inboxIDs ids: [Int64], now: Int64) throws -> [String] {
+        guard !ids.isEmpty else { return [] }
+        let rows = try Row.fetchAll(db, sql: """
+            SELECT session_id, author, room_id, text FROM room_inbox
+            WHERE source='bus' AND id IN (\(ids.map { _ in "?" }.joined(separator: ","))) ORDER BY created_at, id
+            """, arguments: StatementArguments(ids))
+        var latest: [String: Row] = [:]
+        for r in rows where !(r["text"] as String).hasPrefix(RoomInbox.infoMarker) { latest[r["session_id"]] = r }
+        for (sid, r) in latest {
+            try db.execute(sql: "UPDATE session_hooks SET owed_from=?, owed_room=?, owed_at=?, updated_at=? WHERE session_id=?",
+                           arguments: [r["author"] as String, r["room_id"] as String, now, now, sid])
+        }
+        return latest.keys.sorted()
+    }
+
+    /// A reply went out in a thread (`room`, as in `room_inbox.room_id`): no session owes it any more, and the wait
+    /// it left drops. Returns the number of sessions released.
+    @discardableResult
+    public static func settleReplies(_ db: Database, room: String, now: Int64) throws -> Int {
+        try db.execute(sql: """
+            UPDATE session_hooks SET owed_from=NULL, owed_room=NULL, owed_at=NULL,
+              waiting_for=CASE WHEN waiting_for LIKE 'bus reply:%' THEN NULL ELSE waiting_for END,
+              waiting_at=CASE WHEN waiting_for LIKE 'bus reply:%' THEN NULL ELSE waiting_at END,
+              updated_at=?
+            WHERE owed_room=?
+            """, arguments: [now, room])
+        return db.changesCount
     }
 }

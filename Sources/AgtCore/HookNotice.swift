@@ -26,7 +26,11 @@ public enum HookNotice {
     public static func body(_ c: Category, outcome: HookState.Outcome, state: HookState, event: HookEvent) -> String {
         switch c {
         case .permission:
-            if case .waiting(let w) = outcome { return event.message.map { oneLine($0, max: 200) } ?? Waiting.label(w) }
+            if case .waiting(let w) = outcome {
+                // A message the session handled but may not answer: who is waiting, then what the session made of it.
+                if Waiting.isBusReply(w), let m = state.lastMessage { return L(format: "%@: %@", Waiting.label(w), oneLine(m, max: 200)) }
+                return event.message.map { oneLine($0, max: 200) } ?? Waiting.label(w)
+            }
             return Waiting.label("input needed")
         case .turn:
             return state.lastMessage.map { oneLine($0, max: 200) } ?? L("Turn finished")

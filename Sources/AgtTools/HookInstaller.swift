@@ -42,7 +42,7 @@ public enum HookInstaller {
     public static var rewakeSummary: String { "📬 " + L("Message received by Agent Companion") }
     /// Start of the reminder the model reads on wake-up. Without it, Claude Code presents the output as a "blocking
     /// error from a Stop hook" (seen on 2026-11-26), which is not what is happening.
-    public static let rewakeMessage = "Agent Companion a reçu un message pour cette session pendant qu'elle attendait :"
+    public static let rewakeMessage = AgentHooks.rewakeMessage
 
     /// PostToolUse is not installed: it would run `agco` after every tool of every session, only to
     /// clear a wait the registry already clears (it goes back to `busy` after the permission, and

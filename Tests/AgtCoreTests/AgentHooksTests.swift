@@ -115,6 +115,56 @@ struct AgentHooksTests {
         #expect(HookOverlay.waiting(status: "idle", waitingFor: nil, statusUpdatedAt: nil, hook: nil) == nil)
     }
 
+    /// A team message woke the session, which may not answer it (`RoomInbox.wakeNotice`): at the end of its turn it
+    /// waits for the user, and stays so after further automatic turns, until the user types or a reply goes out.
+    @Test func aMessageTheSessionMayNotAnswerLeavesItWaitingForTheUser() throws {
+        let q = try DatabaseQueue()
+        try AgtSchema.migrator.migrate(q)
+        let room = "peer-p_1 #ab12"
+        let (info, real) = try q.write { db -> (Int64, Int64) in
+            try HookState(sessionID: "s1").save(db)
+            let i = try RoomInbox.post(db, room: room, session: "s1", author: "victor", text: "\(RoomInbox.infoMarker) merged", source: "bus")
+            let r = try RoomInbox.post(db, room: room, session: "s1", author: "victor", text: "Tu valides ?", source: "bus")
+            return (i, r)
+        }
+        // An [info] message alone owes nothing.
+        #expect(try q.write { try HookState.oweReplies($0, inboxIDs: [info], now: 1000) }.isEmpty)
+        #expect(try q.write { try HookState.oweReplies($0, inboxIDs: [info, real], now: 1000) } == ["s1"])
+        var st = try #require(try q.read { try HookState.fetchOne($0, key: "s1") })
+        #expect(st.owedFrom == "victor" && st.owedRoom == room)
+
+        // The wake-up's own prompt: recognised by its text, or by arriving right after the delivery.
+        let wakePrompt = #"{"session_id":"s1","prompt":"<system-reminder>\#(AgentHooks.rewakeMessage) x"}"#
+        #expect(event("UserPromptSubmit", wakePrompt).automatic == true)
+        st.apply(event("UserPromptSubmit", #"{"session_id":"s1"}"#), now: 1300)
+        #expect(st.owedFrom == "victor" && st.focusedAt == nil)
+        #expect(st.apply(event("Stop", #"{"session_id":"s1","last_assistant_message":"Victor asks for your go."}"#), now: 9000)
+                == .waiting("bus reply:victor"))
+        #expect(Waiting.label(st.waitingFor ?? "") == "victor is waiting for your reply")
+        // The registry going idle after the Stop hook does not hide it; a new turn does.
+        #expect(HookOverlay.waiting(status: "idle", waitingFor: nil, statusUpdatedAt: 9100, hook: st)?.what == "bus reply:victor")
+        #expect(HookOverlay.waiting(status: "busy", waitingFor: nil, statusUpdatedAt: 9100, hook: st) == nil)
+        // Another automatic turn (a limit resume): the reply is still owed at its end.
+        st.apply(event("UserPromptSubmit", wakePrompt), now: 60_000)
+        #expect(st.apply(event("Stop", #"{"session_id":"s1"}"#), now: 61_000) == .waiting("bus reply:victor"))
+        // The user types in the session: they took over.
+        st.apply(event("UserPromptSubmit", #"{"session_id":"s1","prompt":"réponds-lui oui"}"#), now: 90_000)
+        #expect(st.owedFrom == nil && st.waitingFor == nil)
+        #expect(st.apply(event("Stop", #"{"session_id":"s1"}"#), now: 95_000) == .turnEnded(background: 0))
+
+        // A reply sent in the thread (from the app's thread view) releases the session too.
+        try q.write { db in
+            try HookState.oweReplies(db, inboxIDs: [real], now: 100_000)
+            var h = try #require(try HookState.fetchOne(db, key: "s1"))
+            h.apply(HookEvent(event: "Stop", sessionID: "s1"), now: 101_000)
+            try h.save(db)
+        }
+        #expect(try q.write { try HookState.settleReplies($0, room: "peer-p_1 #other", now: 102_000) } == 0)
+        #expect(try q.write { try HookState.settleReplies($0, room: room, now: 102_000) } == 1)
+        let after = try #require(try q.read { try HookState.fetchOne($0, key: "s1") })
+        #expect(after.owedFrom == nil && after.waitingFor == nil)
+    }
+
     @Test func notificationsAreSortedAndNeverShownForTheTabInFront() {
         let all: (HookNotice.Category) -> Bool = { _ in true }
         #expect(HookNotice.decide(.waiting("permission prompt"), enabled: all, tabFrontmost: false) == .permission)

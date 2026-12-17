@@ -35,6 +35,14 @@ read”. Three things do:
 
 The number in the menu bar window opens these threads one after the other. Broadcasts to `all` never wait for a reply.
 
+## A woken session waits for the user
+
+A message that wakes an idle session (not `[info]`) comes with the rule that the session may not reply on the bus
+itself. So at the end of that turn the session shows “<author> is waiting for your reply”: it joins the sessions
+waiting for the user in the menu bar window, with a notification that quotes what the session made of the message.
+It stays so after further automatic turns, and goes when the user types in the session, or when a reply goes out in
+that thread (from the app or from any session).
+
 ## From a terminal or a session
 
 - `agco bus status`: buses and their connection. `agco bus use <bus>` picks the one `agco bus` uses when several are

@@ -60,8 +60,14 @@ extension Services {
                             if st.focusedAt == nil {
                                 st.focusedAt = try Int64.fetchOne(db, sql: "SELECT focused_at FROM session_hooks WHERE session_id=?", arguments: [old])
                             }
+                            // A reply still owed follows a compaction or a resume; `/clear` means the user took over.
+                            if e.source != "clear", st.owedFrom == nil,
+                               let o = try Row.fetchOne(db, sql: "SELECT owed_from, owed_room, owed_at FROM session_hooks WHERE session_id=? AND owed_from IS NOT NULL",
+                                                        arguments: [old]) {
+                                st.owedFrom = o["owed_from"]; st.owedRoom = o["owed_room"]; st.owedAt = o["owed_at"]
+                            }
                         }
-                        try db.execute(sql: "UPDATE session_hooks SET pid=NULL, waiting_for=NULL, waiting_at=NULL, updated_at=? WHERE session_id=?",
+                        try db.execute(sql: "UPDATE session_hooks SET pid=NULL, waiting_for=NULL, waiting_at=NULL, owed_from=NULL, owed_room=NULL, owed_at=NULL, updated_at=? WHERE session_id=?",
                                        arguments: [now, old])
                     }
                 }
@@ -241,6 +247,6 @@ extension Services {
         default: break
         }
         notifyHook(d, e, outcome, state)
-        if case .turnEnded = outcome { offerMove(d, session: e.sessionID) }
+        if e.event == "Stop" { offerMove(d, session: e.sessionID) }
     }
 }

@@ -50,7 +50,9 @@ public struct SessionStateTracker: Sendable {
 
     /// `permission prompt` → `permission_prompt`. Anything outside `[a-z0-9_]` is dropped.
     public static func waitKind(_ raw: String?) -> String {
-        let s = (raw ?? "input needed").lowercased().replacingOccurrences(of: " ", with: "_")
+        // "bus reply:<author>": the author is not part of the kind.
+        let s = (raw ?? "input needed").split(separator: ":", maxSplits: 1).first.map(String.init)?.lowercased()
+            .replacingOccurrences(of: " ", with: "_") ?? ""
         let clean = String(s.unicodeScalars.filter { CharacterSet.lowercaseLetters.contains($0) || CharacterSet.decimalDigits.contains($0) || $0 == "_" }
             .map(Character.init))
         return clean.isEmpty ? "other" : clean

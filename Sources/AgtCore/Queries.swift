@@ -29,7 +29,13 @@ public enum SessionState: String, Codable, Sendable, CaseIterable {
 
 /// Labels for what a session is waiting for (`waitingFor` values written by Claude Code in its registry).
 public enum Waiting {
+    /// Wait set by the hooks when a team message woke the session (`HookState.owedFrom`): "bus reply:<author>".
+    static let busReplyPrefix = "bus reply:"
+    public static func busReply(from author: String) -> String { busReplyPrefix + author }
+    public static func isBusReply(_ waitingFor: String) -> Bool { waitingFor.hasPrefix(busReplyPrefix) }
+
     public static func label(_ waitingFor: String) -> String {
+        if isBusReply(waitingFor) { return L(format: "%@ is waiting for your reply", String(waitingFor.dropFirst(busReplyPrefix.count))) }
         switch waitingFor {
         case "permission prompt": return L("Waiting for permission")
         case "dialog open": return L("Dialog open")

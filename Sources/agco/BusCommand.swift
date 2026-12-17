@@ -175,7 +175,7 @@ struct BusStatusCommand: ParsableCommand {
             let status = on ? busStatusLabel(b["status"]?.stringValue ?? "?") : L("inactive")
             print(L(format: "%@%@  %@  %@  identity %@", b["bus"]?.stringValue ?? "?", b["local"]?.boolValue == true ? " (local)" : "", status,
                     b["url"]?.stringValue ?? "", b["identity"]?.stringValue ?? "?")
-                  + (b["scripts"]?.boolValue == false ? L("  · sending scripts missing") : ""))
+                  + (on && b["scripts"]?.boolValue == false ? L("  · sending scripts missing") : ""))
             if let det = b["detail"]?.stringValue { print("  \(det)") }
         }
     }

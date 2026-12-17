@@ -70,7 +70,7 @@ enum HookRewake {
                 FileHandle.standardError.write(Data((out + "\n").utf8))
                 try? FileHandle.standardError.synchronize()
                 if let ids = r["ids"], ids.arrayValue?.isEmpty == false {
-                    var ack: [String: JSONValue] = ["ids": ids]
+                    var ack: [String: JSONValue] = ["ids": ids, "wake": true]
                     if let transcript, let offset, let marker = out.split(separator: "\n").first.map(String.init) {
                         ack["wake_check"] = ["session": .string(sid), "transcript": .string(transcript),
                                              "offset": .int(Int64(offset)), "marker": .string(marker)]

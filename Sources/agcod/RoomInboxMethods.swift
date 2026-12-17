@@ -16,6 +16,12 @@ extension Services {
             if !ids.isEmpty { d.server.notifyChanged(["room_inbox"]) }
             // A bus message a session took no longer calls for the user: the menu bar bubble drops it.
             bus?.refreshAwaiting(inboxIDs: ids)
+            // Handed by the watch to a session it wakes: that session may not reply itself, the user owes the reply
+            // (the session waits for them at the end of its turn, `HookState.owedFrom`).
+            if p?["wake"]?.boolValue == true || p?["wake_check"] != nil,
+               let owed = try? d.db.write({ try HookState.oweReplies($0, inboxIDs: ids, now: now) }), !owed.isEmpty {
+                d.server.notifyChanged(["session_hooks"])
+            }
             // Acknowledged by the watch: check in the transcript that Claude Code turned the messages into a turn.
             if let w = p?["wake_check"], let sid = w["session"]?.stringValue, let path = w["transcript"]?.stringValue,
                let marker = w["marker"]?.stringValue, !marker.isEmpty, !ids.isEmpty,
