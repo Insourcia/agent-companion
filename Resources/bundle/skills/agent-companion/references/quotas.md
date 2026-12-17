@@ -10,12 +10,15 @@ The daemon reads each profile's quotas regularly, and Claude Code's replies refr
 yet gets one with Claude Code's next reply in that profile. Settings › “Profiles” › “Direct reading with Claude
 Code's token” reads them more often (`agco quotas direct on`).
 
-## Pace: "pts ahead" and "pts behind"
+## Verdict: "Lasts until reset", "Tight", "Runs out"
 
-The badge next to a window compares what is left with what would be left at a steady pace from the opening of the
-window to its reset. "+3 pts ahead": 3 points more left than at a steady pace, so the quota should last until the
-reset at the current rhythm. "−5 pts behind": consumption is faster than a steady pace. The menu bar dot uses the same
-rule: green ahead, red behind, grey when the reading is more than an hour old.
+The badge next to a window, the card headline and the menu bar dot give the same verdict. The weekly projection
+extends the hour-by-hour rhythm of the last 14 days to the reset. Its error is about 6 to 10 points depending on the
+time left (measured on 14 past weeks), so a projection within that margin of 100% is "Tight" (orange) rather than
+"Lasts" (green) or "Runs out" (red). The daemon records one projection an hour; once three weeks are over for a
+profile, the margin comes from that profile's own measured error. The 5 h window keeps a plain verdict. The badge
+tooltip gives the margin and the gap to a steady pace ("+3 pts ahead", "−5 pts behind"). The menu bar dot is grey
+when the reading is more than an hour old. Readings are kept 120 days.
 
 The chart in the “Quotas” view projects the curve to the reset from the rhythm of past days. The dollar amounts are
 usage at API prices, not the subscription bill.

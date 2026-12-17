@@ -59,7 +59,11 @@ import Testing
         let f = QuotaForecast(window: "seven_day", used: 50, observedAt: at(20), reset: at(93), rhythm: rhythm)
         let projected: Double = f.projectedUse ?? 0
         #expect(abs(projected - 104) < 1e-9, "50 + 18 × 3")
-        #expect(f.runsOut)
+        // 4 points over, within the standard margin 73 h before the reset: tight. With a measured margin of 2 points, it runs out.
+        #expect(f.outlook == .tight)
+        var measured = f
+        measured.margin = 2
+        #expect(measured.runsOut)
         // 50 left: 18 on Tuesday, 18 on Wednesday, the last 14 on Thursday at 16:00.
         #expect(f.projectedEnd == at(72 + 16))
         // Drawn as a straight line from the reading (50 %) to exhaustion (0 % Thursday 16:00): 68 h, so 25 points after 34 h.

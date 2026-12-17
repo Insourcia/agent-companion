@@ -29,7 +29,7 @@ struct QuotasShowCommand: ParsableCommand {
                 let label = quotaWindowLabel(name)
                 let used = w["utilization"]?.doubleValue ?? 0
                 let fc = QuotaForecast(window: name, utilization: used, resetsAt: w["resets_at"]?.intValue, readAt: p["read_at"]?.intValue ?? nowMs(),
-                                       cycleStart: w["cycle_start"]?.intValue, rhythm: w["rhythm"]?.arrayValue?.compactMap(\.doubleValue))
+                                       cycleStart: w["cycle_start"]?.intValue, rhythm: w["rhythm"]?.arrayValue?.compactMap(\.doubleValue), margin: w["margin"]?.doubleValue)
                 forecasts[name] = fc
                 let rest = QuotaText.percent(max(0, 100 - used)).padding(toLength: 7, withPad: " ", startingAt: 0)
                 let detail = fc.map { f in
@@ -40,7 +40,7 @@ struct QuotasShowCommand: ParsableCommand {
             }
             let session = forecasts["five_hour"].flatMap { $0.reset > now ? $0 : nil }
             if let v = QuotaVerdicts.verdict(session: session, weekly: forecasts["seven_day"], now: now) {
-                print("  \(v.atRisk ? "⚠" : "✓") \(v.headline) \(v.detail)")
+                print("  \(v.level == .risk ? "⚠" : v.level == .tight ? "~" : "✓") \(v.headline) \(v.detail)")
             }
             if let e = p["error"]?.stringValue { print("  ! \(e)") }
             if let a = p["advice"]?.stringValue { print("  → \(a)") }

@@ -98,6 +98,7 @@ extension Services {
         let current = try d.db.read { try QuotaQueries.current($0) }
         // Two weeks of readings (a few tens of thousands of lines at most): measured pace and early resets.
         let history = (try? d.db.read { try QuotaQueries.history($0, days: QuotaRhythm.days) }) ?? [:]
+        let outcomes = QuotaOutcomeCache.shared.get { try d.db.read { try QuotaQueries.outcomes($0) } }
         let now = Date()
         let accounts = Dictionary(uniqueKeysWithValues: profiles.compactMap { p in p.accountUUID.map { (p.id, $0) } })
         let advice = QuotaQueries.advice(current, labels: labels, accounts: accounts)
@@ -135,6 +136,15 @@ extension Services {
                     let a = QuotaQueries.adaptation(w, readAt: readAt, history: history[p.id]?[w.window] ?? [], now: now)
                     if let s = a.cycleStart { x["cycle_start"] = .int(Int64(s.timeIntervalSince1970 * 1000)) }
                     if let r = a.rhythm { x["rhythm"] = .array(r.perHour.map { .double(($0 * 1000).rounded() / 1000) }) }
+                    if let f = QuotaForecast(window: w.window, utilization: w.utilization, resetsAt: w.resetsAt, readAt: readAt,
+                                             cycleStart: a.cycleStart.map { Int64($0.timeIntervalSince1970 * 1000) }, rhythm: a.rhythm?.perHour) {
+                        try? d.db.write { try QuotaQueries.recordProjection($0, profile: p.id, forecast: f) }
+                        let hoursLeft = f.reset.timeIntervalSince(f.observedAt) / 3_600
+                        if let m = QuotaMargin.measured(outcomes[p.id]?[w.window] ?? [], hoursLeft: hoursLeft) {
+                            x["margin"] = .double((m * 10).rounded() / 10)
+                            x["margin_measured"] = .bool(true)
+                        }
+                    }
                     return .object(x)
                 })
             }
@@ -186,5 +196,20 @@ extension Services {
             o["installed"] = .bool(StatuslineHook.installed(d.paths.supportDir, configDir: prof.configDir))
             return .object(o)
         }
+    }
+}
+
+
+/// Errors of the recorded projections, recomputed at most every 10 minutes: they only change when a week ends.
+final class QuotaOutcomeCache: @unchecked Sendable {
+    static let shared = QuotaOutcomeCache()
+    private let lock = NSLock()
+    private var value: [Int64: [String: [QuotaProjectionOutcome]]] = [:]
+    private var at: Int64 = 0
+
+    func get(_ load: () throws -> [Int64: [String: [QuotaProjectionOutcome]]]) -> [Int64: [String: [QuotaProjectionOutcome]]] {
+        lock.lock(); defer { lock.unlock() }
+        if nowMs() - at > 600_000, let v = try? load() { value = v; at = nowMs() }
+        return value
     }
 }

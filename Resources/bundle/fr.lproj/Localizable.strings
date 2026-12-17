@@ -4270,4 +4270,9 @@
 "Reached" = "Atteinte";
 "Runs out %@" = "Épuisée %@";
 "Lasts until reset" = "Tient jusqu'au bout";
-"At the current pace. Compared with a steady pace: %@." = "Au rythme actuel. Par rapport à un rythme régulier : %@.";
+"At the current pace, give or take %@ pts. Compared with a steady pace: %@." = "Au rythme actuel, à %@ pts près. Par rapport à un rythme régulier : %@.";
+"Tight" = "Serré";
+"Tight." = "Serré.";
+", tight" = ", serré";
+"At this pace it would run out around %@, give or take %@ pts." = "À ce rythme, il serait épuisé vers %@, à %@ pts près.";
+"At this pace about %@ would be left, give or take %@ pts." = "À ce rythme, il resterait environ %@, à %@ pts près.";

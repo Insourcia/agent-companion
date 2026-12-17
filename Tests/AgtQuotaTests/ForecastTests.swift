@@ -39,7 +39,7 @@ import Testing
         #expect(v?.detail.hasPrefix("Slow down to 10%/h") == true, "10 % restants pour 1 h")
 
         let calm = QuotaVerdicts.verdict(session: nil, weekly: week(used: 10, elapsed: 0.5), now: now)
-        #expect(calm == QuotaVerdict(atRisk: false, headline: "On track.", detail: "At this pace, the limit lasts until it resets."))
+        #expect(calm == QuotaVerdict(level: .ok, headline: "On track.", detail: "At this pace, the limit lasts until it resets."))
 
         let empty = QuotaVerdicts.verdict(session: nil, weekly: week(used: 100, elapsed: 0.9), now: now)
         #expect(empty?.headline == "Weekly limit reached.")
@@ -238,6 +238,65 @@ import Testing
         #expect(m.unpriced == 2, "une réponse sans ventilation, une sans tarif")
         #expect(m.input == 1_000_000 && m.cacheWrite == 1_000_000 && m.cacheRead == 1_000_000 && m.output == 1_000_000)
         #expect(m.daily.count == 30 && abs((m.daily.last?.cost ?? 0) - 32.2) < 1e-6)
+    }
+
+    @Test func aProjectionCloseTo100IsTightAndTheColoursFollow() {
+        let now = reset.addingTimeInterval(-2 * 86_400)
+        // Projected at 104 %, 48 h before the reset: inside the standard margin of 14.25 points.
+        let tight = week(used: 74.3, elapsed: 5.0 / 7.0)
+        #expect(tight.uncertainty == 14.25)
+        #expect(tight.outlook == .tight)
+        #expect(!tight.runsOut)
+        let v = QuotaVerdicts.verdict(session: nil, weekly: tight, now: now)
+        #expect(v?.level == .tight)
+        #expect(v?.headline == "Tight.")
+        // The same projection with a measured margin of 3 points runs out.
+        var sure = tight
+        sure.margin = 3
+        #expect(sure.outlook == .runsOut)
+        #expect(QuotaVerdicts.verdict(session: nil, weekly: sure, now: now)?.level == .risk)
+        // Far below: lasts. The 5 h window keeps its binary verdict.
+        #expect(week(used: 40, elapsed: 5.0 / 7.0).outlook == .lasts)
+        #expect(QuotaMargin.standard(window: "five_hour", hoursLeft: 2) == 0)
+    }
+
+    @Test func recordedProjectionsGiveTheMeasuredMarginOnceThreeWeeksAreOver() throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("agco-margin-\(UUID().uuidString)")
+        let pool = try AgtDatabase.openWriter(paths: AgtPaths(supportDir: dir))
+        let week: Int64 = 7 * 86_400_000, hour: Int64 = 3_600_000
+        let now = Int64(reset.timeIntervalSince1970 * 1000)
+        try pool.write { db in
+            try db.execute(sql: "INSERT INTO profiles(id, config_dir, label) VALUES(1, '/tmp/p1', 'p1')")
+            for k: Int64 in 1...3 {
+                let r = now - k * week
+                // 48 h before the reset: 70 % used, projected at 110 %. The week ends at 90 %: 10 points too pessimistic.
+                try db.execute(sql: "INSERT INTO quota_projections(profile_id, \"window\", made_at, resets_at, used, projected_use) VALUES(1, 'seven_day', ?, ?, 70, 110)",
+                               arguments: [r - 48 * hour, r])
+                for (h, u) in [(40, 75.0), (20, 85.0), (2, 90.0)] {
+                    try db.execute(sql: "INSERT INTO quota_readings(profile_id, \"window\", utilization, resets_at, source, read_at) VALUES(1, 'seven_day', ?, ?, 'endpoint', ?)",
+                                   arguments: [u, r + 400, r - Int64(h) * hour])
+                }
+            }
+            // A week still running does not count.
+            try db.execute(sql: "INSERT INTO quota_projections(profile_id, \"window\", made_at, resets_at, used, projected_use) VALUES(1, 'seven_day', ?, ?, 50, 90)",
+                           arguments: [now - hour, now + 2 * 86_400_000])
+        }
+        let o = try pool.read { try QuotaQueries.outcomes($0, now: now) }[1]?["seven_day"] ?? []
+        #expect(o.count == 3)
+        #expect(o.allSatisfy { abs($0.error + 10) < 1e-9 })
+        #expect(QuotaMargin.measured(o, hoursLeft: 50) == 15)
+        #expect(QuotaMargin.measured(o, hoursLeft: 10) == nil, "no week measured in the last day")
+        #expect(QuotaMargin.measured(Array(o.prefix(2)), hoursLeft: 50) == nil, "two weeks are not enough")
+
+        // Recording keeps one projection an hour.
+        let f = QuotaForecast(window: "seven_day", used: 40, observedAt: reset, reset: reset.addingTimeInterval(86_400))
+        let later = QuotaForecast(window: "seven_day", used: 41, observedAt: reset.addingTimeInterval(600), reset: f.reset)
+        try pool.write { db in
+            try QuotaQueries.recordProjection(db, profile: 1, forecast: f)
+            try QuotaQueries.recordProjection(db, profile: 1, forecast: later)
+        }
+        let n = try pool.read { try Int.fetchOne($0, sql: "SELECT count(*) FROM quota_projections WHERE made_at >= ?", arguments: [now]) }
+        #expect(n == 1)
     }
 }
 

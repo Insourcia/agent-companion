@@ -354,7 +354,7 @@ public final class QuotaService: @unchecked Sendable {
                 states[p.id] = st
                 out[p.id] = .some(nil)
             }
-            try? db.write { db in try db.execute(sql: "DELETE FROM quota_readings WHERE read_at < ?", arguments: [now - 30 * 86_400_000]) }
+            try? db.write { db in try QuotaQueries.prune(db, now: now) }
             checkRecovery(now: now)
             return out
         }
@@ -426,7 +426,7 @@ public final class QuotaService: @unchecked Sendable {
             out.updateValue(nil, forKey: p.id)
             if shared.isNew(for: p.id) { store(p.id, shared.windows, source: "endpoint", at: shared.readAt) }
         }
-        try? db.write { db in try db.execute(sql: "DELETE FROM quota_readings WHERE read_at < ?", arguments: [now - 30 * 86_400_000]) }
+        try? db.write { db in try QuotaQueries.prune(db, now: now) }
         onChange(["quota_readings"])
         checkRecovery(now: now)
         return out
@@ -594,6 +594,68 @@ public enum QuotaQueries {
         for r in rows {
             let pid: Int64 = r["profile_id"], w: String = r["window"]
             out[pid, default: [:]][w, default: []].append(QuotaReading(readAt: r["read_at"], utilization: r["utilization"], resetsAt: r["resets_at"]))
+        }
+        return out
+    }
+
+    /// Readings and recorded projections are kept 120 days: enough weeks to measure the projection's error per
+    /// profile (`QuotaMargin`), and to test a model learned from past weeks later. About 30,000 readings per profile.
+    public static let retentionMs: Int64 = 120 * 86_400_000
+
+    public static func prune(_ db: Database, now: Int64) throws {
+        try db.execute(sql: "DELETE FROM quota_readings WHERE read_at < ?", arguments: [now - retentionMs])
+        try db.execute(sql: "DELETE FROM quota_projections WHERE made_at < ?", arguments: [now - retentionMs])
+    }
+
+    /// Records the weekly projection shown for this reading, at most once an hour per profile and window.
+    public static func recordProjection(_ db: Database, profile: Int64, forecast f: QuotaForecast) throws {
+        guard f.duration > 86_400, let p = f.projectedUse, f.remaining > 0 else { return }
+        let at = Int64(f.observedAt.timeIntervalSince1970 * 1000)
+        let last = try Int64.fetchOne(db, sql: """
+            SELECT max(made_at) FROM quota_projections WHERE profile_id = ? AND "window" = ?
+            """, arguments: [profile, f.window]) ?? 0
+        guard at - last >= 3_600_000 else { return }
+        try db.execute(sql: """
+            INSERT OR IGNORE INTO quota_projections(profile_id, "window", made_at, resets_at, used, projected_use) VALUES (?, ?, ?, ?, ?, ?)
+            """, arguments: [profile, f.window, at, Int64(f.reset.timeIntervalSince1970 * 1000), f.used, p])
+    }
+
+    /// The recorded projections whose week is over, with their error: projected remainder minus what was left at the
+    /// reset (0 if the limit was reached). A week whose readings stop more than 6 hours before the reset, or that
+    /// dropped on the way (early reset by Anthropic), is left out: its end is unknown.
+    public static func outcomes(_ db: Database, now: Int64 = nowMs()) throws -> [Int64: [String: [QuotaProjectionOutcome]]] {
+        let rows = try Row.fetchAll(db, sql: """
+            SELECT profile_id, "window", made_at, resets_at, used, projected_use FROM quota_projections WHERE resets_at <= ? ORDER BY made_at
+            """, arguments: [now])
+        var groups: [[Row]] = []
+        for r in rows {
+            if let g = groups.firstIndex(where: { g in
+                let h = g[0]
+                return (h["profile_id"] as Int64) == (r["profile_id"] as Int64) && (h["window"] as String) == (r["window"] as String)
+                    && abs((h["resets_at"] as Int64) - (r["resets_at"] as Int64)) <= 3_600_000
+            }) { groups[g].append(r) } else { groups.append([r]) }
+        }
+        var out: [Int64: [String: [QuotaProjectionOutcome]]] = [:]
+        for g in groups {
+            let pid: Int64 = g[0]["profile_id"], w: String = g[0]["window"], reset: Int64 = g[0]["resets_at"]
+            let first: Int64 = g[0]["made_at"]
+            let readings: [(at: Int64, u: Double)] = try Row.fetchAll(db, sql: """
+                SELECT utilization, read_at FROM quota_readings WHERE profile_id = ? AND "window" = ? AND read_at >= ? AND read_at < ?
+                  AND abs(resets_at - ?) <= 3600000 ORDER BY read_at
+                """, arguments: [pid, w, first, reset, reset]).map { (at: $0["read_at"], u: $0["utilization"]) }
+            for r in g {
+                let made: Int64 = r["made_at"], used: Double = r["used"], projected: Double = r["projected_use"]
+                var peak = used, last = made, dropped = false, full = false
+                for x in readings where x.at > made {
+                    if x.u + 1 < peak { dropped = true; break }
+                    peak = max(peak, x.u); last = x.at
+                    if x.u >= 99.5 { full = true; break }
+                }
+                guard !dropped, full || reset - last <= 6 * 3_600_000 else { continue }
+                let real = full ? 0 : max(0, 100 - peak)
+                out[pid, default: [:]][w, default: []].append(QuotaProjectionOutcome(
+                    resetsAt: reset, hoursLeft: Double(reset - made) / 3_600_000, error: max(0, 100 - projected) - real))
+            }
         }
         return out
     }

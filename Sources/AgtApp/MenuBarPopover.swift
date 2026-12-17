@@ -292,9 +292,9 @@ private struct PopoverQuotaCard: View {
             }
             if let v = QuotaVerdicts.verdict(session: session, weekly: weekly, now: now) {
                 HStack(alignment: .firstTextBaseline, spacing: 7) {
-                    Image(systemName: v.atRisk ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
-                        .font(.system(size: 11)).foregroundStyle(v.atRisk ? theme.bad : theme.ok).accessibilityHidden(true)
-                    (Text(v.headline).fontWeight(.semibold).foregroundStyle(v.atRisk ? theme.bad : theme.text)
+                    Image(systemName: v.level == .ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                        .font(.system(size: 11)).foregroundStyle(theme.tone(v.level)).accessibilityHidden(true)
+                    (Text(v.headline).fontWeight(.semibold).foregroundStyle(v.level == .ok ? theme.text : theme.tone(v.level))
                         + Text(" " + v.detail).foregroundStyle(theme.muted))
                         .font(.system(size: 12)).monospacedDigit().fixedSize(horizontal: false, vertical: true)
                 }

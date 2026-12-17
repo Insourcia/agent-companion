@@ -24,6 +24,10 @@ public struct QuotaForecast: Equatable, Sendable {
     /// Rhythm measured over past days. Without it (less than a day of readings, 5 h window), the projection
     /// extends the average of the current cycle.
     public var rhythm: QuotaRhythm?
+    /// Uncertainty of the projection at the reset, in points: within it of 100 %, the limit is "tight" rather than
+    /// "lasts" or "runs out". The daemon sends the error it measured on this profile's past weeks; without it,
+    /// `QuotaMargin.standard` applies. Zero for the 5 h window: its error was never measured.
+    public var margin: Double?
 
     /// 5 h for the session, one week for the weekly limit and per-model limits.
     public static func duration(of window: String) -> TimeInterval { window == "five_hour" ? 5 * 3_600 : 7 * 86_400 }
@@ -40,10 +44,12 @@ public struct QuotaForecast: Equatable, Sendable {
 
     /// Without a reset time (window not open yet), there is nothing to project. `cycleStart` and
     /// `rhythm` come from the daemon (`quota.status`), which computes them from the readings stored in the database.
-    public init?(window: String, utilization: Double, resetsAt: Int64?, readAt: Int64, cycleStart: Int64? = nil, rhythm: [Double]? = nil) {
+    public init?(window: String, utilization: Double, resetsAt: Int64?, readAt: Int64, cycleStart: Int64? = nil, rhythm: [Double]? = nil,
+                 margin: Double? = nil) {
         guard let r = resetsAt else { return nil }
         self.init(window: window, used: utilization, observedAt: Date(ms: readAt), reset: Date(ms: r),
                   cycleStart: cycleStart.map { Date(ms: $0) }, rhythm: rhythm.flatMap { $0.count == 24 ? QuotaRhythm(perHour: $0) : nil })
+        self.margin = margin
     }
 
     public var remaining: Double { max(0, min(100, 100 - used)) }
@@ -68,7 +74,20 @@ public struct QuotaForecast: Equatable, Sendable {
         return cycleOpen.addingTimeInterval(span * 100 / p)
     }
     public var projectedRemaining: Double { max(0, 100 - (projectedUse ?? 0)) }
-    public var runsOut: Bool { remaining <= 0 || projectedEnd < reset }
+    /// Whether the limit holds until its reset, given the measured uncertainty of the projection.
+    public enum Outlook: Sendable { case lasts, tight, runsOut }
+    /// Points of uncertainty at this reading's distance from the reset.
+    public var uncertainty: Double {
+        margin ?? QuotaMargin.standard(window: window, hoursLeft: reset.timeIntervalSince(observedAt) / 3_600)
+    }
+    public var outlook: Outlook {
+        if remaining <= 0 { return .runsOut }
+        guard let p = projectedUse else { return .lasts }
+        if p > 100 + uncertainty, projectedEnd < reset { return .runsOut }
+        return p >= 100 - uncertainty ? .tight : .lasts
+    }
+    /// Runs out before the reset even allowing for the uncertainty: the verdict the colours follow.
+    public var runsOut: Bool { outlook == .runsOut }
     /// The reading is recent (the daemon reads every 5 min) and the window is not closed.
     public func isFresh(at now: Date) -> Bool {
         let age = now.timeIntervalSince(observedAt)
@@ -278,9 +297,11 @@ public enum QuotaCurve {
 
 /// The sentence that says whether the limits hold until their reset.
 public struct QuotaVerdict: Equatable, Sendable {
-    public var atRisk: Bool
+    public enum Level: Sendable { case ok, tight, risk }
+    public var level: Level
     public var headline: String
     public var detail: String
+    public var atRisk: Bool { level == .risk }
 }
 
 public enum QuotaText {
@@ -341,8 +362,9 @@ public enum QuotaVerdicts {
                                            reached: L("Session used up."), now: now) { return v }
         if let w = weekly, let v = runOut(w, emptiesAt: { L(format: "The weekly limit runs out around %@.", $0) },
                                           reached: L("Weekly limit reached."), now: now) { return v }
+        if let w = weekly, let v = tight(w, now: now) { return v }
         guard session != nil || weekly != nil else { return nil }
-        return QuotaVerdict(atRisk: false, headline: L("On track."),
+        return QuotaVerdict(level: .ok, headline: L("On track."),
                             detail: session != nil && weekly != nil
                                 ? L("At this pace, both limits last until they reset.")
                                 : L("At this pace, the limit lasts until it resets."))
@@ -351,14 +373,63 @@ public enum QuotaVerdicts {
     static func runOut(_ f: QuotaForecast, emptiesAt: (String) -> String, reached: String, now: Date) -> QuotaVerdict? {
         let reset = QuotaText.edge(f.reset, isStart: false, forecast: f)
         if f.remaining <= 0 {
-            return QuotaVerdict(atRisk: true, headline: reached, detail: L(format: "Resets %@.", reset))
+            return QuotaVerdict(level: .risk, headline: reached, detail: L(format: "Resets %@.", reset))
         }
-        guard f.projectedEnd < f.reset else { return nil }
+        guard f.runsOut else { return nil }
         let empty = QuotaText.edge(f.projectedEnd, isStart: false, forecast: f)
         let left = max(60, f.reset.timeIntervalSince(max(now, f.observedAt)))
         let detail = f.duration <= 86_400
             ? L(format: "Slow down to %@/h to last until the %@ reset.", QuotaText.percent(f.remaining / (left / 3_600)), reset)
             : L(format: "Stay under %@/day to last until the %@ reset.", QuotaText.percent(f.remaining / (left / 86_400)), reset)
-        return QuotaVerdict(atRisk: true, headline: emptiesAt(empty), detail: detail)
+        return QuotaVerdict(level: .risk, headline: emptiesAt(empty), detail: detail)
+    }
+
+    /// The projection ends within its uncertainty of 100 %: on your past weeks, it went either way.
+    static func tight(_ f: QuotaForecast, now: Date) -> QuotaVerdict? {
+        guard f.outlook == .tight else { return nil }
+        let reset = QuotaText.edge(f.reset, isStart: false, forecast: f)
+        let left = max(60, f.reset.timeIntervalSince(max(now, f.observedAt)))
+        let pace = f.projectedEnd < f.reset
+            ? L(format: "At this pace it would run out around %@, give or take %@ pts.", QuotaText.edge(f.projectedEnd, isStart: false, forecast: f), QuotaText.number(f.uncertainty.rounded()))
+            : L(format: "At this pace about %@ would be left, give or take %@ pts.", QuotaText.percent(f.projectedRemaining.rounded()), QuotaText.number(f.uncertainty.rounded()))
+        return QuotaVerdict(level: .tight, headline: L("Tight."),
+                            detail: pace + " " + L(format: "Stay under %@/day to last until the %@ reset.", QuotaText.percent(f.remaining / (left / 86_400)), reset))
+    }
+}
+
+/// Uncertainty of the weekly projection, in points of quota at the reset.
+public enum QuotaMargin {
+    /// 1.5 times the mean error measured on 14 weeks of two accounts (audit of 17/12/2026, 657 points): 6.5 points
+    /// in the last day, 9.5 between one and three days, 8.5 beyond. With that margin, no week that ran out had been
+    /// announced as lasting.
+    public static func standard(window: String, hoursLeft: Double) -> Double {
+        guard QuotaForecast.duration(of: window) > 86_400 else { return 0 }
+        return 1.5 * (hoursLeft <= 24 ? 6.5 : hoursLeft <= 72 ? 9.5 : 8.5)
+    }
+
+    /// Horizon buckets the measured error is kept for, in hours before the reset.
+    public static func bucket(hoursLeft: Double) -> Int { hoursLeft <= 24 ? 0 : hoursLeft <= 72 ? 1 : 2 }
+    /// Weeks needed in a bucket before its measured error replaces the standard one.
+    public static let minimumWeeks = 3
+
+    /// Margin from the recorded projections whose week is over: 1.5 times their mean error in this bucket, between
+    /// 3 and 25 points. Nil with fewer than `minimumWeeks` weeks.
+    public static func measured(_ outcomes: [QuotaProjectionOutcome], hoursLeft: Double) -> Double? {
+        let b = bucket(hoursLeft: hoursLeft)
+        let sel = outcomes.filter { bucket(hoursLeft: $0.hoursLeft) == b }
+        guard Set(sel.map(\.resetsAt)).count >= minimumWeeks else { return nil }
+        let mae = sel.reduce(0) { $0 + abs($1.error) } / Double(sel.count)
+        return min(25, max(3, 1.5 * mae))
+    }
+}
+
+/// A recorded projection and what was left at its reset.
+public struct QuotaProjectionOutcome: Equatable, Sendable {
+    public var resetsAt: Int64
+    public var hoursLeft: Double
+    /// Projected remainder minus the real one, in points: positive when the projection was too optimistic.
+    public var error: Double
+    public init(resetsAt: Int64, hoursLeft: Double, error: Double) {
+        self.resetsAt = resetsAt; self.hoursLeft = hoursLeft; self.error = error
     }
 }

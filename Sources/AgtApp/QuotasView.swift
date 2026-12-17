@@ -45,6 +45,8 @@ struct QuotaCardData: Identifiable, Hashable {
     struct Win: Hashable {
         var window: String; var utilization: Double; var resetsAt: Int64?
         var cycleStart: Int64? = nil; var rhythm: [Double]? = nil
+        /// Uncertainty measured on this profile's past weeks, in points; nil until enough weeks are recorded.
+        var margin: Double? = nil
     }
 
     static func windowLabel(_ w: String) -> String {
@@ -59,7 +61,8 @@ struct QuotaCardData: Identifiable, Hashable {
 
     func forecast(_ name: String) -> QuotaForecast? {
         guard let at = readAt, let w = win(name) else { return nil }
-        return QuotaForecast(window: name, utilization: w.utilization, resetsAt: w.resetsAt, readAt: at, cycleStart: w.cycleStart, rhythm: w.rhythm)
+        return QuotaForecast(window: name, utilization: w.utilization, resetsAt: w.resetsAt, readAt: at, cycleStart: w.cycleStart, rhythm: w.rhythm,
+                             margin: w.margin)
     }
 
     /// Max and Ultra plans have no 5 h window: the sample then carries no session.
@@ -76,7 +79,7 @@ struct QuotaCardData: Identifiable, Hashable {
     func tone(_ theme: Theme, now: Date = Date()) -> Color {
         if readAt.map({ nowMs() - $0 > 3_600_000 }) ?? true { return theme.muted }
         let v = QuotaVerdicts.verdict(session: session(now: now), weekly: forecast("seven_day"), now: now)
-        return v?.atRisk == true ? theme.bad : theme.ok
+        return v.map { theme.tone($0.level) } ?? theme.ok
     }
 }
 
@@ -101,7 +104,8 @@ extension AppModel {
                               advice: p["advice"]?.stringValue,
                               windows: (p["windows"]?.arrayValue ?? []).map { w in
                                   .init(window: w["window"]?.stringValue ?? "", utilization: w["utilization"]?.doubleValue ?? 0, resetsAt: w["resets_at"]?.intValue,
-                                        cycleStart: w["cycle_start"]?.intValue, rhythm: w["rhythm"]?.arrayValue?.compactMap(\.doubleValue))
+                                        cycleStart: w["cycle_start"]?.intValue, rhythm: w["rhythm"]?.arrayValue?.compactMap(\.doubleValue),
+                                        margin: w["margin"]?.doubleValue)
                               }.sorted { order($0.window) < order($1.window) },
                               statusline: p["statusline_installed"]?.boolValue == true,
                               direct: p["direct"]?.boolValue ?? true,
@@ -421,11 +425,11 @@ struct VerdictBanner: View {
     let verdict: QuotaVerdict
 
     var body: some View {
-        let tone = verdict.atRisk ? theme.bad : theme.ok
+        let tone = theme.tone(verdict.level)
         HStack(spacing: 10) {
-            Image(systemName: verdict.atRisk ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
+            Image(systemName: verdict.level == .ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
                 .font(.system(size: 14)).foregroundStyle(tone).accessibilityHidden(true)
-            (Text(verdict.headline).fontWeight(.semibold).foregroundStyle(verdict.atRisk ? tone : theme.text)
+            (Text(verdict.headline).fontWeight(.semibold).foregroundStyle(verdict.level == .ok ? theme.text : tone)
                 + Text(" " + verdict.detail).foregroundStyle(theme.muted))
                 .font(.system(size: 13)).monospacedDigit()
                 .lineLimit(2).fixedSize(horizontal: false, vertical: true)
@@ -543,15 +547,24 @@ struct LimitBadge: View {
     let forecast: QuotaForecast
 
     var body: some View {
-        let out = forecast.runsOut
-        let tone = out ? theme.bad : theme.ok
-        Text(out ? (forecast.remaining <= 0 ? L("Reached") : L(format: "Runs out %@", QuotaText.runOut(forecast))) : L("Lasts until reset"))
+        let outlook = forecast.outlook
+        let tone = outlook == .runsOut ? theme.bad : outlook == .tight ? theme.warn : theme.ok
+        Text(outlook == .runsOut ? (forecast.remaining <= 0 ? L("Reached") : L(format: "Runs out %@", QuotaText.runOut(forecast)))
+             : outlook == .tight ? L("Tight") : L("Lasts until reset"))
             .font(.system(size: 12, weight: .semibold)).monospacedDigit()
             .foregroundStyle(tone)
             .padding(.horizontal, 8).padding(.vertical, 4)
             .background(tone.opacity(0.14), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
             .fixedSize()
-            .help(L(format: "At the current pace. Compared with a steady pace: %@.", QuotaText.pace(forecast.paceDelta)))
+            .help(L(format: "At the current pace, give or take %@ pts. Compared with a steady pace: %@.",
+                    QuotaText.number(forecast.uncertainty.rounded()), QuotaText.pace(forecast.paceDelta)))
+    }
+}
+
+extension Theme {
+    /// Colour of a verdict: green when the limits last, orange when it is tight, red when one runs out.
+    func tone(_ level: QuotaVerdict.Level) -> Color {
+        switch level { case .ok: ok; case .tight: warn; case .risk: bad }
     }
 }
 

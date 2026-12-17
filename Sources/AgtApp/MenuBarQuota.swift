@@ -5,7 +5,7 @@ import SwiftUI
 
 /// Quotas in the menu bar, taken from Agent Burn Custom (a fork of Agent Burn): instead of
 /// the icon, what is left of the week for one or two profiles, each preceded by a dot that follows the profile
-/// card's verdict: green when both limits last until their reset at this pace, red when one runs out before,
+/// card's verdict: green when both limits last until their reset at this pace, orange when it is tight, red when one runs out before,
 /// grey when the reading is more than an hour old. Two profiles stack on two lines to stay narrow.
 ///
 /// `menubar.quotas` setting (bar menu › Menu bar): empty = automatic (one profile per account,
@@ -20,8 +20,8 @@ enum MenuBarQuota {
         var label: String
         /// What is left of the week, in percent.
         var remaining: Double?
-        /// The card's verdict: true when a limit runs out before its reset at this pace, nil without a forecast.
-        var atRisk: Bool?
+        /// The card's verdict: a limit runs out, it is tight, or both last; nil without a forecast.
+        var level: QuotaVerdict.Level?
         var stale: Bool
     }
 
@@ -44,12 +44,12 @@ enum MenuBarQuota {
 
     static func reading(_ c: QuotaCardData, now: Date) -> Reading {
         let stale = c.readAt.map { now.timeIntervalSince(Date(ms: $0)) > 3_600 } ?? true
-        guard let w = c.win("seven_day") else { return Reading(label: c.label, remaining: nil, atRisk: nil, stale: stale) }
+        guard let w = c.win("seven_day") else { return Reading(label: c.label, remaining: nil, level: nil, stale: stale) }
         // Week reset since the reading: everything is available, the pace starts again from zero.
-        if let r = w.resetsAt, Date(ms: r) <= now { return Reading(label: c.label, remaining: 100, atRisk: false, stale: stale) }
+        if let r = w.resetsAt, Date(ms: r) <= now { return Reading(label: c.label, remaining: 100, level: .ok, stale: stale) }
         let f = c.forecast("seven_day")
         let verdict = QuotaVerdicts.verdict(session: c.session(now: now), weekly: f, now: now)
-        return Reading(label: c.label, remaining: f?.remaining ?? max(0, min(100, 100 - w.utilization)), atRisk: verdict?.atRisk, stale: stale)
+        return Reading(label: c.label, remaining: f?.remaining ?? max(0, min(100, 100 - w.utilization)), level: verdict?.level, stale: stale)
     }
 
     static func accessibility(_ rs: [Reading], waiting: Int = 0, awaiting: Int = 0, countdown: CacheCountdown? = nil) -> String {
@@ -63,7 +63,7 @@ enum MenuBarQuota {
         if awaiting > 1 { parts.append(L(format: "%lld bus threads waiting for your reply", awaiting)) }
         parts += rs.map { r in
             let left = r.remaining.map { L(format: "%lld percent left this week", Int($0.rounded())) } ?? L("no reading")
-            let pace = r.stale ? L(", old reading") : r.atRisk == true ? L(", at risk") : r.atRisk == false ? L(", on track") : ""
+            let pace = r.stale ? L(", old reading") : r.level == .risk ? L(", at risk") : r.level == .tight ? L(", tight") : r.level == .ok ? L(", on track") : ""
             return L(format: "%@: %@%@", r.label, left, pace)
         }
         return parts.isEmpty ? "Agent Companion" : "Agent Companion, " + parts.joined(separator: " ; ")
@@ -179,8 +179,9 @@ private struct MenuBarValues: View {
 
     private func value(_ r: MenuBarQuota.Reading, size: CGFloat) -> some View {
         let dot: Color = r.stale ? .gray
-            : r.atRisk == true ? Color(red: 1, green: 0.3, blue: 0.28)
-            : r.atRisk == false ? Color(red: 0.25, green: 0.82, blue: 0.4) : .clear
+            : r.level == .risk ? Color(red: 1, green: 0.3, blue: 0.28)
+            : r.level == .tight ? Color(red: 1, green: 0.66, blue: 0.2)
+            : r.level == .ok ? Color(red: 0.25, green: 0.82, blue: 0.4) : .clear
         return HStack(spacing: 3) {
             Circle().fill(dot).frame(width: size * 0.55, height: size * 0.55)
             Text(r.remaining.map { "\(Int($0.rounded()))%" } ?? "–")
