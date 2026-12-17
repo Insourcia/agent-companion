@@ -52,8 +52,10 @@ that thread (from the app or from any session).
 - `agco bus show <thread>`: the messages of a thread.
 - `agco bus where <thread>`: which session handles a thread, when the user asks where a conversation went.
 - `agco bus send <name> "<text>" --thread <thread>`: replies in an existing thread. Without `--thread`, the message
-  starts a thread. An identifier that does not exist is refused; `--new-thread` opens a new thread on purpose. The
-  output lists the recipient's other threads still waiting for the user's reply. `--info` sends a message that calls
+  starts a thread, unless the recipient waits for the user's reply in a thread: then nothing is sent and the output
+  names that thread. A reply to a colleague goes in their thread (`--thread`). An identifier that does not exist is
+  refused; `--new-thread` opens a new thread on purpose. The output lists the recipient's other threads still waiting
+  for the user's reply. `--info` sends a message that calls
   for no reply. A member can be named by the start of their name when no other member's name starts the same way.
 - `agco bus go <thread>`: opens the session that follows the thread; `agco bus hand <thread> <session>` gives the
   thread to another session.
@@ -61,7 +63,8 @@ that thread (from the app or from any session).
 
 A session that does not follow a thread should not reply in it: `agco bus send <name> "<text>" --thread <thread>`
 refuses and names the session that follows it. Reply from that session (`agco bus go <thread>`), send on its behalf
-with `--session <session>`, or take the thread over with `--take`.
+with `--session <session>`, or take the thread over with `--take`. Which of the three is the user's call: ask, and never send
+in a new thread to get around the refusal (the colleague would get the message twice, once outside their thread).
 
 ## Automatic replies
 

@@ -413,7 +413,7 @@ struct BusSendCommand: ParsableCommand {
     @Flag(name: .long, help: ArgumentHelp(L("Calls for no reply: does not wake the recipient."))) var info = false
     @Option(name: .customLong("to-session"), help: ArgumentHelp(L("Recipient's session: the 8 characters after # in its label."))) var toSession: String?
     @Flag(name: .long, help: ArgumentHelp(L("Reply in the thread even though another session follows it: the thread comes to this session."))) var take = false
-    @Flag(name: .customLong("new-thread"), help: ArgumentHelp(L("Open a new thread named by --thread (otherwise an unknown thread is refused)."))) var newThread = false
+    @Flag(name: .customLong("new-thread"), help: ArgumentHelp(L("Open a new thread: named by --thread (otherwise an unknown thread is refused), or beside a thread where the recipient waits for your reply (otherwise refused)."))) var newThread = false
     @OptionGroup var opts: JSONOption
     func run() throws {
         var text = self.text

@@ -4075,7 +4075,8 @@
 "unknown thread #%@: nothing was sent. Check the identifier (agco bus threads --all), or open a new thread on purpose with --new-thread." = "fil #%@ inconnu : rien n'est parti. Vérifie l'identifiant (agco bus threads --all), ou ouvre exprès un nouveau fil avec --new-thread.";
 "%@ is waiting for your reply on #%@ (followed by %@)." = "%@ attend ta réponse sur #%@ (suivi par %@).";
 "%@ is waiting for your reply on #%@." = "%@ attend ta réponse sur #%@.";
-"Open a new thread named by --thread (otherwise an unknown thread is refused)." = "Ouvre un nouveau fil nommé par --thread (sinon un fil inconnu est refusé).";
+"Open a new thread: named by --thread (otherwise an unknown thread is refused), or beside a thread where the recipient waits for your reply (otherwise refused)." = "Ouvre un nouveau fil : nommé par --thread (sinon un fil inconnu est refusé), ou à côté d'un fil où le destinataire attend ta réponse (sinon refusé).";
+"No thread named: nothing was sent. Reply in the recipient's thread with --thread, or open a new thread on purpose with --new-thread." = "Aucun fil indiqué : rien n'est parti. Réponds dans le fil du destinataire avec --thread, ou ouvre exprès un nouveau fil avec --new-thread.";
 "Agent Companion help in Claude Code" = "Aide d'Agent Companion dans Claude Code";
 "Adds an agent-companion skill to the skills folder of each followed profile, so a session can explain the app's screens and agco commands. Updated with the app; turning it off removes it." = "Ajoute un skill agent-companion dans le dossier skills de chaque profil suivi : une session peut alors expliquer les écrans de l'app et les commandes agco. Mis à jour avec l'app ; le désactiver le retire.";
 "--from moves several sessions: no session argument" = "--from déplace plusieurs sessions : pas d'argument de session";

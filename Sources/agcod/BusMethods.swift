@@ -399,6 +399,16 @@ extension Services {
                 throw AgtError.invalid(L(format: "unknown thread #%@: nothing was sent. Check the identifier (agco bus threads --all), or open a new thread on purpose with --new-thread.", thread)
                                        + (open.isEmpty ? "" : "\n" + open.joined(separator: "\n")))
             }
+            // No thread named while the recipient waits for a reply in one: the message would open a new thread beside
+            // it (2026-12-17: a reply meant for #300852b3 went to a new thread, then was sent again in the right one).
+            // A new thread next to it is asked for with `new_thread`.
+            if thread == nil, p?["new_thread"]?.boolValue != true {
+                let open = try awaitingFrom(d, bus: name, remote: svc.teamChannel(c)?.member(to) ?? to)
+                if !open.isEmpty {
+                    throw AgtError.invalid(L("No thread named: nothing was sent. Reply in the recipient's thread with --thread, or open a new thread on purpose with --new-thread.")
+                                           + "\n" + open.joined(separator: "\n"))
+                }
+            }
             var sid = try p?["session"]?.stringValue.map { try d.resolveSession($0) }
             // Session running `agco`: not indexed yet if it just started, hence the tolerated failure.
             if sid == nil, let current = p?["current_session"]?.stringValue {
