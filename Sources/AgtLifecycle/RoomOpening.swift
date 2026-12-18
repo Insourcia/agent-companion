@@ -15,7 +15,8 @@ extension Lifecycle {
     /// `cwd`: folder where the host opens, from which it loads its instructions (CLAUDE.md, skills, settings). With no
     /// choice, that of the first participant whose folder still exists.
     public func draftRoom(_ ids: [String], colleagues: [RoomRemote.Colleague] = [], subject: String, maxRounds: Int,
-                          maxUSD: Double? = Rooms.defaultBudget, cwd chosen: String? = nil) throws -> (room: Room, prompt: String) {
+                          maxUSD: Double? = Rooms.defaultBudget, cwd chosen: String? = nil,
+                          hostProfile: String? = nil) throws -> (room: Room, prompt: String, profiles: [String]) {
         if let b = maxUSD, !Rooms.budgetRange.contains(b) {
             throw AgtError.invalid(L(format: "budget: between $%@ and $%@", "\(Rooms.budgetRange.lowerBound)", "\(Rooms.budgetRange.upperBound)"))
         }
@@ -30,6 +31,14 @@ extension Lifecycle {
         guard ids.count + colleagues.count >= 2 else { throw AgtError.invalid(L("a room brings together at least two sessions")) }
         guard ids.count + colleagues.count <= Rooms.maxParticipants else { throw AgtError.invalid(L(format: "%@ sessions at most per room", "\(Rooms.maxParticipants)")) }
         _ = live.refreshNow()
+        // Claude Code messaging only links sessions of one account: the host runs under one profile (the one asked for,
+        // else the profile with the most open sessions), and the open sessions of other profiles answer through
+        // `agco ask`, like sleeping ones.
+        var openDirs: [String] = []
+        for id in ids { if let l = live.live(sessionID: id), l.entry.messagingSocketPath != nil { openDirs.append(l.configDir) } }
+        let profiles = openDirs.reduce(into: [String]()) { if !$0.contains($1) { $0.append($1) } }
+        let hostDir = hostProfile.flatMap { profiles.contains($0) ? $0 : nil }
+            ?? profiles.max { a, b in openDirs.filter { $0 == a }.count < openDirs.filter { $0 == b }.count }
         var parts: [Room.Participant] = []
         var liveDirs = Set<String>()
         var askDirs: [String] = []
@@ -42,7 +51,7 @@ extension Lifecycle {
             // its user: it answers through `agco ask` instead.
             let firstMode = Rooms.animatorMode(parts)
             if let l = live.live(sessionID: id), let socket = l.entry.messagingSocketPath,
-               firstMode == nil || mode == nil || mode == firstMode {
+               firstMode == nil || mode == nil || mode == firstMode, l.configDir == hostDir {
                 liveDirs.insert(l.configDir)
                 let name = l.entry.name ?? t?.title ?? String(id.prefix(8))
                 parts.append(.init(sessionID: id, name: name, address: "uds:\(socket)", cwd: l.entry.cwd, permissionMode: mode))
@@ -53,14 +62,12 @@ extension Lifecycle {
             }
         }
         parts += colleagues.map { Room.Participant.remote(bus: $0.bus, handle: $0.handle) }
-        guard liveDirs.count <= 1, let dir = liveDirs.first ?? askDirs.first else {
-            throw AgtError.refused(L("open sessions from different profiles: Claude Code messaging only links sessions of the same account"))
-        }
+        guard let dir = hostDir ?? liveDirs.first ?? askDirs.first else { throw AgtError.invalid(L("a room brings together at least one of your sessions")) }
         let cwd = try Rooms.animatorDirectory(chosen: chosen, participants: parts)
         let room = Room(id: UUID().uuidString.lowercased(), subject: subject, animatorSessionID: UUID().uuidString.lowercased(),
                         configDir: dir, cwd: cwd, participants: parts, maxRounds: maxRounds,
                         createdAt: Int64(Date().timeIntervalSince1970), maxUSD: maxUSD)
-        return (room, Rooms.prompt(subject: subject, participants: parts, maxRounds: maxRounds, maxUSD: maxUSD))
+        return (room, Rooms.prompt(subject: subject, participants: parts, maxRounds: maxRounds, maxUSD: maxUSD), profiles)
     }
 
     /// Stops a room: puts the host to sleep (the tab can be resumed, the thread stays) and records the stop. `reason`:
@@ -80,9 +87,9 @@ extension Lifecycle {
 
     /// Opens the room: records it, then starts the host in a new tab with the reviewed instructions.
     public func openRoom(_ ids: [String], colleagues: [RoomRemote.Colleague] = [], subject: String, maxRounds: Int,
-                         maxUSD: Double? = Rooms.defaultBudget, cwd: String? = nil, prompt: String?, ask: Bool = false,
+                         maxUSD: Double? = Rooms.defaultBudget, cwd: String? = nil, hostProfile: String? = nil, prompt: String?, ask: Bool = false,
                          localOK: Bool = false) throws -> RoomOpening {
-        let d = try draftRoom(ids, colleagues: colleagues, subject: subject, maxRounds: maxRounds, maxUSD: maxUSD, cwd: cwd)
+        let d = try draftRoom(ids, colleagues: colleagues, subject: subject, maxRounds: maxRounds, maxUSD: maxUSD, cwd: cwd, hostProfile: hostProfile)
         let text = prompt.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.flatMap { $0.isEmpty ? nil : $0 } ?? d.prompt
         let cmd = Rooms.launchCommand(d.room, promptFile: try Rooms.writePrompt(text, roomID: d.room.id))
         try db.write { try Rooms.save($0, d.room) }

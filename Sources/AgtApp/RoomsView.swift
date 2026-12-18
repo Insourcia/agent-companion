@@ -133,6 +133,9 @@ struct RoomSheet: View {
     @State private var busy = false
     /// Folder the host opens in; nil: the first participant's (the daemon's choice).
     @State private var animatorDir: String?
+    /// Profiles of the open participants when there are several (from `rooms.draft`), and the one the host runs under.
+    @State private var hostProfiles: [(dir: String, label: String)] = []
+    @State private var hostProfile: String?
 
     /// Participants' folders, without duplicates, in selection order.
     var sessionDirs: [String] {
@@ -203,6 +206,7 @@ struct RoomSheet: View {
                     .font(Typo.secondary).foregroundStyle(theme.muted).fixedSize(horizontal: false, vertical: true)
                 animatorDirPicker
             } else {
+                if hostProfiles.count > 1 { hostProfilePicker }
                 Text("Host's instructions: review them, you can edit them. A participant acts on what it is asked, within its permissions.")
                     .font(Typo.secondary).foregroundStyle(theme.muted).fixedSize(horizontal: false, vertical: true)
                 TextEditor(text: Binding(get: { prompt ?? "" }, set: { prompt = $0 }))
@@ -252,6 +256,20 @@ struct RoomSheet: View {
         }
     }
 
+    /// Claude Code messaging only links sessions of one account: the host's profile decides which open sessions it
+    /// talks to live; the others answer without being woken. Changing it prepares the instructions again.
+    var hostProfilePicker: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Picker("Host profile", selection: Binding(get: { hostProfile ?? hostProfiles.first?.dir ?? "" },
+                                                      set: { hostProfile = $0; draft() })) {
+                ForEach(hostProfiles, id: \.dir) { Text(verbatim: $0.label).tag($0.dir) }
+            }
+            .disabled(busy)
+            Text("Your sessions come from several profiles. The host writes live to the open sessions of its profile; the others answer without being woken, and nothing of the exchange shows in their tab. The host's cost goes to this profile's account.")
+                .font(Typo.secondary).foregroundStyle(theme.muted).fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
     func chooseAnimatorDir() {
         let panel = NSOpenPanel()
         panel.canChooseDirectories = true; panel.canChooseFiles = false; panel.allowsMultipleSelection = false
@@ -287,9 +305,18 @@ struct RoomSheet: View {
         Task {
             defer { busy = false }
             let params: [String: JSONValue] = ["ids": .array(ids), "subject": .string(subject), "rounds": roundsParam,
-                                               "max_usd": budgetParam, "colleagues": colleaguesParam, "cwd": cwdParam]
+                                               "max_usd": budgetParam, "colleagues": colleaguesParam, "cwd": cwdParam,
+                                               "host_profile": hostProfile.map { .string($0) } ?? .null]
             let r = await model.act("rooms.draft", params, onRefused: { error = $0 })
             if let p = r?["prompt"]?.stringValue { prompt = p }
+            if let r {
+                hostProfiles = (r["profiles"]?.arrayValue ?? []).compactMap { v in
+                    v["config_dir"]?.stringValue.map { (dir: $0, label: v["label"]?.stringValue ?? $0) }
+                }
+                if hostProfile == nil, let dir = r["room"]?["configDir"]?.stringValue ?? r["room"]?["config_dir"]?.stringValue {
+                    hostProfile = dir
+                }
+            }
         }
     }
 
@@ -299,7 +326,8 @@ struct RoomSheet: View {
             defer { busy = false }
             let r = await model.act("rooms.open", ["ids": .array(ids), "subject": .string(subject), "rounds": roundsParam,
                                                    "max_usd": budgetParam, "prompt": .string(prompt ?? ""), "ask": true,
-                                                   "colleagues": colleaguesParam, "cwd": cwdParam],
+                                                   "colleagues": colleaguesParam, "cwd": cwdParam,
+                                                   "host_profile": hostProfile.map { .string($0) } ?? .null],
                                     onRefused: { error = $0 })
             guard let r, let room = try? r["room"]?.decode(Room.self) else { return }
             AppModel.bringTerminalForward(r["terminal_bundle"]?.stringValue)

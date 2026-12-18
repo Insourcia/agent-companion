@@ -2293,7 +2293,6 @@
 "a room brings together at least two sessions" = "une salle réunit au moins deux sessions";
 "budget: between $%@ and $%@" = "budget : entre %@ et %@ $";
 "empty subject" = "sujet vide";
-"open sessions from different profiles: Claude Code messaging only links sessions of the same account" = "sessions ouvertes de profils différents : la messagerie de Claude Code ne relie que les sessions d'un même compte";
 "room “%@” stopped" = "salle « %@ » arrêtée";
 "rounds: between %@ and %@, or 0 for no limit" = "tours : entre %@ et %@, ou 0 pour ne pas limiter";
 
@@ -4278,3 +4277,5 @@
 "At this pace it would run out around %@, give or take %@ pts." = "À ce rythme, il serait épuisé vers %@, à %@ pts près.";
 "At this pace about %@ would be left, give or take %@ pts." = "À ce rythme, il resterait environ %@, à %@ pts près.";
 "%@ is waiting for your reply" = "%@ attend ta réponse";
+"Host profile" = "Profil de l'hôte";
+"Your sessions come from several profiles. The host writes live to the open sessions of its profile; the others answer without being woken, and nothing of the exchange shows in their tab. The host's cost goes to this profile's account." = "Tes sessions viennent de plusieurs profils. L'hôte écrit en direct aux sessions ouvertes de son profil. Les autres répondent sans être réveillées, et rien de l'échange n'apparaît dans leur onglet. Ce que coûte l'hôte est décompté sur le compte de ce profil.";

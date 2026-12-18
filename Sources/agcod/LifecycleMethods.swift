@@ -191,15 +191,22 @@ extension Services {
             try checkColleagues(cols)
             let r = try lifecycle.draftRoom(try ids(p).map { try d.resolveSession($0) }, colleagues: cols,
                                             subject: p?["subject"]?.stringValue ?? "", maxRounds: Int(p?["rounds"]?.intValue ?? 3),
-                                            maxUSD: budget(p), cwd: p?["cwd"]?.stringValue)
-            return ["room": try JSONValue.from(r.room), "prompt": .string(r.prompt)]
+                                            maxUSD: budget(p), cwd: p?["cwd"]?.stringValue, hostProfile: p?["host_profile"]?.stringValue)
+            // Profiles of the open participants, when there are several: the host runs under one of them.
+            let profiles = try d.db.read { try ProfileRow.fetchAll($0) }
+            return ["room": try JSONValue.from(r.room), "prompt": .string(r.prompt),
+                    "profiles": .array(r.profiles.count < 2 ? [] : r.profiles.map { dir in
+                        ["config_dir": .string(dir),
+                         "label": .string(profiles.first { $0.configDir == dir }?.displayLabel ?? (dir as NSString).lastPathComponent)]
+                    })]
         }
         s.register("rooms.open") { p in
             let cols = colleagues(p)
             try checkColleagues(cols)
             let r = try lifecycle.openRoom(try ids(p).map { try d.resolveSession($0) }, colleagues: cols,
                                            subject: p?["subject"]?.stringValue ?? "", maxRounds: Int(p?["rounds"]?.intValue ?? 3),
-                                           maxUSD: budget(p), cwd: p?["cwd"]?.stringValue, prompt: p?["prompt"]?.stringValue,
+                                           maxUSD: budget(p), cwd: p?["cwd"]?.stringValue,
+                                           hostProfile: p?["host_profile"]?.stringValue, prompt: p?["prompt"]?.stringValue,
                                            ask: p?["ask"]?.boolValue ?? false, localOK: p?["local_ok"]?.boolValue ?? false)
             var o = outcome(r.outcome); o["room"] = try JSONValue.from(r.room); o["command"] = .string(r.command)
             let failed = sendRoomInvitations(d, r.room)
