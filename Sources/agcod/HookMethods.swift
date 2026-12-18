@@ -136,6 +136,9 @@ extension Services {
     /// seconds. The directory is the hook's, failing that the one the daemon knows for the session.
     static func claimSpaceMessages(_ d: Daemon, session sid: String, cwd given: String?) {
         guard let svc = Services.bus else { return }
+        // A room's host only leads its room: a colleague's message it picked up held the room waiting for the user
+        // (2026-12-18, a login-code request from a teammate landed in the host of a pitch room).
+        guard (try? d.db.read({ try isRoomHost($0, sid) })) != true else { return }
         let configs = svc.activeConfigs().filter(\.isTeamChannel)
         guard !configs.isEmpty else { return }
         let cwd = given.flatMap { $0.isEmpty ? nil : $0 } ?? (try? sessionCwd(d, sid)) ?? nil
@@ -176,12 +179,17 @@ extension Services {
     /// The sessions that can take a new message now: `me` (the session asking, none when a message arrives), the idle
     /// sessions whose watch is running and whose process is alive, and the sessions tuned to a channel (asleep or busy,
     /// on their channel only). For each, its scopes, channels, title and folder (`BusElection.Rival`).
+    /// True if the session leads a room (`rooms.animator_session_id`): it takes no team-bus message.
+    static func isRoomHost(_ db: Database, _ sid: String) throws -> Bool {
+        try Bool.fetchOne(db, sql: "SELECT 1 FROM rooms WHERE animator_session_id=? LIMIT 1", arguments: [sid]) == true
+    }
+
     static func busRivals(_ db: Database, me: (session: String, cwd: String?)?, tuned: BusChannels,
                           now: Int64) throws -> [BusElection.Rival] {
         var who: [(session: String, cwd: String?)] = me.map { [$0] } ?? []
         for w in busWatchers.active(now: now) where w.session != me?.session {
             guard try Bool.fetchOne(db, sql: "SELECT 1 FROM live_processes WHERE session_id=? LIMIT 1",
-                                    arguments: [w.session]) == true else { continue }
+                                    arguments: [w.session]) == true, try !isRoomHost(db, w.session) else { continue }
             who.append(w)
         }
         // Sessions tuned to a channel and not watching: they keep their topic while asleep (process gone) or busy with a
