@@ -107,7 +107,7 @@ extension Services {
             parts.append(unreachable == 1 ? L("1 working session could not be asked: its hooks are not installed.")
                                           : L(format: "%lld working sessions could not be asked: their hooks are not installed.", Int64(unreachable)))
         }
-        parts.append(L(format: "Resets at %@.", hhmm(a.resetsAt)))
+        parts.append(L(format: "Resets at %@.", QuotaText.resetDate(Date(timeIntervalSince1970: Double(a.resetsAt) / 1000))))
         if let m = moveTarget(d, from: profileID, current: current, profiles: profiles, now: now) {
             parts.append(L(format: "%1$@ has %2$lld%% left.", m.label, Int64(m.headroom.rounded())))
         }
@@ -135,10 +135,16 @@ extension Services {
             AgtLog.shared.info("limit guard: \(sid.prefix(8)) ended its turn, no account with headroom")
             return
         }
+        // One offer per account and cycle: each session asked used to bring its own notification (three on
+        // 2026-12-18), while the app's banner already offers the move for every session.
+        guard limitGuard.firstTell("move|\(asked.profileID)|\(asked.alert.window)|\(asked.alert.resetsAt)") else {
+            AgtLog.shared.info("limit guard: \(sid.prefix(8)) ended its turn, move already offered for this account")
+            return
+        }
         AgtLog.shared.info("limit guard: \(sid.prefix(8)) ended its turn, offering a move to \(m.label)")
-        let head = L(format: "%@ stopped before the limit", title)
+        let head = L(format: "%@ finished its step before the limit", title)
         let body = L(format: "Its account resets at %1$@. %2$@ has %3$lld%% left: move the session there to carry on.",
-                     hhmm(asked.alert.resetsAt), m.label, Int64(m.headroom.rounded()))
+                     QuotaText.resetDate(Date(timeIntervalSince1970: Double(asked.alert.resetsAt) / 1000)), m.label, Int64(m.headroom.rounded()))
         mirrorToPhone(.attention, title: head, body: body)
         guard d.server.hasSubscribers else { return }
         d.server.broadcast(AgtEvent(event: "notify", data: ["title": .string(head), "body": .string(body), "session": .string(sid),

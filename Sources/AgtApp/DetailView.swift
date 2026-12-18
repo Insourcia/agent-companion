@@ -455,6 +455,10 @@ struct MultiSelectionView: View {
                     .themedButton()
                     .disabled(!model.llmConfigured || model.isBusy("report", sessions.map(\.id)))
                     .help(model.llmConfigured ? "Summary of the chosen sessions (multi-session report)" : "No provider set up")
+                // Also in the list's context menu, where it went unnoticed (2026-12-18).
+                Button("Open a room…") { model.proposeRoom(sessions) }
+                    .themedButton()
+                    .disabled(sessions.filter { $0.state.isLive || $0.state.isResumable }.count < 2)
                 Button("Find duplicates") { model.duplicatesScope = sessions.map(\.id); model.showDuplicates = true }
                     .themedButton().disabled(!model.llmConfigured)
                 if model.multiProfile {

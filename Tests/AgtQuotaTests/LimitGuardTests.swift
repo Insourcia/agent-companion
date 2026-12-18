@@ -32,11 +32,16 @@ struct LimitGuardTests {
 
     @Test func theRequestStatesTheFactsBeforeAskingAnything() {
         let a = LimitGuard.Alert(window: "five_hour", used: 91.6, resetsAt: now + 60 * minute, runsOutAt: nil)
-        let text = LimitGuard.request(a)
+        let text = LimitGuard.request(a, now: now)
         // Facts and their source first: an instruction with no reason reads as an injection to the model.
         #expect(text.hasPrefix("USAGE NOTICE from Agent Companion"))
         #expect(text.contains("92% of its 5-hour limit"))
-        #expect(text.contains("End the turn with a short handoff"))
+        // Meant for the agent and the turn in progress: not to be repeated to the user, nor carried into later turns.
+        #expect(text.contains("do not mention them or the limit in your replies"))
+        #expect(text.contains("It only concerns the turn in progress"))
+        #expect(!text.contains("runs out around"))
+        let soon = LimitGuard.Alert(window: "seven_day", used: 96, resetsAt: now + 10 * 60 * minute, runsOutAt: now + 5 * 60 * minute)
+        #expect(LimitGuard.request(soon, now: now).contains("At the current pace it runs out around"))
         #expect(LimitGuard.key(session: "s1", a) == "s1|five_hour|\(now + 60 * minute)")
     }
 }

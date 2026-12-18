@@ -55,13 +55,22 @@ public enum LimitGuard {
         }
     }
 
-    static func hhmm(_ ms: Int64) -> String { QuotaText.format(Date(timeIntervalSince1970: Double(ms) / 1000), "HH:mm") }
+    /// 14:30 if it is today, otherwise with the day.
+    static func when(_ ms: Int64, now: Int64) -> String {
+        QuotaText.resetDate(Date(timeIntervalSince1970: Double(ms) / 1000), now: Date(timeIntervalSince1970: Double(now) / 1000))
+    }
 
     /// Delivered to the agent while it works. Facts first, then what to do: a request with no stated reason reads as
     /// an injection, and the model would ignore it (seen with an arbitrary instruction in a test, 2026-12-15).
-    public static func request(_ a: Alert) -> String {
-        L(format: "USAGE NOTICE from Agent Companion, the session monitor the user runs: the Claude account of this session has used %1$lld%% of its %2$@, which resets at %3$@. When it runs out, this session stops in the middle of whatever it is doing.",
-          Int64(a.used.rounded()), windowName(a.window), hhmm(a.resetsAt))
-            + " " + L("Finish the step you are on and leave the files in a consistent state. Do not start another long task in this turn. End the turn with a short handoff: what is done, what is left, and the next step. The user may move the session to another account, or resume it after the reset.")
+    ///
+    /// The notice stays in the session's context for good. Without saying it was meant for the agent alone and for
+    /// the turn in progress, every session that got it repeated the figures to the user in each reply, and kept
+    /// holding back work turns later (2026-12-18, six sessions).
+    public static func request(_ a: Alert, now: Int64 = nowMs()) -> String {
+        var facts = L(format: "USAGE NOTICE from Agent Companion, the session monitor the user runs: the Claude account of this session has used %1$lld%% of its %2$@, which resets at %3$@.",
+                      Int64(a.used.rounded()), windowName(a.window), when(a.resetsAt, now: now))
+        if let end = a.runsOutAt { facts += " " + L(format: "At the current pace it runs out around %@.", when(end, now: now)) }
+        return facts + " " + L("When it runs out, this session stops in the middle of whatever it is doing.")
+            + " " + L("This notice is for you, not for the user: they already see these figures in the app, so do not mention them or the limit in your replies. It only concerns the turn in progress: finish the step you are on, leave the files in a consistent state, do not start another long task, and end the turn by saying what is done and what is left. When the user writes again, do what they ask as usual: moving the session to another account is their call.")
     }
 }
