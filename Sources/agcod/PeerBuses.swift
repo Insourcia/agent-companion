@@ -252,6 +252,8 @@ final class PeerBuses: @unchecked Sendable {
             case TeamCardsShare.kind:
                 Services.peerCards?.receive(team: team, payload: payload, from: from)
                 return true
+            case AccountLoanPacket.kind:
+                return Services.peerAccountLoans?.receive(team: team, payload: payload, from: from) ?? true
             default:
                 AgtLog.shared.info("pair à pair : élément de type \(kind) inconnu de \(from.suffix(8)), ignoré")
                 return true
@@ -282,7 +284,7 @@ final class PeerBuses: @unchecked Sendable {
     /// Quota and card snapshots: their receipts and give-ups are not bus messages.
     private func isQuota(_ e: [String: Any]) -> Bool {
         guard let id = e["id"] as? String else { return false }
-        return id.hasPrefix(TeamQuotaShare.idPrefix) || id.hasPrefix(TeamCardsShare.idPrefix)
+        return id.hasPrefix(TeamQuotaShare.idPrefix) || id.hasPrefix(TeamCardsShare.idPrefix) || id.hasPrefix(AccountLoanPacket.idPrefix)
     }
 
     private func name(of peer: String, team: String) -> String? {
@@ -319,6 +321,7 @@ final class PeerBuses: @unchecked Sendable {
                 AgtLog.shared.info("pair à pair : registre de \(team) mis à jour depuis \(from.suffix(8)) (\(outcome.choice))")
             }
             if outcome.removedMe {
+                Services.peerAccountLoans?.purge(team: team)
                 notify(L(format: "You are no longer in the %@ team", teamName), L("An admin removed this Mac from the team's registry."))
             }
             for c in outcome.conflicts { notify(L(format: "Team %@: registry conflict", teamName), c) }

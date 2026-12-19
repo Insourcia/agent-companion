@@ -200,9 +200,10 @@ struct Fixture {
         #expect(svc.setting("dest.notion.database_id")?.stringValue == "abc123")
     }
 
-    /// The three keychain services follow `AgtIdentity.keychainFamilies` (gap 98).
+    /// The keychain services follow `AgtIdentity.keychainFamilies` (gap 98, plus borrowed account tokens).
     @Test func keychainServicesAreTheMigratedFamilies() {
-        #expect([Space.keychainService, KeyStore.defaultService, DestinationService.keychainService]
+        #expect([Space.keychainService, KeyStore.defaultService, DestinationService.keychainService,
+                 AgtIdentity.keychainService("account-loans")]
             == AgtIdentity.keychainFamilies.map { AgtIdentity.keychainService($0) })
         #expect(Space.keychainService == "app.agentcompanion.espace")
     }

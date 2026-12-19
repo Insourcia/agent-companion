@@ -17,8 +17,9 @@ public enum ShellHook {
     public static let begin = "# >>> Agent Companion : choix du profil Claude >>>"
     public static let end = "# <<< Agent Companion : choix du profil Claude <<<"
     /// Behaviour of the block. 1: pinned profile, headroom, `--resume`, with no version line. 2: `--account`,
-    /// `--continue`, folder rules, the limit warning. 3: `CLAUDE_CLIENT_PRESENCE_FILE`.
-    public static let version = 3
+    /// `--continue`, folder rules, the limit warning. 3: `CLAUDE_CLIENT_PRESENCE_FILE`. 4: borrowed OAuth tokens are
+    /// injected by `agco profiles launch`, never placed in the command line.
+    public static let version = 4
     static let versionLine = "# version "
     /// Exit code of `agco profiles pick --shell` meaning "already explained, start nothing" (unknown account).
     public static let refusedCode: Int32 = 4
@@ -83,9 +84,17 @@ public enum ShellHook {
               return 1
             fi
             if [ -n "$agco_dir" ]; then
-              CLAUDE_CONFIG_DIR="$agco_dir" command claude "$@"
+              if [ -x "$agco_bin" ]; then
+                "$agco_bin" profiles launch --config-dir "$agco_dir" -- "$@"
+              else
+                CLAUDE_CONFIG_DIR="$agco_dir" command claude "$@"
+              fi
               return
             fi
+          fi
+          if [ -n "${CLAUDE_CONFIG_DIR:-}" ] && [ -x "$agco_bin" ]; then
+            "$agco_bin" profiles launch --config-dir "$CLAUDE_CONFIG_DIR" -- "$@"
+            return
           fi
           command claude "$@"
         }

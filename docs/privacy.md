@@ -24,7 +24,7 @@ Everything stays on your Mac, in `~/Library/Application Support/AgentCompanion/`
 
 - the SQLite database: index of sessions and messages, titles and summaries, usage readings, accounts seen in each folder, and the processes left by closed sessions that it stopped (name, short command line, memory freed, kept 14 days), and when sessions were put to sleep and woken up (with the memory freed, kept 14 days, for the weekly recap)
 - the logs of the daemon and of the app
-- the keys for LLM providers, destinations and the team space, which are in the keychain, never in the database or in a file.
+- the keys for LLM providers, destinations and the team space, and OAuth tokens received as account loans, which are in the keychain, never in the database or in a file. Account-loan metadata contains the lender, recipient and profile names, never the token.
 
 Deleting that folder erases everything the app produced. Your Claude Code folders do not depend on it.
 
@@ -56,6 +56,7 @@ Usage readings go to Anthropic as soon as you follow a profile, the update check
 | Team bus | The NATS server declared in `~/.agent-bus` | The messages you send on the bus |
 | Team space | The server your team hosts | Your email address, the name and public keys of your Mac, then content that is end-to-end encrypted by the members' Macs: session cards, messages, the kit, sessions you send to a colleague, rooms. The server cannot read it. It sees who is in which team, who writes, when and how much |
 | Share my quotas (Team, peer to peer, off by default) | The Macs of the team's members, through the peer-to-peer node and its relay | For each Claude account read on this Mac: profile name, plan, percentage used of each window (5 hours, week, per model) and reset times. Never the account's email, sessions, projects or costs. Encrypted with the team key and signed by your Mac: the relay sees only its size. Turning it off sends a withdrawal |
+| Lend account access (Team, peer to peer, only on explicit request) | Only the selected Mac, through the peer-to-peer node and its relay | A Claude Code OAuth setup token and the profile's public account metadata. The token is encrypted for that one Mac with a single-use key, never with the team key, and is stored only in the recipient's Keychain. It lets the recipient use the subscription without a quota cap. Removing a local profile does not revoke it with Anthropic |
 | Session cards (Team) | The team space, or the declared bus | For each session in a team repository: repository, branch, title, a two-sentence redacted summary, changed files, ticket, state. Never the transcript |
 
 The statusline relay does not leave your Mac: Claude Code passes the limits to its statusline, which forwards them to the daemon over a local socket.

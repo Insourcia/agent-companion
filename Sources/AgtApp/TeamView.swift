@@ -18,6 +18,8 @@ struct TeamData {
     var loaded = false
     /// Peer-to-peer teams this Mac shares its quotas with (`peer.quotas`).
     var quotaShare: Set<String> = []
+    /// Account-loan metadata per peer-to-peer team. Never contains a token.
+    var accountLoans: [String: [AccountLoanRecord]] = [:]
 }
 
 /// What `peer.status` says about this Mac's node, on top of the shape of a space.
@@ -61,6 +63,7 @@ struct TeamView: View {
     @State private var busy = false
     @State private var message: String?
     @State private var tab: Tab = .members
+    @State private var lendingTeam: TeamRef?
 
     enum Tab: String, CaseIterable { case members = "membres", features = "fonctions", kit, security = "securite" }
 
@@ -88,6 +91,14 @@ struct TeamView: View {
             }
         }
         .onChange(of: model.pendingInvitationLink, initial: true) { _, l in if l != nil, demo == nil { addingTeam = true } }
+        .sheet(isPresented: Binding(get: { lendingTeam != nil }, set: { if !$0 { lendingTeam = nil } })) {
+            if let ref = lendingTeam {
+                AccountLoanSheet(team: ref.team, devices: data.status[ref.key]?.devices ?? [], profiles: model.profiles) {
+                    lendingTeam = nil
+                    load()
+                }
+            }
+        }
         .task(id: waitingJoin?.id) {
             // Pending join: reread often, the inviter's approval arrives on its own.
             guard demo == nil, waitingJoin != nil else { return }
@@ -309,8 +320,12 @@ struct TeamView: View {
                             .font(Typo.secondary).foregroundStyle(.secondary)
                     }
                 }
+                Button("Lend account access…") { lendingTeam = ref }
+                Text("Creates a Claude Code setup token for one colleague's Mac. They can use your subscription without a quota cap; revoking the token is what ends access.")
+                    .font(Typo.secondary).foregroundStyle(.secondary)
                 Self.peerSoon
             }
+            AccountLoanList(records: data.accountLoans[ref.team] ?? []) { load() }
         } else {
             spaceFeatures(ref)
         }
@@ -492,6 +507,9 @@ struct TeamView: View {
                         } catch { d.statusError[k] = "\(error)" }
                         if let r = try? await model.client.call("peer.team.invitations", ["team": .string(t.id)]) {
                             d.invitations[k] = (try? r["invitations"]?.decode([PendingInvitation].self)) ?? []
+                        }
+                        if let r = try? await model.client.call("peer.account-loans", ["team": .string(t.id)]) {
+                            d.accountLoans[t.id] = (try? r["loans"]?.decode([AccountLoanRecord].self)) ?? []
                         }
                     }
                 }

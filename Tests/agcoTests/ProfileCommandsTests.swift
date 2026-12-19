@@ -26,6 +26,13 @@ import Testing
         #expect(old.quiet && old.resume == "abc" && old.cwd == nil)
     }
 
+    @Test func launchKeepsClaudeArgumentsWithoutExposingAToken() throws {
+        let c = try parse(["profiles", "launch", "--config-dir", "/u/.claude-loan", "--", "--resume", "session id", "", "--verbose"],
+                          as: ProfilesLaunchCommand.self)
+        #expect(c.configDir == "/u/.claude-loan")
+        #expect(c.arguments == ["--resume", "session id", "", "--verbose"])
+    }
+
     @Test func ruleCommands() throws {
         _ = try parse(["profiles", "rules"], as: ProfilesRulesCommand.self)
         let add = try parse(["profiles", "rule", "add", "~/Work", "work"], as: ProfilesRuleAddCommand.self)

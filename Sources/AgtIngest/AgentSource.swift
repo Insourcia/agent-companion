@@ -133,7 +133,7 @@ public struct ClaudeCodeSource: AgentSource {
     public func resumeCommand(sessionID: String, configDir: String, cwd: String?) -> String {
         var cmd = ""
         if let cwd { cmd += "cd \(shellQuote(cwd)) && " }
-        cmd += "CLAUDE_CONFIG_DIR=\(shellQuote(configDir)) claude --resume \(sessionID)"
+        cmd += ProfileLaunch.command(configDir: configDir, arguments: ["--resume", sessionID])
         return cmd
     }
 }

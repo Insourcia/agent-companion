@@ -439,8 +439,10 @@ public enum Queries {
         let tools = try Int.fetchOne(db, sql: "SELECT count(*) FROM tool_calls t JOIN messages m ON m.uuid=t.message_uuid WHERE m.session_id=? AND m.subagent_id IS NULL", arguments: [id]) ?? 0
         let sleep = try Row.fetchOne(db, sql: "SELECT resume_command, note FROM sleep_states WHERE session_id=?", arguments: [id])
         let target = try resumeProfile(db, sessionID: id)
+        // Regenerate legacy commands: a borrowed token belongs in the Keychain and is injected by the launcher, never by
+        // an old command stored in `sleep_states`.
         var resume: String? = sleep?["resume_command"]
-        if resume == nil, s.state.isResumable, let t = target {
+        if s.state.isResumable, let t = target {
             resume = resumeCommand(sessionID: id, configDir: t.configDir, cwd: s.cwd ?? s.project)
         }
         return SessionDetail(summary: s, copies: copies, subagents: subs, texts: texts, openPoints: points, files: files,
@@ -451,8 +453,9 @@ public enum Queries {
     /// Resume command of a session, without loading its whole detail: the one from falling asleep, otherwise that of
     /// `resumeProfile` (same rule as `detail`).
     public static func resumeCommand(_ db: Database, summary s: SessionSummary) throws -> String? {
-        if let r = try String.fetchOne(db, sql: "SELECT resume_command FROM sleep_states WHERE session_id=?", arguments: [s.id]) { return r }
-        guard s.state.isResumable, let t = try resumeProfile(db, sessionID: s.id) else { return nil }
+        guard s.state.isResumable, let t = try resumeProfile(db, sessionID: s.id) else {
+            return try String.fetchOne(db, sql: "SELECT resume_command FROM sleep_states WHERE session_id=?", arguments: [s.id])
+        }
         return resumeCommand(sessionID: s.id, configDir: t.configDir, cwd: s.cwd ?? s.project)
     }
 
@@ -480,7 +483,7 @@ public enum Queries {
     public static func resumeCommand(sessionID: String, configDir: String, cwd: String?) -> String {
         var cmd = ""
         if let cwd { cmd += "cd \(shellQuoted(cwd)) && " }
-        return cmd + "CLAUDE_CONFIG_DIR=\(shellQuoted(configDir)) claude --resume \(shellQuoted(sessionID))"
+        return cmd + ProfileLaunch.command(configDir: configDir, arguments: ["--resume", sessionID])
     }
 
     // MARK: Recherche

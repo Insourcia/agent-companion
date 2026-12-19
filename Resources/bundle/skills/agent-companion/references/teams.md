@@ -40,6 +40,12 @@ The link expires; the date shows under the invitation.
 
 - “Members” lists the colleagues and their Macs. Another Mac of the same person is added with its own link.
 - “Share my quotas”: colleagues see what is left on this Mac's accounts (references/quotas.md).
+- “Lend account access…”: creates an OAuth setup token for one colleague's Mac. They can use the subscription from
+  their own sessions, with no quota cap. The token goes only to that Mac, encrypted for its device key, and is stored in
+  its Keychain. Received loans appear under “Account loans”. Sessions started by the app or by the installed `claude`
+  shell function get the token from the Keychain; calling the real Claude binary directly bypasses this injection.
+  Removing a borrowed profile deletes its local token and moves its folder to the Trash; it does not revoke the token
+  with Anthropic.
 - “Relays”: in peer to peer, when two Macs cannot reach each other directly, a relay address (one per line). Every
   member then needs the same relay.
 - “Leave this team” removes it from this Mac.

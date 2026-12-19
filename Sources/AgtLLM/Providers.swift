@@ -197,7 +197,7 @@ struct ClaudeCLIProvider: LLMProvider {
         p.currentDirectoryURL = config.runsDir
         p.arguments = ["-p", "--output-format", "json", "--model", link.model, "--no-session-persistence",
                        "--strict-mcp-config", "--setting-sources", "", "--system-prompt", req.system, "--tools", ""]
-        p.environment = Self.cleanEnvironment(configDir: profile.configDir)
+        p.environment = ProfileLaunch.environment(configDir: profile.configDir)
         let out = Pipe(), err = Pipe(), input = Pipe()
         p.standardOutput = out; p.standardError = err; p.standardInput = input
         try p.run()

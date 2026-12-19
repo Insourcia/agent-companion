@@ -46,7 +46,7 @@ public enum ClaudeCLI {
         p.executableURL = URL(fileURLWithPath: bin)
         p.arguments = args
         p.currentDirectoryURL = URL(fileURLWithPath: cwd)
-        p.environment = cleanEnvironment(configDir: configDir)
+        p.environment = ProfileLaunch.environment(configDir: configDir)
         let out = Pipe(), err = Pipe(), inp = Pipe()
         p.standardOutput = out; p.standardError = err
         p.standardInput = input == nil ? FileHandle.nullDevice : inp

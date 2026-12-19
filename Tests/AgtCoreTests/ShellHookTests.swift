@@ -16,6 +16,13 @@ import Testing
         try executable("agco", """
             #!/bin/sh
             for a in "$@"; do printf '[%s]' "$a" >> "$AGCO_LOG"; done; echo >> "$AGCO_LOG"
+            if [ "$1" = profiles ] && [ "$2" = launch ]; then
+              dir=$4; shift 4
+              [ "$1" != "--" ] || shift
+              CLAUDE_CONFIG_DIR=$dir; export CLAUDE_CONFIG_DIR
+              command claude "$@"
+              exit
+            fi
             case "$*" in
               *--account=nope*) printf '\\nclaude: unknown account “nope”. Profiles: perso, work\\n'; exit 4 ;;
               *--account=work*) echo /p/.claude-work ;;
@@ -72,15 +79,18 @@ import Testing
                           "dir=/p/.claude-auto <a  b> <*> <$HOME> <line1", "line2>",
                           "dir=/p/.claude-auto <--> <--account> <work>"], "\(shell)")
         #expect(r.agco.first == "[profiles][pick][--shell][--account=work]", "\(shell)")
-        #expect(r.agco[1] == "[profiles][pick][--shell][--account=work]", "an explicit account outranks the resumed session")
-        #expect(r.agco.last?.hasPrefix("[profiles][pick][--shell][--cwd=") == true, "after --, --account belongs to Claude Code")
+        #expect(r.agco.filter { $0.contains("[pick]") }[1] == "[profiles][pick][--shell][--account=work]",
+                "an explicit account outranks the resumed session")
+        #expect(r.agco.filter { $0.contains("[pick]") }.last?.hasPrefix("[profiles][pick][--shell][--cwd=") == true,
+                "after --, --account belongs to Claude Code")
+        #expect(r.agco.contains { $0.hasPrefix("[profiles][launch]") }, "the launcher injects a borrowed token without printing it")
         #expect(r.err.isEmpty, "\(r.err)")
     }
 
     @Test(arguments: shells) func resumeAndContinueReachPick(shell: String) throws {
         let r = try run(shell, "claude -r s1 --verbose\nclaude --resume=s2\nclaude --resume --model x\nclaude -c -p hi\nclaude --continue\nclaude -p hello")
         let cwd = "[--cwd=\(normalizeCwd(home))]"  // the shell starts with the physical path
-        #expect(r.agco == ["[profiles][pick][--shell]\(cwd)[--resume=s1]", "[profiles][pick][--shell]\(cwd)[--resume=s2]",
+        #expect(r.agco.filter { $0.contains("[pick]") } == ["[profiles][pick][--shell]\(cwd)[--resume=s1]", "[profiles][pick][--shell]\(cwd)[--resume=s2]",
                            "[profiles][pick][--shell]\(cwd)", "[profiles][pick][--shell]\(cwd)[--continue]",
                            "[profiles][pick][--shell]\(cwd)[--continue]", "[profiles][pick][--shell]\(cwd)"], "\(shell)")
         #expect(r.out == ["dir=/p/.claude-auto <-r> <s1> <--verbose>", "dir=/p/.claude-auto <--resume=s2>",
@@ -102,7 +112,7 @@ import Testing
         try FileManager.default.createDirectory(atPath: home + "/ruled", withIntermediateDirectories: true)
         let r = try run(shell, "CLAUDE_CONFIG_DIR=/mine claude a b\nCLAUDE_CONFIG_DIR=/mine claude --account work a\ncd ruled && claude x")
         #expect(r.out == ["dir=/mine <a> <b>", "dir=/p/.claude-work <a>", "dir=/p/.claude-rule <x>"], "\(shell)")
-        #expect(r.agco.count == 2, "CLAUDE_CONFIG_DIR alone does not ask the app")
+        #expect(r.agco.filter { $0.contains("[pick]") }.count == 2, "CLAUDE_CONFIG_DIR alone does not ask the app")
         #expect(r.err == "claude: work has reached its 5-hour limit.\n", "the warning goes to stderr, once")
     }
 

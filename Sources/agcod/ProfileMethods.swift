@@ -63,7 +63,7 @@ extension Services {
             d.server.notifyChanged(["profiles"])
             helpSkillQueue.async { syncHelpSkill(d) }
             // First launch of Claude Code in this folder: it offers the sign-in itself.
-            let command = "CLAUDE_CONFIG_DIR=\(shellQuoted(dir)) claude"
+            let command = ProfileLaunch.command(configDir: dir, arguments: [])
             var o: [String: JSONValue] = ["profile_id": .int(id), "config_dir": .string(dir), "label": .string(label),
                                           "login_command": .string(command), "shared": shared]
             if p?["open"]?.boolValue ?? true {

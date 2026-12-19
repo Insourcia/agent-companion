@@ -292,17 +292,13 @@ public final class Lifecycle: @unchecked Sendable {
         return .timedOut
     }
 
-    /// Resumes a session that is not running in a new tab: the command recorded when it was put to sleep, otherwise
-    /// the default one (`configDir`: profile forced).
+    /// Resumes a session that is not running in a new tab. The command is regenerated from the target profile so every
+    /// launch uses the Keychain-aware launcher (`configDir`: profile forced).
     func resumeInNewTab(_ id: String, configDir: String?, ask: Bool, localOK: Bool) throws -> OpenResult {
         let t = try target(id, configDir: configDir)
         let sleep = try db.read { db in try Row.fetchOne(db, sql: "SELECT resume_command, cwd FROM sleep_states WHERE session_id=?", arguments: [id]) }
-        let cmd: String
-        if configDir != nil {
-            cmd = Queries.resumeCommand(sessionID: id, configDir: t.configDir, cwd: sleep?["cwd"] ?? t.cwd)
-        } else {
-            cmd = sleep?["resume_command"] ?? t.resumeCommand
-        }
+        // Always regenerate the command: older sleeping commands do not know about Keychain-backed borrowed tokens.
+        let cmd = Queries.resumeCommand(sessionID: id, configDir: t.configDir, cwd: sleep?["cwd"] ?? t.cwd)
         try checkResumable(t)
         guard opening.begin(id) else {
             throw AgtError.refused(L("this session is already being opened: it is on its way to a tab"))

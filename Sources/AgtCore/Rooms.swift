@@ -226,7 +226,7 @@ public enum Rooms {
         if let mode = animatorMode(r.participants) { allow += " --permission-mode \(shellQuoted(mode))" }
         // `--allowedTools` takes several values: placed right before the instructions, it would swallow them as a tool.
         // "--": reviewed instructions may start with a dash.
-        return "cd \(shellQuoted(r.cwd)) && CLAUDE_CONFIG_DIR=\(shellQuoted(r.configDir)) claude\(allow) --session-id \(r.animatorSessionID) -n \(shellQuoted(r.animatorName)) -- \"$(cat \(shellQuoted(promptFile)))\""
+        return "cd \(shellQuoted(r.cwd)) && \(ProfileLaunch.prefix(configDir: r.configDir))\(allow) --session-id \(r.animatorSessionID) -n \(shellQuoted(r.animatorName)) -- \"$(cat \(shellQuoted(promptFile)))\""
     }
 
     public static func save(_ db: Database, _ r: Room) throws {

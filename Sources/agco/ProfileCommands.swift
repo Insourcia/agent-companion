@@ -9,7 +9,7 @@ struct ProfilesCommand: ParsableCommand {
     static let configuration = CommandConfiguration(commandName: "profiles",
         abstract: L("Claude Code profiles: one per account, shared configuration, choice of the profile for new sessions."),
         subcommands: [ProfilesListCommand.self, ProfilesAddCommand.self, ProfilesShareCommand.self, ProfilesPickCommand.self, ProfilesPinCommand.self,
-                      ProfilesRulesCommand.self, ProfilesRuleCommand.self],
+                      ProfilesRulesCommand.self, ProfilesRuleCommand.self, ProfilesLaunchCommand.self],
         defaultSubcommand: ProfilesListCommand.self)
 }
 
@@ -260,6 +260,18 @@ struct ProfilesRuleRemoveCommand: ParsableCommand {
     func run() throws {
         _ = daemonCall("profiles.rule_remove", ["folder": .string(absoluteFolder(folder))])
         print(L(format: "folder rule removed: %@", AccountSwitch.shorten(absoluteFolder(folder))))
+    }
+}
+
+/// Internal launcher used by generated commands and the shell function. The borrowed token is read from the Keychain here,
+/// never placed in the command line. Without a borrowed token this is an ordinary Claude Code launch.
+struct ProfilesLaunchCommand: ParsableCommand {
+    static let configuration = CommandConfiguration(commandName: "launch", abstract: L("Start Claude Code in a profile, with its borrowed OAuth token when present."))
+    @Option(name: .customLong("config-dir"), help: ArgumentHelp(L("Claude Code profile folder."))) var configDir: String
+    @Argument(parsing: .remaining, help: ArgumentHelp(L("Arguments passed to Claude Code."))) var arguments: [String] = []
+
+    func run() throws {
+        ProfileLaunchExecutor.exec(configDir: (configDir as NSString).expandingTildeInPath, arguments: arguments)
     }
 }
 

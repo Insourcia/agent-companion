@@ -19,6 +19,7 @@ extension Services {
     nonisolated(unsafe) static var peerBuses: PeerBuses?
     nonisolated(unsafe) static var peerQuotas: PeerQuotas?
     nonisolated(unsafe) static var peerCards: PeerCards?
+    nonisolated(unsafe) static var peerAccountLoans: PeerAccountLoans?
     static let peerIdentityKey = "peer.identity"
     static let peerRelaysKey = "peer.relays"
     /// Reads and writes of `equipes.json`, one at a time.
@@ -35,7 +36,9 @@ extension Services {
         n.onReady = { [weak arrivals] in arrivals?.nodeReady() }
         let quotas = PeerQuotas(d, node: n, store: store, buses: buses)
         let cards = PeerCards(d, node: n, store: store, buses: buses)
+        let accountLoans = PeerAccountLoans(d, node: n, store: store, buses: buses)
         node = n; peerStore = store; peerArrivals = arrivals; peerBuses = buses; peerQuotas = quotas; peerCards = cards
+        peerAccountLoans = accountLoans
         arrivals.start()
         buses.start()
         bus?.refresh()
@@ -43,6 +46,7 @@ extension Services {
         if !store.load().isEmpty { n.ensureRunning() }
         registerPeerMethods(d)
         quotas.register()
+        accountLoans.register()
     }
 
     static func peerIdentity(_ d: Daemon) -> PeerIdentity? { d.setting(peerIdentityKey, as: PeerIdentity.self) }
@@ -301,6 +305,7 @@ static func leavePeerTeam(_ store: PeerStore, _ teamID: String) throws -> JSONVa
             if inv.state == .open { _ = try? node?.call("cancel", ["nameplate": inv.id], timeout: 5) }
         }
         peerArrivals?.admit()
+        peerAccountLoans?.purge(team: teamID)
         if store.load().isEmpty { node?.stop() }
         return ["left": .string(teamID)]
     }

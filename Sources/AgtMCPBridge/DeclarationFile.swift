@@ -136,7 +136,7 @@ public enum MCPDeclarationFile {
                                  binary: String? = ClaudeCLI.binary()) -> (ok: Bool, output: String) {
         let p = (label: label, configDir: configDir, file: file)
         guard let bin = binary else { return (false, L(format: "%@: claude binary not found", p.label)) }
-        var env = ClaudeCLI.cleanEnvironment(configDir: p.configDir)
+        var env = ProfileLaunch.environment(configDir: p.configDir)
         // Default profile: `.claude.json` next to `~/.claude`, without CLAUDE_CONFIG_DIR.
         if p.file.deletingLastPathComponent().path != URL(fileURLWithPath: (p.configDir as NSString).expandingTildeInPath).path {
             env["CLAUDE_CONFIG_DIR"] = nil

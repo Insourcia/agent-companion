@@ -306,7 +306,12 @@ public final class QuotaService: @unchecked Sendable {
     public var onChange: ([String]) -> Void = { _ in }
     public var interval: TimeInterval = 300
     /// Tests only: replaces the token read and the network call.
-    public var tokenReader: (String) -> ClaudeKeychain.Lookup = { ClaudeKeychain.lookup(configDir: $0) }
+    public var tokenReader: (String) -> ClaudeKeychain.Lookup = { dir in
+        if let token = AccountLoanSecrets().token(configDir: dir) {
+            return .found(ClaudeKeychain.Token(access: token, expiresAt: nil))
+        }
+        return ClaudeKeychain.lookup(configDir: dir)
+    }
     public var fetcher: (String) -> Result<[QuotaWindow], UsageEndpoint.Failure> = { UsageEndpoint.fetch(token: $0) }
     /// Quota alert (post-v1): a threshold crossed, once per window and per threshold.
     public var onAlert: (QuotaAlert) -> Void = { _ in }

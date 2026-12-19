@@ -5,10 +5,10 @@ public enum AgtIdentity {
     public static let bundleID = "app.agentcompanion"
     public static let daemonLabel = "\(bundleID).daemon"
     public static let daemonPlistName = "\(daemonLabel).plist"
-    public static let version = "0.5.51"
+    public static let version = "0.5.52"
 
     /// Keychain services: one per family of secrets, prefixed with the app identifier.
-    public static let keychainFamilies = ["espace", "llm", "destinations"]
+    public static let keychainFamilies = ["espace", "llm", "destinations", "account-loans"]
     public static func keychainService(_ family: String, prefix: String = bundleID) -> String { "\(prefix).\(family)" }
 
     /// `.app` bundle that contains this executable (`…/Agent Companion.app/Contents/Helpers/agcod`), its build

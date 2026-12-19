@@ -249,7 +249,7 @@ public struct KitInstaller: Sendable {
 
     func claude(_ profile: String, _ args: [String], timeout: TimeInterval = 120) -> (ok: Bool, out: String) {
         guard let exe = tools.claude else { return (false, L("claude command not found")) }
-        let (st, out) = tools.run(exe, args + ["--json"], ["CLAUDE_CONFIG_DIR": profile], timeout)
+        let (st, out) = tools.run(exe, args + ["--json"], ProfileLaunch.environment(configDir: profile), timeout)
         // One JSON line per result; "outcome" says whether the operation succeeded.
         let last = out.split(separator: "\n").last { $0.hasPrefix("{") }.map(String.init) ?? ""
         let outcome = (try? JSONDecoder().decode(JSONValue.self, from: Data(last.utf8)))?["outcome"]?.stringValue

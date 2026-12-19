@@ -4284,3 +4284,56 @@
 "At the current pace it runs out around %@." = "Au rythme actuel, elle sera épuisée vers %@.";
 "When it runs out, this session stops in the middle of whatever it is doing." = "Quand elle sera épuisée, cette session s'arrêtera au milieu de ce qu'elle fait.";
 "This notice is for you, not for the user: they already see these figures in the app, so do not mention them or the limit in your replies. It only concerns the turn in progress: finish the step you are on, leave the files in a consistent state, do not start another long task, and end the turn by saying what is done and what is left. When the user writes again, do what they ask as usual: moving the session to another account is their call." = "Cet avis s'adresse à toi, pas à l'utilisateur : il voit déjà ces chiffres dans l'app, alors n'en parle pas, ni de la limite, dans tes réponses. Il ne concerne que le tour en cours : termine l'étape en cours, laisse les fichiers dans un état cohérent, ne lance pas d'autre tâche longue, et termine le tour en disant ce qui est fait et ce qui reste. Quand l'utilisateur écrit à nouveau, fais ce qu'il demande comme d'habitude : déplacer la session vers un autre compte, c'est à lui de le décider.";
+
+/* AgtApp/AccountLoanViews.swift */
+"Remove this borrowed profile and its local token?" = "Supprimer ce profil prêté et son token local ?";
+"Remove profile and token" = "Supprimer le profil et le token";
+"The profile folder moves to the Trash. This does not revoke the OAuth token with Anthropic." = "Le dossier du profil est déplacé dans la Corbeille. Cela ne révoque pas le token OAuth auprès d'Anthropic.";
+"only the recipient can remove their local token" = "seul le destinataire peut supprimer son token local";
+"Recipient and account" = "Destinataire et compte";
+"Recipient's Mac" = "Mac du destinataire";
+"Claude account to lend" = "Compte Claude à prêter";
+"What the loan allows" = "Ce que permet le prêt";
+"The recipient will use your Claude subscription from their Mac, with their own sessions and tools. No quota limit can be enforced: they can use everything left on this account. Revoke the token with Anthropic to end their access; removing a local profile does not revoke it." = "Le destinataire utilisera ton abonnement Claude depuis son Mac, avec ses propres sessions et outils. Aucune limite de quota ne peut être imposée : il peut utiliser tout ce qui reste sur ce compte. Révoque le token auprès d'Anthropic pour mettre fin à son accès ; supprimer un profil local ne le révoque pas.";
+"Continue to open Claude Code's official setup-token flow. You approve the connection yourself in the browser. The token goes only to the selected Mac, encrypted end to end, and is stored in its Keychain." = "Continue pour ouvrir le parcours officiel setup-token de Claude Code. Tu valides toi-même la connexion dans le navigateur. Le token part uniquement vers le Mac choisi, chiffré de bout en bout, et est conservé dans son Trousseau.";
+"Lend account access" = "Prêter l'accès au compte";
+"Create setup token…" = "Créer un setup token…";
+"Waiting for Claude Code…" = "Attente de Claude Code…";
+"Account loans" = "Prêts de comptes";
+"%@ lent you %@" = "%@ t'a prêté %@";
+"You lent %@ to %@" = "Tu as prêté %@ à %@";
+"Removing a borrowed profile deletes its local token and moves its folder to the Trash. It does not revoke the token with Anthropic. Cancelling an outgoing item only works if it has not been delivered yet." = "Supprimer un profil prêté efface son token local et déplace son dossier dans la Corbeille. Cela ne révoque pas le token auprès d'Anthropic. Annuler un élément sortant ne fonctionne que s'il n'a pas encore été remis.";
+
+/* AgtApp/TeamView.swift */
+"Lend account access…" = "Prêter l'accès à mon compte…";
+"Creates a Claude Code setup token for one colleague's Mac. They can use your subscription without a quota cap; revoking the token is what ends access." = "Crée un setup token Claude Code pour le Mac d'un collègue. Il pourra utiliser ton abonnement sans plafond de quota ; seule la révocation du token met fin à cet accès.";
+
+/* AgtCore/AccountLoan.swift */
+"invalid account loan" = "prêt de compte invalide";
+"unreadable account loan" = "prêt de compte illisible";
+"invalid account-loan recipient" = "destinataire du prêt de compte invalide";
+"account-loan recipient is not an active Mac" = "le destinataire du prêt de compte n'est pas un Mac actif";
+"this account loan is not meant for this Mac alone" = "ce prêt de compte n'est pas destiné à ce Mac seul";
+"account loan redirected to another recipient" = "prêt de compte redirigé vers un autre destinataire";
+"account lender is no longer a member" = "le prêteur du compte n'est plus membre";
+
+/* agco/ProfileCommands.swift */
+"Start Claude Code in a profile, with its borrowed OAuth token when present." = "Démarre Claude Code dans un profil, avec son token OAuth prêté s'il y en a un.";
+"Claude Code profile folder." = "Dossier du profil Claude Code.";
+"Arguments passed to Claude Code." = "Arguments transmis à Claude Code.";
+
+/* agcod/PeerAccountLoans.swift */
+"%@ lent you their Claude account" = "%@ t'a prêté son compte Claude";
+"The profile “%@” is ready. Their token is in this Mac's Keychain." = "Le profil « %@ » est prêt. Son token est dans le Trousseau de ce Mac.";
+"the loan profile folder %@ already exists and is not a Claude profile" = "le dossier de profil prêté %@ existe déjà et n'est pas un profil Claude";
+"%@'s %@ (loan)" = "%@ · %@ (prêt)";
+"account loan not found" = "prêt de compte introuvable";
+"stop the sessions on this borrowed profile before removing it" = "arrête les sessions sur ce profil prêté avant de le supprimer";
+"claude setup-token did not finish; nothing was sent" = "claude setup-token ne s'est pas terminé ; rien n'a été envoyé";
+"Claude Code returned no setup token; nothing was sent" = "Claude Code n'a renvoyé aucun setup token ; rien n'a été envoyé";
+"Claude Code profile not found" = "Profil Claude Code introuvable";
+"choose another member's active Mac" = "choisis le Mac actif d'un autre membre";
+"this profile's Claude account is not identified yet; open it once, then retry" = "le compte Claude de ce profil n'est pas encore identifié ; ouvre-le une fois puis réessaie";
+"a borrowed account cannot be lent again" = "un compte emprunté ne peut pas être prêté à nouveau";
+"the account loan could not be sent; no token was kept by Agent Companion" = "le prêt de compte n'a pas pu être envoyé ; Agent Companion n'a conservé aucun token";
+"account loan came from a different Mac than its signer" = "le prêt de compte vient d'un autre Mac que celui qui l'a signé";

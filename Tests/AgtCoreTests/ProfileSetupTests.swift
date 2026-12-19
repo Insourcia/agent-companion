@@ -89,7 +89,17 @@ import Testing
         // The real function, with a fake agco and a fake claude: the chosen profile ends up in CLAUDE_CONFIG_DIR.
         let bin = home + "/bin"
         try FileManager.default.createDirectory(atPath: bin, withIntermediateDirectories: true)
-        try "#!/bin/sh\necho /p/.claude-2\n".write(toFile: bin + "/agco", atomically: true, encoding: .utf8)
+        try """
+        #!/bin/sh
+        if [ "$1" = profiles ] && [ "$2" = launch ]; then
+          dir=$4; shift 4
+          [ "$1" != "--" ] || shift
+          CLAUDE_CONFIG_DIR=$dir; export CLAUDE_CONFIG_DIR
+          command claude "$@"
+          exit
+        fi
+        echo /p/.claude-2
+        """.write(toFile: bin + "/agco", atomically: true, encoding: .utf8)
         try "#!/bin/sh\necho \"dir=$CLAUDE_CONFIG_DIR args=$*\"\n".write(toFile: bin + "/claude", atomically: true, encoding: .utf8)
         for f in ["agco", "claude"] { try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: bin + "/" + f) }
         let script = ShellHook.block(agco: bin + "/agco") + "\nclaude --resume x\nCLAUDE_CONFIG_DIR=/mien claude\n"
