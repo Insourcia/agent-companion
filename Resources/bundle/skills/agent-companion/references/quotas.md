@@ -17,6 +17,7 @@ extends the hour-by-hour rhythm of the last 14 days to the reset. Its error is a
 time left (measured on 14 past weeks), so a projection within that margin of 100% is "Tight" (orange) rather than
 "Lasts" (green) or "Runs out" (red). The daemon records one projection an hour; once three weeks are over for a
 profile, the margin comes from that profile's own measured error. The 5 h window keeps a plain verdict. The badge
+also gives what is left at the reset at this pace, with the margin when it is "Tight" ("Tight · ~0% left ± 13 pts"). Its
 tooltip gives the margin and the gap to a steady pace ("+3 pts ahead", "−5 pts behind"). The menu bar dot is grey
 when the reading is more than an hour old. Readings are kept 120 days.
 

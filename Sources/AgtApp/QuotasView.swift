@@ -541,23 +541,52 @@ struct LimitPanel: View {
 
 /// "+10 pts d'avance" / "−18 pts de retard": what remains minus the steady pace.
 /// Verdict of one limit, the same as the card's headline: red with the time it runs out when it empties before
-/// its reset at this pace, green otherwise. The pace gap stays in the tooltip.
+/// its reset at this pace, orange when it is tight, green otherwise. A limit that lasts or is tight also gives the
+/// figure behind the verdict: what is left at the reset, and the projection's margin when it is tight.
+/// `stacked` puts the figure under the verdict, for the narrow cards of the menu bar popover.
 struct LimitBadge: View {
     @Environment(\.theme) private var theme
     let forecast: QuotaForecast
+    var stacked = false
+
+    private var verdict: String {
+        switch forecast.outlook {
+        case .runsOut: forecast.remaining <= 0 ? L("Reached") : L(format: "Runs out %@", QuotaText.runOut(forecast))
+        case .tight: L("Tight")
+        case .lasts: L("Lasts until reset")
+        }
+    }
+
+    /// What is left at the reset at this pace; nil when the limit runs out before.
+    private var figure: String? {
+        let left = QuotaText.percent(forecast.projectedRemaining.rounded())
+        switch forecast.outlook {
+        case .runsOut: return nil
+        case .tight: return L(format: "~%@ left ± %@ pts", left, QuotaText.number(forecast.uncertainty.rounded()))
+        case .lasts: return L(format: "~%@ left", left)
+        }
+    }
 
     var body: some View {
         let outlook = forecast.outlook
         let tone = outlook == .runsOut ? theme.bad : outlook == .tight ? theme.warn : theme.ok
-        Text(outlook == .runsOut ? (forecast.remaining <= 0 ? L("Reached") : L(format: "Runs out %@", QuotaText.runOut(forecast)))
-             : outlook == .tight ? L("Tight") : L("Lasts until reset"))
-            .font(.system(size: 12, weight: .semibold)).monospacedDigit()
-            .foregroundStyle(tone)
-            .padding(.horizontal, 8).padding(.vertical, 4)
-            .background(tone.opacity(0.14), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
-            .fixedSize()
-            .help(L(format: "At the current pace, give or take %@ pts. Compared with a steady pace: %@.",
-                    QuotaText.number(forecast.uncertainty.rounded()), QuotaText.pace(forecast.paceDelta)))
+        Group {
+            if stacked {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(verdict)
+                    if let figure { Text(figure).font(.system(size: 11, weight: .regular)) }
+                }
+            } else {
+                Text(figure.map { "\(verdict) · \($0)" } ?? verdict)
+            }
+        }
+        .font(.system(size: 12, weight: .semibold)).monospacedDigit()
+        .foregroundStyle(tone)
+        .padding(.horizontal, 8).padding(.vertical, 4)
+        .background(tone.opacity(0.14), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+        .fixedSize()
+        .help(L(format: "At the current pace, give or take %@ pts. Compared with a steady pace: %@.",
+                QuotaText.number(forecast.uncertainty.rounded()), QuotaText.pace(forecast.paceDelta)))
     }
 }
 
