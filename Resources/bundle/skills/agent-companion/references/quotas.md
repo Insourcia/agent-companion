@@ -16,9 +16,9 @@ The badge next to a window, the card headline and the menu bar dot give the same
 extends the hour-by-hour rhythm of the last 14 days to the reset. Its error is about 6 to 10 points depending on the
 time left (measured on 14 past weeks), so a projection within that margin of 100% is "Tight" (orange) rather than
 "Lasts" (green) or "Runs out" (red). The daemon records one projection an hour; once three weeks are over for a
-profile, the margin comes from that profile's own measured error. The 5 h window keeps a plain verdict. The badge
-also gives what is left at the reset at this pace, with the margin when it is "Tight" ("Tight · ~0% left ± 13 pts"). Its
-tooltip gives the margin and the gap to a steady pace ("+3 pts ahead", "−5 pts behind"). The menu bar dot is grey
+profile, the margin comes from that profile's own measured error. The 5 h window keeps a plain verdict. The badge says it
+in one phrase coloured like the verdict: "~15% left at reset" (green), "Might run out Fri 10:19" or "Just enough: ~5% at
+reset" (orange), "Runs out Fri 10:19" (red). Its tooltip gives the margin and the gap to a steady pace ("+3 pts ahead", "−5 pts behind"). The menu bar dot is grey
 when the reading is more than an hour old. Readings are kept 120 days.
 
 The chart in the “Quotas” view projects the curve to the reset from the rhythm of past days. The dollar amounts are

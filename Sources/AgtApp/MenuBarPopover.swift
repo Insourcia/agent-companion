@@ -365,7 +365,7 @@ private struct PopoverLimit: View {
                 Text("left").font(.system(size: 11)).foregroundStyle(theme.muted)
             }
             .lineLimit(1).minimumScaleFactor(0.7)
-            if let forecast { LimitBadge(forecast: forecast, stacked: true) }
+            if let forecast { LimitBadge(forecast: forecast) }
         }
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)
