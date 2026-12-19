@@ -189,14 +189,19 @@ public final class ITerm: @unchecked Sendable {
     /// List of the terminal's tabs (no prompt shown): empty if the terminal is closed or permission
     /// denied; nil if it could not be read (permission unknown, script failed or too slow), so that
     /// the caller keeps the previous list rather than losing the tabs.
-    public func sessionsIfAllowed() -> [Tab]? {
+    public func sessionsIfAllowed() -> [Tab]? { readTabs()?.tabs }
+
+    /// Same read, plus whether the list can be trusted to be complete: true when the script ran or the terminal is
+    /// not running (it has no tab), false when the permission is missing (the empty list says nothing about tabs).
+    public func readTabs() -> (tabs: [Tab], complete: Bool)? {
         switch permission(ask: false) {
         case .granted:
             // Background read: short timeout, so that a user action does not wait long for it on the queue.
             guard let out = try? run(kind.listSessions(), timeout: 5) else { return nil }
-            return Scripts.parseSessions(out)
+            return (Scripts.parseSessions(out), true)
         case .unknown: return nil
-        default: return []
+        case .notRunning: return ([], true)
+        default: return ([], false)
         }
     }
 

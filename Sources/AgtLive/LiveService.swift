@@ -21,6 +21,12 @@ public final class LiveService: @unchecked Sendable {
     /// Tab reread with no change in the sessions' terminals: the list only serves to name the tab
     /// of a session (view, bring to front), and each read queries the terminal through Apple Events.
     static let tabsMaxAgeMs: Int64 = 30_000
+    /// Delay before the confirming read when a session just lost its tab (see `TabWatch`).
+    static let tabsRecheckMs: Int64 = 5_000
+    /// Sessions whose tab was closed while their process runs on; guarded by `lock`.
+    var tabWatch = TabWatch()
+    /// Every session found by the last scan, tab-closed ones included: what `tabWatch` reasons about.
+    var scanned: [(key: String, tty: String?)] = []
     public var iterm: ITerm?
     /// macOS Terminal, read in addition to iTerm: a session can run in either.
     public var terminal: ITerm?
@@ -96,6 +102,8 @@ public final class LiveService: @unchecked Sendable {
         return a == 0 ? nil : a
     }
 
+    static func processKey(_ s: LiveSession) -> String { "\(s.entry.pid):\(s.startSec)" }
+
     /// Rereads the tabs when the sessions' terminals have changed, or after 30 s; never two reads at once.
     func scheduleTabsIfNeeded(ttyKey: String, now: Int64) {
         lock.lock()
@@ -105,9 +113,12 @@ public final class LiveService: @unchecked Sendable {
         guard due else { return }
         tabsQueue.async { [self] in
             var read: [TerminalKind: [ITerm.Tab]] = [:]
+            var complete: [TerminalKind: Set<String>] = [:]
             for driver in [iterm, terminal].compactMap({ $0 }) {
                 // nil: terminal unreadable for now, its previous list stays.
-                guard var part = driver.sessionsIfAllowed() else { continue }
+                guard let r = driver.readTabs() else { continue }
+                var part = r.tabs
+                if r.complete { complete[driver.kind] = Set(part.compactMap(\.tty)) }
                 // Stable window number (rank of the AppleScript id, per terminal), like the CLI.
                 let windowIDs = Array(Set(part.map(\.window))).sorted()
                 for i in part.indices { part[i].window = (windowIDs.firstIndex(of: part[i].window) ?? 0) + 1 }
@@ -118,11 +129,16 @@ public final class LiveService: @unchecked Sendable {
             for (k, v) in read { tabsByKind[k] = v }
             currentTabs = TerminalKind.allCases.flatMap { tabsByKind[$0] ?? [] }
             let changed = currentTabs != before
+            let closedBefore = tabWatch.closed
+            let pending = tabWatch.update(sessions: scanned, reads: complete)
+            let closedChanged = tabWatch.closed != closedBefore
             tabsInFlight = false
             tabsReadAt = nowMs()
+            // A session just lost its tab: read again soon to confirm, instead of after the usual 30 s.
+            if pending { tabsReadAt -= Self.tabsMaxAgeMs - Self.tabsRecheckMs }
             lock.unlock()
             // Tabs named in `live_processes` follow on the next scan, right away if they changed.
-            if changed { refreshSoon() }
+            if changed || closedChanged { refreshSoon() }
         }
     }
 
@@ -193,6 +209,14 @@ public final class LiveService: @unchecked Sendable {
         Self.overlayHooks(&live, Dictionary(hookStates.map { ($0.sessionID, $0) }, uniquingKeysWith: { a, _ in a }))
         let now = nowMs()
         scheduleTabsIfNeeded(ttyKey: live.compactMap(\.tty).sorted().joined(separator: ","), now: now)
+        // A session whose tab was closed is not live for anyone: iTerm keeps its process for the undo-close timeout.
+        // Still counted in the Performance view, since it still holds its memory.
+        lock.lock()
+        scanned = live.map { (Self.processKey($0), $0.tty) }
+        let tabClosed = tabWatch.closed
+        lock.unlock()
+        let orphans = live.filter { tabClosed.contains(Self.processKey($0)) }
+        if !orphans.isEmpty { live.removeAll { tabClosed.contains(Self.processKey($0)) } }
         let tabs = self.tabs()
         let byTTY = Dictionary(tabs.compactMap { t in t.tty.map { ($0, t) } }, uniquingKeysWith: { a, _ in a })
         lock.lock()
@@ -270,7 +294,7 @@ public final class LiveService: @unchecked Sendable {
         if now - perf.lastAt >= PerfSampler.interval {
             let forks = Set((try? db.read { try String.fetchAll($0, sql: "SELECT fork_id FROM ask_forks") }) ?? [])
             // No event: the Performance view rereads its measurements on its own, without reloading the whole app.
-            perf.sample(live, skip: forks, db: db, now: now)
+            perf.sample(live + orphans, skip: forks, db: db, now: now)
         }
         if sig != lastSignature || !woke.isEmpty {
             lastSignature = sig
