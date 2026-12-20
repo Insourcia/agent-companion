@@ -107,6 +107,21 @@ extension Services {
             }
             return dir
         }
+        // A team message that needs no answer: the user clears the owed reply without typing in the tab.
+        s.register("hooks.dismiss_reply") { p in
+            guard let id = p?["session"]?.stringValue, !id.isEmpty else { throw AgtError.invalid(L("session expected")) }
+            let now = nowMs()
+            try d.db.write { db in
+                try db.execute(sql: """
+                    UPDATE session_hooks SET owed_from=NULL, owed_room=NULL, owed_at=NULL,
+                      waiting_for=CASE WHEN waiting_for LIKE ? THEN NULL ELSE waiting_for END,
+                      waiting_at=CASE WHEN waiting_for LIKE ? THEN NULL ELSE waiting_at END,
+                      updated_at=? WHERE session_id=?
+                    """, arguments: [Waiting.busReplyPattern, Waiting.busReplyPattern, now, id])
+            }
+            d.server.notifyChanged(["session_hooks"])
+            return .object(["ok": true])
+        }
         s.register("hooks.status") { _ in
             .array(toolProfiles(d).map { prof in
                 let missing = HookInstaller.missing(configDir: prof.configDir)

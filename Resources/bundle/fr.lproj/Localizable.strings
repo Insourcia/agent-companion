@@ -4247,6 +4247,7 @@
 "Prompt cache warm for %@: a reply before then reads %@ tokens from the cache instead of writing them again." = "Cache du prompt chaud encore %@ : une réponse d'ici là lit %@ tokens dans le cache au lieu de les réécrire.";
 "Prompt cache countdown" = "Décompte du cache du prompt";
 "prompt cache of %@ expires in %@" = "le cache du prompt de %@ expire dans %@";
+"Prompt cache about to expire" = "Cache du prompt sur le point d'expirer";
 
 /* Team cards over a peer-to-peer team */
 "cards of another Mac" = "cartes d'un autre Mac";
@@ -4337,3 +4338,5 @@
 "a borrowed account cannot be lent again" = "un compte emprunté ne peut pas être prêté à nouveau";
 "the account loan could not be sent; no token was kept by Agent Companion" = "le prêt de compte n'a pas pu être envoyé ; Agent Companion n'a conservé aucun token";
 "account loan came from a different Mac than its signer" = "le prêt de compte vient d'un autre Mac que celui qui l'a signé";
+"No reply needed" = "Pas de réponse à faire";
+"The message needs no answer: remove this session from the list" = "Le message n'appelle pas de réponse : retirer cette session de la liste";

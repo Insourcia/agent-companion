@@ -93,8 +93,9 @@ struct MenuBarLabel: View {
         // the thread is read, until a reply or "Close without replying" (`AppModel.busAwaiting`): a reminder that a
         // message is still to be dealt with.
         let awaiting = model.busAwaiting.count
-        // The last minutes of a waiting session's prompt cache: a flame and the time left, after the hand. Replying
-        // before it runs out reads the context from the cache instead of writing it all again.
+        // The last minutes of an open session's prompt cache, waiting for a reply or done with its turn: a flame and
+        // the time left, after the hand. A message before it runs out reads the context from the cache instead of
+        // writing it all again.
         let countdown = countdownStore.value
         if readings.isEmpty && waiting == 0 && awaiting == 0 && countdown == nil {
             Image(nsImage: Self.lantern).accessibilityLabel("Agent Companion")

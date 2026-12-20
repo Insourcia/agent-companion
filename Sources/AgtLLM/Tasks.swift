@@ -23,8 +23,13 @@ extension LLMEngine {
                        """, arguments: [id]),
                    let journal = try TaskContext.textValue(db, session: id, field: "journal") {
                     since = last["input_last_ts"]
-                    let points = try String.fetchAll(db, sql: "SELECT text FROM open_points WHERE session_id=? AND done=0 ORDER BY id", arguments: [id])
-                    prior = "\n\nJOURNAL PRÉCÉDENT\n\(journal)\n\nPOINTS OUVERTS PRÉCÉDENTS\n" + (points.isEmpty ? "(aucun)" : points.map { "- \($0)" }.joined(separator: "\n"))
+                    prior = "\n\nJOURNAL PRÉCÉDENT\n\(journal)"
+                }
+                // Unchecked items go with their id so the model can report the ones the transcript shows done.
+                if job.type == .journal {
+                    let rows = try Row.fetchAll(db, sql: "SELECT id, text FROM open_points WHERE session_id=? AND done=0 ORDER BY id", arguments: [id])
+                    let list = rows.map { r -> String in let pid: Int64 = r["id"]; let text: String = r["text"]; return "- [\(pid)] \(text)" }
+                    prior += "\n\nPOINTS OUVERTS PRÉCÉDENTS\n" + (list.isEmpty ? "(aucun)" : list.joined(separator: "\n"))
                 }
                 // Repeated retrospective (incremental mode of the session-retrospective skill): the previous one is authoritative
                 // for the period it covers, only the transcript after it is sent. `full` forces a full reread.
@@ -121,6 +126,12 @@ extension LLMEngine {
                 let tags = o["etiquettes"]?.stringArray ?? []
                 if !tags.isEmpty { try put("tags", tags.joined(separator: ", ")) }
                 // Only unchecked "machine" items are replaced; the user's items never move.
+                // Items the model reports done are checked, not dropped, so the list shows progress.
+                // Only ids that were sent and are still unchecked count; a hallucinated id does nothing.
+                for v in o["points_faits"]?.arrayValue ?? [] {
+                    guard let pid = v.intValue ?? v.stringValue.flatMap({ Int64($0.trimmingCharacters(in: CharacterSet(charactersIn: "[] #"))) }) else { continue }
+                    try db.execute(sql: "UPDATE open_points SET done=1, done_at=? WHERE id=? AND session_id=? AND done=0", arguments: [now, pid, id])
+                }
                 if let points = o["points_ouverts"]?.arrayValue {
                     try db.execute(sql: "DELETE FROM open_points WHERE session_id=? AND origin='machine' AND done=0", arguments: [id])
                     let kept = Set(try String.fetchAll(db, sql: "SELECT lower(text) FROM open_points WHERE session_id=?", arguments: [id]))

@@ -80,7 +80,7 @@ final class LLMSandbox {
         #expect(runs[1]["status"] as String == "ok")
         #expect(runs[1]["fallback_of"] as Int64? == runs[0]["id"] as Int64)
         #expect(runs[1]["provider"] as String == "claude-p")
-        #expect(runs[1]["prompt_version"] as String == "journal-1")
+        #expect(runs[1]["prompt_version"] as String == "journal-2")
         #expect(runs[1]["input_messages"] as Int? == 6)
         #expect(try s.text("title")?["generated_value"] as String? == "Migration du flamant")
         #expect(try s.points().count == 2)
@@ -102,6 +102,22 @@ final class LLMSandbox {
         sem.wait()
         #expect(ok)
         #expect(try s.pool.read { try Int.fetchOne($0, sql: "SELECT count(*) FROM analysis_results WHERE kind='retrospective'") } == 1)
+    }
+
+    @Test func journalChecksItemsItReportsDone() throws {
+        let s = try LLMSandbox()
+        s.providers[.openrouter] = FakeProvider { _ in LLMSandbox.journalJSON }
+        _ = try s.engine.run(LLMJob(type: .journal, sessions: [s.sid], trigger: "manual"))
+        let first = try s.points()
+        let doneID: Int64 = first[0]["id"]
+        let p = FakeProvider { _ in #"{"titre":"t","resume":"r","journal":"- j","points_faits":[\#(doneID), 99999],"points_ouverts":["pousser la branche"],"etiquettes":[]}"# }
+        s.providers[.openrouter] = p
+        _ = try s.engine.run(LLMJob(type: .journal, sessions: [s.sid], trigger: "manual"))
+        #expect(p.calls.first?.user.contains("[\(doneID)] écrire les tests") == true)
+        let after = try s.points()
+        #expect(after.map { $0["text"] as String } == ["écrire les tests", "pousser la branche"])
+        #expect(after[0]["done"] as Bool == true)
+        #expect(after[1]["done"] as Bool == false)
     }
 
     @Test func userLayerSurvivesRegeneration() throws {

@@ -460,6 +460,12 @@ struct WaitingStrip: View {
                     .buttonStyle(.plain)
                     .help("Show its overview")
                     if let ask { PermissionButtons(ask: ask) }
+                    if Waiting.isBusReply(s.waitingFor ?? "") {
+                        Button { model.dismissReply(s) } label: { ActionLabel(title: "No reply needed", symbol: "checkmark", compact: false) }
+                            .themedButton(primary: false)
+                            .help("The message needs no answer: remove this session from the list")
+                            .disabled(!model.daemonConnected)
+                    }
                     Button { model.open(s) } label: { ActionLabel(title: "Go to tab", symbol: "arrow.up.forward.app", compact: ask != nil) }
                         .themedButton(primary: ask == nil && s.id == sessions.first?.id)
                         .disabled(!model.daemonConnected)
@@ -494,6 +500,7 @@ struct SessionMenu: View {
         let l = list
         if l.count == 1, let s = l.first {
             if s.state.isLive { Button("Go to tab") { model.open(s) } }
+            if Waiting.isBusReply(s.waitingFor ?? "") { Button("No reply needed") { model.dismissReply(s) } }
             if s.state == .asleep { Button("Wake") { model.wake([s]) } }
             if s.state == .stopped { Button("Resume in a new tab") { model.open(s) } }
             if s.state.isLive { Button("Sleep") { model.sleep([s]) } }

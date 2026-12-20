@@ -49,4 +49,38 @@ public struct PromptCache: Equatable, Sendable {
         for id in sessionIDs { if let c = try load(db, sessionID: id) { out[id] = c } }
         return out
     }
+
+    /// The last stretch, when the menu bar counts down: 2 minutes of a 5-minute cache, 10 of a 1-hour one.
+    public var countdownWindow: TimeInterval { isLong ? 600 : 120 }
+    public func inCountdown(at now: Date) -> Bool { isWarm(at: now) && remaining(at: now) <= countdownWindow }
+}
+
+/// Which session's prompt cache the menu bar counts down, and when to look again.
+public enum PromptCacheWatch {
+    /// A message from the user would still read this session's cache: it is open and not working. That covers a
+    /// session waiting for a permission or an answer and one that has finished its turn, by far the most common
+    /// case. A working session refreshes its cache on its own at its next call.
+    public static func watched(_ s: SessionSummary) -> Bool { s.state.isLive && s.liveStatus != "busy" }
+
+    /// Among watched sessions whose cache is in its last stretch, the one that expires first.
+    public static func current(_ sessions: [SessionSummary], caches: [String: PromptCache], at now: Date) -> (session: SessionSummary, cache: PromptCache)? {
+        var best: (session: SessionSummary, cache: PromptCache)?
+        for s in sessions where watched(s) {
+            guard let c = caches[s.id], c.inCountdown(at: now) else { continue }
+            if best == nil || c.expiresAt < best!.cache.expiresAt { best = (s, c) }
+        }
+        return best
+    }
+
+    /// When to look again. While a countdown runs: when its shown second changes (m:ss rounded up), so the count
+    /// never skips a second. Otherwise: when the next watched cache enters its last stretch, a single wake-up for
+    /// the hour a 1-hour cache stays calm. Nil when no watched session has a warm cache.
+    public static func nextCheck(_ sessions: [SessionSummary], caches: [String: PromptCache], at now: Date) -> Date? {
+        if let (_, c) = current(sessions, caches: caches, at: now) {
+            let left = c.remaining(at: now)
+            return now.addingTimeInterval(left - (left.rounded(.up) - 1) + 0.01)
+        }
+        return sessions.lazy.filter(watched).compactMap { caches[$0.id] }.filter { $0.isWarm(at: now) }
+            .map { $0.expiresAt.addingTimeInterval(-$0.countdownWindow) }.min()
+    }
 }

@@ -7,13 +7,10 @@ import SwiftUI
 enum CacheUrgency: Equatable {
     case calm, soon, last, cold
 
-    /// The last stretch, when the menu bar starts counting down: 2 minutes of a 5-minute cache,
-    /// 10 minutes of a 1-hour one.
-    static func window(_ c: PromptCache) -> TimeInterval { c.isLong ? 600 : 120 }
-
+    /// `soon` is the last stretch, when the menu bar starts counting down (`PromptCache.countdownWindow`).
     init(_ c: PromptCache, at now: Date) {
         let left = c.remaining(at: now)
-        self = left <= 0 ? .cold : left <= 30 ? .last : left <= Self.window(c) ? .soon : .calm
+        self = left <= 0 ? .cold : left <= 30 ? .last : left <= c.countdownWindow ? .soon : .calm
     }
 
     /// m:ss, rounded up so the count ends on 0:01 rather than showing 0:00 on a cache still warm.
@@ -151,8 +148,9 @@ struct PromptCacheGroup: View {
     }
 }
 
-/// The waiting session whose cache expires first, while it is in its last stretch: what the menu bar counts
-/// down. `nil` the rest of the time, so the bar stays as it was.
+/// The open session whose cache expires first, waiting for the user or done with its turn, while that cache is in
+/// its last stretch (`PromptCacheWatch`): what the menu bar counts down. `nil` the rest of the time, so the bar
+/// stays as it was.
 struct CacheCountdown: Equatable {
     static let settingKey = "menubar.cacheCountdown"
     var sessionID: String

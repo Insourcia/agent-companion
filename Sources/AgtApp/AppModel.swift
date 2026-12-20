@@ -449,31 +449,32 @@ final class AppModel: ObservableObject {
             .sorted { ($0.statusSince ?? .max) < ($1.statusSince ?? .max) }
     }
 
-    /// Recomputes the menu bar countdown. A one-second timer runs only while a waiting session has a warm
-    /// cache; the published value changes only in the last stretch, so the bar is redrawn at most once a second
-    /// for a couple of minutes, and not at all otherwise.
+    /// Recomputes the menu bar countdown: every open session that is not working counts, not only those waiting
+    /// for a reply (`PromptCacheWatch`). The published value changes only in the last stretch, so the bar is
+    /// redrawn once a second for a few minutes and not at all otherwise.
     func updateCacheCountdown(now: Date = Date()) {
-        let warm = waitingSessions.compactMap { s in promptCaches[s.id].flatMap { $0.isWarm(at: now) ? (s, $0) : nil } }
         let on = UserDefaults.standard.object(forKey: CacheCountdown.settingKey) as? Bool ?? true
-        var next: CacheCountdown?
-        if on, let (s, c) = warm.min(by: { $0.1.expiresAt < $1.1.expiresAt }) {
-            let u = CacheUrgency(c, at: now)
-            if u == .soon || u == .last {
-                next = CacheCountdown(sessionID: s.id, title: s.title, seconds: Int(c.remaining(at: now).rounded(.up)), urgency: u)
-            }
-        }
+        let next = on ? PromptCacheWatch.current(sessions, caches: promptCaches, at: now).map { s, c in
+            CacheCountdown(sessionID: s.id, title: s.title, seconds: Int(c.remaining(at: now).rounded(.up)), urgency: CacheUrgency(c, at: now))
+        } : nil
         if next != cacheCountdown.value { cacheCountdown.value = next }
-        if warm.isEmpty {
-            cacheTimer?.invalidate(); cacheTimer = nil
-        } else if cacheTimer == nil {
-            let t = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
-                MainActor.assumeIsolated { self?.updateCacheCountdown() }
-            }
-            t.tolerance = 0.1
-            // `.common`: keeps counting while a menu is open.
-            RunLoop.main.add(t, forMode: .common)
-            cacheTimer = t
+        scheduleCacheCheck(at: on ? PromptCacheWatch.nextCheck(sessions, caches: promptCaches, at: now) : nil)
+    }
+
+    /// One timer for the countdown: a tick each second while it runs, otherwise a single wake-up when the next
+    /// cache enters its last stretch. A list reload in between recomputes everything and keeps the earlier timer.
+    private func scheduleCacheCheck(at date: Date?) {
+        guard let date else { cacheTimer?.invalidate(); cacheTimer = nil; return }
+        if let t = cacheTimer, t.isValid, t.fireDate <= date { return }
+        cacheTimer?.invalidate()
+        let t = Timer(fire: date, interval: 0, repeats: false) { [weak self] _ in
+            // Cleared first: the timer is still valid while its block runs, and would stop the next tick being set.
+            MainActor.assumeIsolated { self?.cacheTimer = nil; self?.updateCacheCountdown() }
         }
+        t.tolerance = 0.05
+        // `.common`: keeps counting while a menu is open.
+        RunLoop.main.add(t, forMode: .common)
+        cacheTimer = t
     }
 
     /// Session › Next Waiting Session (⇧⌘J): the oldest first, then the next one on each call, in a
@@ -646,6 +647,11 @@ final class AppModel: ObservableObject {
         whileBusy(u.sessions, .waking) { ids in
             for id in ids { await self.act("sessions.wake", ["id": .string(id), "ask": true]) }
         }
+    }
+
+    /// The team message that woke the session needs no answer: stop waiting for one.
+    func dismissReply(_ s: SessionSummary) {
+        Task { await act("hooks.dismiss_reply", ["session": .string(s.id)]) }
     }
 
     func setPinned(_ list: [SessionSummary], _ on: Bool) {

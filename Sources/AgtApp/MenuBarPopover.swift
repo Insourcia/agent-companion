@@ -42,6 +42,7 @@ struct MenuBarPopover: View {
                     }
                     // What awaits an action comes before quotas: a forgotten permission blocks a session.
                     if !waiting.isEmpty { waitingSection(waiting) }
+                    PopoverCacheRow(store: model.cacheCountdown)
                     if model.quotaCards.count > 1 {
                         PopoverProfileTabs(cards: model.quotaCards, selected: selected?.profileID) { selectedRaw = Int($0) }
                     }
@@ -371,6 +372,36 @@ private struct PopoverLimit: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(theme.bg.opacity(0.45), in: RoundedRectangle(cornerRadius: 10, style: .continuous))
         .accessibilityElement(children: .combine)
+    }
+}
+
+/// The session the menu bar flame counts down, so the window says which one it is and a click brings up its tab.
+/// Absent when that session is waiting for a reply: its row in the box above already carries the timer.
+private struct PopoverCacheRow: View {
+    @Environment(\.theme) private var theme
+    @EnvironmentObject var model: AppModel
+    @ObservedObject var store: CacheCountdownStore
+
+    var body: some View {
+        if let c = store.value, let s = model.session(c.sessionID), !s.isWaiting, let cache = model.promptCaches[s.id] {
+            Button { model.open(s) } label: {
+                HStack(spacing: 8) {
+                    SessionStateIcon(state: s.state, lastMessageAt: s.lastMessageAt, waitingFor: s.waitingFor, statusSince: s.statusSince)
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text(s.title).font(.system(size: 12.5, weight: .medium)).lineLimit(1).truncationMode(.tail)
+                        Text("Prompt cache about to expire").font(.system(size: 10.5)).foregroundStyle(theme.warn).lineLimit(1)
+                    }
+                    Spacer(minLength: 8)
+                    CacheTimer(cache: cache)
+                    Text(s.projectName).font(.system(size: 11)).foregroundStyle(theme.muted).lineLimit(1)
+                }
+            }
+            .buttonStyle(PopoverRowStyle())
+            .help("Go to tab")
+            .padding(6)
+            .background(theme.warn.opacity(theme.isDark ? 0.12 : 0.09), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(theme.warn.opacity(0.35)))
+        }
     }
 }
 

@@ -33,6 +33,8 @@ public enum Waiting {
     static let busReplyPrefix = "bus reply:"
     public static func busReply(from author: String) -> String { busReplyPrefix + author }
     public static func isBusReply(_ waitingFor: String) -> Bool { waitingFor.hasPrefix(busReplyPrefix) }
+    /// SQL LIKE pattern matching a bus-reply wait.
+    public static let busReplyPattern = busReplyPrefix + "%"
 
     public static func label(_ waitingFor: String) -> String {
         if isBusReply(waitingFor) { return L(format: "%@ is waiting for your reply", String(waitingFor.dropFirst(busReplyPrefix.count))) }
