@@ -55,7 +55,8 @@ enum MenuBarQuota {
     static func accessibility(_ rs: [Reading], waiting: Int = 0, awaiting: Int = 0, countdown: CacheCountdown? = nil) -> String {
         var parts: [String] = []
         if let c = countdown {
-            parts.append(L(format: "prompt cache of %@ expires in %@", c.title, CacheUrgency.clock(TimeInterval(c.seconds))))
+            let left = CacheUrgency.clock(TimeInterval(c.seconds))
+            parts.append(c.compaction ? L(format: "%@ is compacted in %@", c.title, left) : L(format: "prompt cache of %@ expires in %@", c.title, left))
         }
         if waiting == 1 { parts.append(L("1 session is waiting for your reply")) }
         if waiting > 1 { parts.append(L(format: "%lld sessions are waiting for your reply", waiting)) }

@@ -4248,6 +4248,12 @@
 "Prompt cache countdown" = "Décompte du cache du prompt";
 "prompt cache of %@ expires in %@" = "le cache du prompt de %@ expire dans %@";
 "Prompt cache about to expire" = "Cache du prompt sur le point d'expirer";
+"About to be compacted by Claude Code" = "Sur le point d'être compactée par Claude Code";
+"%@ is compacted in %@" = "%@ sera compactée dans %@";
+"Claude Code is compacting this conversation: the next message sends its summary." = "Claude Code compacte cette conversation : le prochain message envoie son résumé.";
+"Claude Code compacts this conversation in %@ if nothing is sent: a reply before then reads %@ tokens from the cache (%@ at API prices)." = "Claude Code compacte cette conversation dans %@ si rien n'est envoyé : une réponse d'ici là lit %@ tokens dans le cache (%@ au tarif API).";
+"Claude Code compacts this conversation in %@ if nothing is sent: a reply before then reads %@ tokens from the cache." = "Claude Code compacte cette conversation dans %@ si rien n'est envoyé : une réponse d'ici là lit %@ tokens dans le cache.";
+"Claude Code compacts the conversation 54 minutes after the last reply if nothing is sent." = "Claude Code compacte la conversation 54 minutes après la dernière réponse si rien n'est envoyé.";
 
 /* Team cards over a peer-to-peer team */
 "cards of another Mac" = "cartes d'un autre Mac";

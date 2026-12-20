@@ -389,7 +389,8 @@ private struct PopoverCacheRow: View {
                     SessionStateIcon(state: s.state, lastMessageAt: s.lastMessageAt, waitingFor: s.waitingFor, statusSince: s.statusSince)
                     VStack(alignment: .leading, spacing: 1) {
                         Text(s.title).font(.system(size: 12.5, weight: .medium)).lineLimit(1).truncationMode(.tail)
-                        Text("Prompt cache about to expire").font(.system(size: 10.5)).foregroundStyle(theme.warn).lineLimit(1)
+                        Text(c.compaction ? "About to be compacted by Claude Code" : "Prompt cache about to expire")
+                            .font(.system(size: 10.5)).foregroundStyle(theme.warn).lineLimit(1)
                     }
                     Spacer(minLength: 8)
                     CacheTimer(cache: cache)

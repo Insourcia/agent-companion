@@ -24,6 +24,15 @@ extension PromptCache {
     /// Tooltip and spoken text: what replying now saves.
     func explanation(at now: Date) -> String {
         let tokens = Format.tokens(contextTokens)
+        if endsInCompaction {
+            guard isWarm(at: now) else { return L("Claude Code is compacting this conversation: the next message sends its summary.") }
+            let left = CacheUrgency.clock(remaining(at: now))
+            if let warm = warmCost {
+                return L(format: "Claude Code compacts this conversation in %@ if nothing is sent: a reply before then reads %@ tokens from the cache (%@ at API prices).",
+                         left, tokens, Format.dollars(warm))
+            }
+            return L(format: "Claude Code compacts this conversation in %@ if nothing is sent: a reply before then reads %@ tokens from the cache.", left, tokens)
+        }
         guard isWarm(at: now) else {
             if let cold = coldCost {
                 return L(format: "Prompt cache expired: the next message writes %@ tokens again (%@ at API prices).", tokens, Format.dollars(cold))
@@ -103,7 +112,7 @@ struct PromptCacheGroup: View {
                     GeometryReader { g in
                         ZStack(alignment: .leading) {
                             Capsule().fill(theme.line)
-                            Capsule().fill(glyph(u)).frame(width: max(2, g.size.width * cache.remaining(at: now) / cache.ttl))
+                            Capsule().fill(glyph(u)).frame(width: max(2, g.size.width * cache.remaining(at: now) / cache.deadline.timeIntervalSince(cache.lastAt)))
                         }
                     }
                     .frame(height: 3)
@@ -112,6 +121,10 @@ struct PromptCacheGroup: View {
                 }
                 Text(cache.isLong ? "Kept 1 hour after each reply." : "Kept 5 minutes after each reply.")
                     .font(Typo.secondary).foregroundStyle(theme.muted)
+                if cache.endsInCompaction {
+                    Text("Claude Code compacts the conversation 54 minutes after the last reply if nothing is sent.")
+                        .font(Typo.secondary).foregroundStyle(theme.muted).fixedSize(horizontal: false, vertical: true)
+                }
                 row("Context", L(format: "%@ tokens", Format.tokens(cache.contextTokens)))
                 if let cost = cache.nextMessageCost(at: now) {
                     row(state.isLive ? "Next message" : state == .asleep ? "Waking it costs" : "Resuming it costs", Format.dollars(cost))
@@ -126,8 +139,8 @@ struct PromptCacheGroup: View {
     }
 
     private var coldSince: String {
-        Calendar.current.isDateInToday(cache.expiresAt) ? LimitBanner.time(cache.expiresAt)
-            : Format.date(Int64(cache.expiresAt.timeIntervalSince1970 * 1000))
+        Calendar.current.isDateInToday(cache.deadline) ? LimitBanner.time(cache.deadline)
+            : Format.date(Int64(cache.deadline.timeIntervalSince1970 * 1000))
     }
 
     private func glyph(_ u: CacheUrgency) -> Color {
@@ -148,15 +161,17 @@ struct PromptCacheGroup: View {
     }
 }
 
-/// The open session whose cache expires first, waiting for the user or done with its turn, while that cache is in
-/// its last stretch (`PromptCacheWatch`): what the menu bar counts down. `nil` the rest of the time, so the bar
-/// stays as it was.
+/// The open session whose cache stops serving first, waiting for the user or done with its turn, while that cache
+/// is in its last stretch (`PromptCacheWatch`): what the menu bar counts down. `nil` the rest of the time, so the
+/// bar stays as it was.
 struct CacheCountdown: Equatable {
     static let settingKey = "menubar.cacheCountdown"
     var sessionID: String
     var title: String
     var seconds: Int
     var urgency: CacheUrgency
+    /// The count ends on Claude Code compacting the conversation, not on the cache expiring.
+    var compaction = false
 }
 
 @MainActor

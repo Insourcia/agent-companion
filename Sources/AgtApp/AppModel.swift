@@ -450,12 +450,13 @@ final class AppModel: ObservableObject {
     }
 
     /// Recomputes the menu bar countdown: every open session that is not working counts, not only those waiting
-    /// for a reply (`PromptCacheWatch`). The published value changes only in the last stretch, so the bar is
-    /// redrawn once a second for a few minutes and not at all otherwise.
+    /// for a reply (`PromptCacheWatch`, the rule the session list follows too). The published value changes only in
+    /// the last stretch, so the bar is redrawn once a second for a few minutes and not at all otherwise.
     func updateCacheCountdown(now: Date = Date()) {
         let on = UserDefaults.standard.object(forKey: CacheCountdown.settingKey) as? Bool ?? true
         let next = on ? PromptCacheWatch.current(sessions, caches: promptCaches, at: now).map { s, c in
-            CacheCountdown(sessionID: s.id, title: s.title, seconds: Int(c.remaining(at: now).rounded(.up)), urgency: CacheUrgency(c, at: now))
+            CacheCountdown(sessionID: s.id, title: s.title, seconds: Int(c.remaining(at: now).rounded(.up)), urgency: CacheUrgency(c, at: now),
+                           compaction: c.endsInCompaction)
         } : nil
         if next != cacheCountdown.value { cacheCountdown.value = next }
         scheduleCacheCheck(at: on ? PromptCacheWatch.nextCheck(sessions, caches: promptCaches, at: now) : nil)

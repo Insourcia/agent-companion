@@ -227,9 +227,10 @@ struct SessionsList: View {
                     // Says it is working while nothing comes out: maybe stuck.
                     Text(StallDetector.short(since: since)).font(Typo.numbers.weight(.medium)).cellForeground(tone: .warn).lineLimit(1)
                         .help(L("Working, but nothing has come out and its processes are idle: it may be stuck.") + " " + StallDetector.label(since: since))
-                } else if !r.isSubagent, r.session.state.isLive, let c = model.promptCaches[r.session.id], c.isWarm(at: Date()) {
-                    // Every open session with a warm cache shows its countdown, not only those waiting for a reply:
-                    // a message before it runs out costs far less.
+                } else if !r.isSubagent, PromptCacheWatch.watched(r.session), let c = model.promptCaches[r.session.id], c.isWarm(at: Date()) {
+                    // Every open session a message would read the cache of shows its countdown, not only those waiting
+                    // for a reply: a message before it runs out costs far less. The same rule as the menu bar, so the
+                    // list never shows a session closer to its end than the one the bar counts down.
                     HStack(spacing: 6) {
                         Text(Format.ago(r.lastActivity)).font(Typo.numbers).cellForeground().lineLimit(1)
                         CacheTimer(cache: c)

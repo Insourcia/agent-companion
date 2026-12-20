@@ -38,8 +38,10 @@ Menu bar icon, from left to right:
 - an orange hand with a number: sessions waiting for the user (a permission or a question);
 - a flame and a time left (m:ss): the prompt cache of an open session that is not working, waiting for the user or
   done with its turn, is about to expire: the last 2 minutes of a 5-minute cache, the last 10 of a 1-hour one, red in
-  the last 30 seconds. A message before then reads the context from the cache instead of writing it all again.
-  Options › “Menu bar” › “Prompt cache countdown” turns it off;
+  the last 30 seconds. A message before then reads the context from the cache instead of writing it all again. For
+  an idle session above 200,000 tokens the count ends 6 minutes earlier, when Claude Code compacts the conversation
+  (`idleCompaction` setting); once compacted, no count is shown. The sessions list shows a countdown for the same
+  sessions. Options › “Menu bar” › “Prompt cache countdown” turns it off;
 - a blue bubble: at least one bus thread waits for the user's reply (see references/bus-threads.md);
 - one or two percentages, each after a dot: what is left of the week for a profile. Green dot: ahead of a steady
   pace until the reset; red: behind; grey: the reading is more than an hour old.
