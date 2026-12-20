@@ -673,6 +673,16 @@ public enum QuotaQueries {
         return (QuotaCurve.earlyReset(history, forecast: f), QuotaRhythm.measured(history, now: now))
     }
 
+    /// Profile with the most room to move sessions to: under 50 % over 5 h and 80 % over the week, on another account.
+    public static func switchTarget(_ current: [Current], from profileID: Int64, accounts: [Int64: String] = [:]) -> Current? {
+        func five(_ c: Current) -> Double? { c.windows.first { $0.window == "five_hour" }?.utilization }
+        func week(_ c: Current) -> Double { c.windows.first { $0.window == "seven_day" }?.utilization ?? 0 }
+        let mine = accounts[profileID]
+        return current.filter { $0.profileID != profileID && !$0.windows.isEmpty && (five($0) ?? 0) < 50 && week($0) < 80
+            && (mine == nil || accounts[$0.profileID] != mine) }
+            .min { max(five($0) ?? 0, week($0)) < max(five($1) ?? 0, week($1)) }
+    }
+
     /// Switch advice (taken from Agent Burn): one profile is saturating, another has headroom. Expressed as what remains.
     /// A profile without a 5 h window (Max and Ultra plans) has no session limit: it remains a candidate.
     /// A profile of the same account (`accounts`) is never a target: it shares the same quotas.
@@ -693,11 +703,7 @@ public enum QuotaQueries {
             let tight = f >= 80 ? L(format: "%@ over 5 h", left(f))
                 : w >= 90 ? L(format: "%@ over the week", left(w))
                 : L(format: "%@ over the week, empty around %@", left(w), QuotaText.format(empties!, "EEE HH:mm"))
-            let mine = accounts[c.profileID]
-            let others = current.filter { $0.profileID != c.profileID && !$0.windows.isEmpty && (five($0) ?? 0) < 50 && week($0) < 80
-                && (mine == nil || accounts[$0.profileID] != mine) }
-                .sorted { max(five($0) ?? 0, week($0)) < max(five($1) ?? 0, week($1)) }
-            if let o = others.first {
+            if let o = switchTarget(current, from: c.profileID, accounts: accounts) {
                 let room = five(o).map { L(format: "%@ over 5 h, ", left($0)) } ?? ""
                 out[c.profileID] = L(format: "%1$@ is down to %2$@, %3$@ still has %4$@%5$@ over the week: move sessions to %3$@.", name(c), tight, name(o), room, left(week(o)))
             } else {

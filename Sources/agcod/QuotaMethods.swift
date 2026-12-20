@@ -32,12 +32,12 @@ extension Services {
         startLimits(d)
     }
 
-    /// Alert title, one full sentence per window so the translation can place each piece.
+    /// Alert title: read in a banner that stays a few seconds, so the figure and the window only.
     static func alertTitle(_ label: String, left: Int, window w: String) -> String {
         switch w {
-        case "five_hour": L(format: "%@: only %lld%% left in the 5-hour window", label, left)
-        case "seven_day": L(format: "%@: only %lld%% left this week", label, left)
-        default: L(format: "%@: only %lld%% left of the weekly %@ limit", label, left, w.replacingOccurrences(of: "seven_day:", with: ""))
+        case "five_hour": L(format: "%@: %lld%% left (5 h)", label, left)
+        case "seven_day": L(format: "%@: %lld%% left this week", label, left)
+        default: L(format: "%@: %lld%% left of weekly %@", label, left, w.replacingOccurrences(of: "seven_day:", with: ""))
         }
     }
 
@@ -46,15 +46,14 @@ extension Services {
         let profiles = quotaProfiles(d)
         let label = profiles.first { $0.id == a.profileID }?.label ?? L(format: "profile %lld", a.profileID)
         let title = alertTitle(label, left: Int(max(0, 100 - a.utilization).rounded()), window: a.window)
-        let under = Int(100 - a.threshold)
-        var body = a.resetsAt.map { L(format: "Less than %lld%% left, resets %@.", under,
-                                      QuotaText.format(Date(timeIntervalSince1970: Double($0) / 1000), "EEE HH:mm")) }
-            ?? L(format: "Less than %lld%% left.", under)
-        let labels = Dictionary(uniqueKeysWithValues: profiles.map { ($0.id, $0.label) })
+        // Body: the action first, then the reset; the figures are already in the title.
         let accounts = Dictionary(uniqueKeysWithValues: profiles.compactMap { p in p.accountUUID.map { (p.id, $0) } })
-        if let cur = try? d.db.read({ try QuotaQueries.current($0) }), let advice = QuotaQueries.advice(cur, labels: labels, accounts: accounts)[a.profileID] {
-            body += " " + advice
-        }
+        let target = (try? d.db.read { try QuotaQueries.current($0) })
+            .flatMap { QuotaQueries.switchTarget($0, from: a.profileID, accounts: accounts) }
+            .flatMap { t in profiles.first { $0.id == t.profileID }?.label }
+        var parts = [target.map { L(format: "Move sessions to %@.", $0) } ?? L("No other account has room.")]
+        if let r = a.resetsAt { parts.append(L(format: "Resets %@.", QuotaText.format(Date(timeIntervalSince1970: Double(r) / 1000), "EEE HH:mm"))) }
+        let body = parts.joined(separator: " ")
         AgtLog.shared.info("alerte de quota : \(title)")
         postQuotaNotification(d, title: title, body: body, profile: a.profileID)
     }

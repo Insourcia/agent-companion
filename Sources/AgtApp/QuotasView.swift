@@ -547,7 +547,13 @@ struct LimitBadge: View {
     @Environment(\.theme) private var theme
     let forecast: QuotaForecast
 
+    /// The signed gap to a steady pace: stable, and comparable across limits and accounts.
     private var text: String {
+        forecast.remaining <= 0 ? L("Reached") : QuotaText.pace(forecast.paceDelta)
+    }
+
+    /// The run-out projection, noisier than the gap: kept for the tooltip and the card's headline.
+    private var outlookText: String {
         let f = forecast
         let atReset = QuotaText.percent(f.projectedRemaining.rounded())
         switch f.outlook {
@@ -567,8 +573,8 @@ struct LimitBadge: View {
             .padding(.horizontal, 8).padding(.vertical, 4)
             .background(tone.opacity(0.14), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
             .fixedSize()
-            .help(L(format: "At the current pace, give or take %@ pts. Compared with a steady pace: %@.",
-                    QuotaText.number(forecast.uncertainty.rounded()), QuotaText.pace(forecast.paceDelta)))
+            .help(L(format: "Gap to a steady pace until the reset. At the current pace: %@, give or take %@ pts.",
+                    outlookText, QuotaText.number(forecast.uncertainty.rounded())))
     }
 }
 

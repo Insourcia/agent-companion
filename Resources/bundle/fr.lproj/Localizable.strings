@@ -3619,14 +3619,14 @@
 "source and target are the same" = "source et cible identiques";
 
 /* agcod/QuotaMethods.swift */
-"%@: only %lld%% left in the 5-hour window" = "%@ : plus que %lld %% sur 5 h";
-"%@: only %lld%% left of the weekly %@ limit" = "%@ : plus que %lld %% sur la semaine %@";
-"%@: only %lld%% left this week" = "%@ : plus que %lld %% sur la semaine";
+"%@: %lld%% left (5 h)" = "%@ : %lld %% restants (5 h)";
+"%@: %lld%% left of weekly %@" = "%@ : %lld %% restants (semaine %@)";
+"%@: %lld%% left this week" = "%@ : %lld %% restants (semaine)";
 "Account %@ is available again (5-hour window)" = "Le compte %@ est de nouveau disponible (fenêtre 5 h)";
 "Account %@ is available again (weekly %@ window)" = "Le compte %@ est de nouveau disponible (fenêtre semaine %@)";
 "Account %@ is available again (weekly window)" = "Le compte %@ est de nouveau disponible (fenêtre semaine)";
-"Less than %lld%% left, resets %@." = "Moins de %lld %% restants, réinitialisation %@.";
-"Less than %lld%% left." = "Moins de %lld %% restants.";
+"Move sessions to %@." = "Passe tes sessions sur %@.";
+"No other account has room." = "Aucun autre compte n'a de marge.";
 "Limit reset at %@." = "Limite réinitialisée à %@.";
 "config_dir and payload expected" = "config_dir et payload attendus";
 "profile %lld" = "profil %lld";
@@ -4340,3 +4340,4 @@
 "account loan came from a different Mac than its signer" = "le prêt de compte vient d'un autre Mac que celui qui l'a signé";
 "No reply needed" = "Pas de réponse à faire";
 "The message needs no answer: remove this session from the list" = "Le message n'appelle pas de réponse : retirer cette session de la liste";
+"Gap to a steady pace until the reset. At the current pace: %@, give or take %@ pts." = "Écart avec un rythme régulier jusqu'à la remise à zéro. Au rythme actuel : %@, à %@ pts près.";
