@@ -25,6 +25,9 @@ public final class LiveService: @unchecked Sendable {
     static let tabsRecheckMs: Int64 = 5_000
     /// Sessions whose tab was closed while their process runs on; guarded by `lock`.
     var tabWatch = TabWatch()
+    /// When the terminal reported each session's tab closed (process key → ms): a tab read started before that
+    /// instant still lists the tab, and must not make the session live again.
+    var closedByTerminalAt: [String: Int64] = [:]
     /// Every session found by the last scan, tab-closed ones included: what `tabWatch` reasons about.
     var scanned: [(key: String, tty: String?)] = []
     public var iterm: ITerm?
@@ -80,6 +83,33 @@ public final class LiveService: @unchecked Sendable {
 
     public func refreshSoon() { queue.async { self.refresh() } }
 
+    /// iTerm2's layout changed (`ITermSessionEvents`): `present` holds the id (AppleScript `unique id`) of every
+    /// session still in a tab. A session whose tab left the layout is closed at once, even while iTerm2 keeps its
+    /// process for Undo Close. A session that appeared (new tab, Undo Close) gets the tabs read on the next scan,
+    /// rather than within 30 s, so a revived session is live again and a new tab gets its name.
+    public func terminalLayoutChanged(present: Set<String>) {
+        queue.async { [self] in
+            lock.lock()
+            let known = tabsByKind[.iterm] ?? []
+            let gone = known.filter { !present.contains($0.id) }
+            let appeared = !present.subtracting(known.map(\.id)).isEmpty
+            let goneTTYs = Set(gone.compactMap(\.tty))
+            let keys = scanned.filter { $0.tty.map(goneTTYs.contains) ?? false }.map(\.key)
+            if !keys.isEmpty {
+                tabWatch.markClosed(keys, kind: .iterm)
+                let now = nowMs()
+                for k in keys { closedByTerminalAt[k] = now }
+            }
+            if !gone.isEmpty {
+                tabsByKind[.iterm] = known.filter { present.contains($0.id) }
+                currentTabs.removeAll { $0.kind == .iterm && !present.contains($0.id) }
+            }
+            if appeared { tabsReadAt = 0 }
+            lock.unlock()
+            if !keys.isEmpty || appeared { refresh() }
+        }
+    }
+
     public func snapshot() -> [LiveSession] {
         lock.lock(); defer { lock.unlock() }
         return current
@@ -112,6 +142,7 @@ public final class LiveService: @unchecked Sendable {
         lock.unlock()
         guard due else { return }
         tabsQueue.async { [self] in
+            let readStartedAt = nowMs()
             var read: [TerminalKind: [ITerm.Tab]] = [:]
             var complete: [TerminalKind: Set<String>] = [:]
             for driver in [iterm, terminal].compactMap({ $0 }) {
@@ -130,7 +161,12 @@ public final class LiveService: @unchecked Sendable {
             currentTabs = TerminalKind.allCases.flatMap { tabsByKind[$0] ?? [] }
             let changed = currentTabs != before
             let closedBefore = tabWatch.closed
-            let pending = tabWatch.update(sessions: scanned, reads: complete)
+            var pending = tabWatch.update(sessions: scanned, reads: complete)
+            let alive = Set(scanned.map(\.key))
+            closedByTerminalAt = closedByTerminalAt.filter { alive.contains($0.key) }
+            // Closed after this read started: the read still saw the tab. Only a read started later can revive it.
+            let stale = closedByTerminalAt.filter { $0.value >= readStartedAt }.map(\.key)
+            if !stale.isEmpty { tabWatch.markClosed(stale, kind: .iterm); pending = false }
             let closedChanged = tabWatch.closed != closedBefore
             tabsInFlight = false
             tabsReadAt = nowMs()

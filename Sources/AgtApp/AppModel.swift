@@ -314,6 +314,10 @@ final class AppModel: ObservableObject {
             if e.tables?.contains("sessions") == true || e.tables?.contains("live_processes") == true { refreshIdleCandidates(throttled: true) }
         case "notify":
             Notifier.shared.post(e.data)
+        case "toolbelt.handoff":
+            // Action from the iTerm2 toolbelt panel that the daemon may not run itself: the app holds the permission.
+            for s in e.data?["scripts"]?.stringArray ?? [] { LocalScript.run(s) }
+            Self.bringTerminalForward(e.data?["terminal_bundle"]?.stringValue)
         case "task.progress":
             if e.data?["kind"]?.stringValue == "merge" { mergeStep = e.data?["step"]?.stringValue }
             else { reload() }

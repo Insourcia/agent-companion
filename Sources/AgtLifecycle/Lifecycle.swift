@@ -372,6 +372,9 @@ public final class Lifecycle: @unchecked Sendable {
 
     /// Forgets the sleeping state; a session that was asleep counts as woken up in the history.
     public func clearSleep(_ ids: [String]) {
+        let ttys = (try? db.read { db in
+            try ids.compactMap { try String.fetchOne(db, sql: "SELECT tty FROM sleep_states WHERE session_id=?", arguments: [$0]) }
+        }) ?? []
         _ = try? db.write { db in
             for id in ids {
                 try db.execute(sql: "DELETE FROM sleep_states WHERE session_id=?", arguments: [id])
@@ -379,6 +382,7 @@ public final class Lifecycle: @unchecked Sendable {
             }
         }
         for id in ids { legacy.removeSleeping(id) }
+        for tty in Set(ttys) { Self.clearProgramStatus(tty: tty) }
         onChange(["sleep_states"])
     }
 
@@ -679,6 +683,26 @@ public final class Lifecycle: @unchecked Sendable {
         let clean = title.replacingOccurrences(of: "\u{7}", with: "").replacingOccurrences(of: "\u{1b}", with: "")
         let hint = command.map { L(format: "To resume it here: %@", $0) } ?? L("Press Enter to resume it here.")
         let s = "\u{1b}]1;💤 \(clean)\u{7}\r\n💤 \(L(format: "Session asleep: %@", clean))\r\n   \(hint)\r\n"
+            + programStatus(idle: L("Put to sleep by Agent Companion") + " · " + (command ?? "agco wake"))
+        _ = s.withCString { write(fd, $0, strlen($0)) }
+    }
+
+    /// Program Status Protocol record (OSC 7501) under our own app name, so iTerm2's Session Status tool lists the
+    /// sleeping tab. Claude Code writes its own record under `claude-code`; we never touch live sessions.
+    /// `idle: nil` clears our record. Terminals that do not know the sequence ignore it.
+    static func programStatus(idle message: String?) -> String {
+        guard let message else { return "\u{1b}]7501;state=clear:app=agent-companion\u{7}" }
+        // The protocol caps the decoded message at 2048 bytes: 500 characters stay under it even at 4 bytes each.
+        let msg = String(String(message.unicodeScalars.filter { $0.value >= 0x20 && $0.value != 0x7f }).prefix(500))
+        return "\u{1b}]7501;state=idle:app=agent-companion:msg=\(Data(msg.utf8).base64EncodedString())\u{7}"
+    }
+
+    /// Removes our Session Status record from a tab, written straight to its terminal.
+    static func clearProgramStatus(tty: String) {
+        let fd = Darwin.open(tty, O_WRONLY | O_NOCTTY | O_NONBLOCK)
+        guard fd >= 0 else { return }
+        defer { close(fd) }
+        let s = programStatus(idle: nil)
         _ = s.withCString { write(fd, $0, strlen($0)) }
     }
 

@@ -81,3 +81,17 @@ private typealias S = (key: String, tty: String?)
     for _ in 0..<3 { _ = w.update(sessions: s, reads: [.iterm: []]) }
     #expect(w.closed.isEmpty)
 }
+
+@Test func closedAtOnceWhenTheTerminalReportsIt() {
+    // iTerm2's layout no longer has the tab: no confirming read, even though iTerm keeps the process for Undo Close.
+    var w = TabWatch()
+    let s: [S] = [("1:10", "/dev/ttys001")]
+    _ = w.update(sessions: s, reads: [.iterm: ["/dev/ttys001"]])
+    w.markClosed(["1:10"], kind: .iterm)
+    #expect(w.closed == ["1:10"])
+    // Later reads without the tab keep it closed; Undo Close brings it back.
+    _ = w.update(sessions: s, reads: [.iterm: []])
+    #expect(w.closed == ["1:10"])
+    _ = w.update(sessions: s, reads: [.iterm: ["/dev/ttys001"]])
+    #expect(w.closed.isEmpty)
+}

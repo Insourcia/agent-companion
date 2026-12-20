@@ -1,0 +1,218 @@
+import AgtCore
+import Foundation
+
+/// The toolbelt page: one self-contained document (no external resource), sized for iTerm2's narrow column.
+/// Texts come from the app's localization, injected as JSON.
+enum ToolbeltPage {
+    static func strings() -> [String: String] {
+        [
+            "quotas": L("Quotas"),
+            "live": L("Open sessions"),
+            "asleep": L("Asleep"),
+            "none": L("No open session"),
+            "wake": L("Wake"),
+            "sleep": L("Sleep"),
+            "working": L("Working"),
+            "unread": L("To read"),
+            "idle": L("Idle"),
+            "stalled": L("No output for a while"),
+            "cache": L("Cache %@"),
+            "compacts": L("Compacted in %@"),
+            "cold": L("Cache expired"),
+            "context": L("%@ tokens"),
+            "resets": L("resets in %@"),
+            "daemon": L("Agent Companion is not responding"),
+            "goto": L("Go to the tab"),
+            "five_hour": L("5 h"),
+            "seven_day": L("Week"),
+            "days": L("%@ d"),
+        ]
+    }
+
+    static func html(strings: [String: String]) -> String {
+        let json = (try? JSONSerialization.data(withJSONObject: strings)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
+        // `</` cannot appear in the JSON once escaped: the script block stays closed where it should.
+        return template.replacingOccurrences(of: "__STRINGS__", with: json.replacingOccurrences(of: "</", with: "<\\/"))
+    }
+
+    static let template = #"""
+    <!DOCTYPE html>
+    <html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+    <title>Agent Companion</title>
+    <style>
+    :root { color-scheme: light dark; --fg:#1d1d1f; --dim:#86868b; --line:rgba(0,0,0,.08); --hover:rgba(0,0,0,.05);
+      --blue:#0a84ff; --orange:#ff9f0a; --green:#30d158; --red:#ff453a; --purple:#bf5af2; }
+    @media (prefers-color-scheme: dark) { :root { --fg:#f5f5f7; --dim:#98989d; --line:rgba(255,255,255,.1); --hover:rgba(255,255,255,.06); } }
+    * { box-sizing: border-box; }
+    body { margin:0; padding:6px 6px 12px; font:12px/1.35 -apple-system, BlinkMacSystemFont, sans-serif; color:var(--fg); background:transparent; }
+    h2 { font-size:10px; font-weight:600; text-transform:uppercase; letter-spacing:.04em; color:var(--dim); margin:10px 4px 4px; }
+    .row { display:flex; gap:6px; align-items:flex-start; padding:5px 4px; border-radius:6px; cursor:default; }
+    .row:hover { background:var(--hover); }
+    .dot { flex:none; width:8px; height:8px; border-radius:50%; margin-top:4px; background:var(--dim); }
+    .dot.busy { background:var(--blue); animation:pulse 1.4s ease-in-out infinite; }
+    .dot.waiting { background:var(--orange); }
+    .dot.unread { background:var(--green); }
+    .dot.stalled { background:var(--red); }
+    .dot.asleep { background:transparent; border:1.5px solid var(--dim); }
+    @keyframes pulse { 50% { opacity:.35; } }
+    @media (prefers-reduced-motion: reduce) { .dot.busy { animation:none; } }
+    .main { flex:1; min-width:0; }
+    .title { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-weight:500; }
+    .sub { color:var(--dim); font-size:11px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+    .sub .hot { color:var(--red); font-weight:600; font-variant-numeric:tabular-nums; }
+    .sub .warm { font-variant-numeric:tabular-nums; }
+    .sub .wait { color:var(--orange); }
+    button { flex:none; font:inherit; font-size:11px; padding:1px 7px; border-radius:5px; border:1px solid var(--line);
+      background:transparent; color:var(--dim); cursor:pointer; }
+    .row:hover button { color:var(--fg); }
+    button:disabled { opacity:.5; }
+    .quota { padding:3px 4px; }
+    .qline { display:flex; justify-content:space-between; gap:6px; font-size:11px; }
+    .qline .lab { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+    .qline .val { color:var(--dim); font-variant-numeric:tabular-nums; white-space:nowrap; }
+    .bar { height:3px; border-radius:2px; background:var(--line); margin:2px 0 4px; overflow:hidden; }
+    .bar > i { display:block; height:100%; background:var(--blue); }
+    .bar > i.high { background:var(--orange); } .bar > i.full { background:var(--red); }
+    .empty, .err { color:var(--dim); padding:4px; }
+    .err { color:var(--red); }
+    </style></head>
+    <body>
+    <div id="err" class="err" hidden></div>
+    <h2 id="liveh"></h2><div id="live"></div>
+    <h2 id="asleeph" hidden></h2><div id="asleep"></div>
+    <div id="quotas"></div>
+    <script>
+    const S = __STRINGS__;
+    const base = location.pathname.endsWith('/') ? location.pathname : location.pathname + '/';
+    let data = null, offset = 0, lastKey = '';
+    const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+    const fmt = (s, v) => s.replace('%@', v);
+    function dur(ms) {
+      const s = Math.max(0, Math.round(ms / 1000));
+      if (s < 60) return s + ' s';
+      const m = Math.floor(s / 60);
+      if (m < 60) return m + ' min' + (m < 10 ? ' ' + String(s % 60).padStart(2, '0') : '');
+      const h = Math.floor(m / 60);
+      if (h < 48) return h + ' h ' + String(m % 60).padStart(2, '0');
+      return fmt(S.days, Math.round(h / 24));
+    }
+    function tokens(n) { return n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : Math.round(n / 1000) + 'k'; }
+    async function act(action, id, btn) {
+      if (btn) btn.disabled = true;
+      try {
+        await fetch(base + 'action', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action, id }) });
+      } finally { if (btn) btn.disabled = false; lastKey = ''; load(); }
+    }
+    function kind(s) {
+      if (s.state === 'endormie') return 'asleep';
+      if (s.waiting) return 'waiting';
+      if (s.stalled) return 'stalled';
+      if (s.status === 'busy') return 'busy';
+      if (s.unread) return 'unread';
+      return 'idle';
+    }
+    function subline(s, now) {
+      const sub = el('div', 'sub');
+      const k = kind(s);
+      const parts = [];
+      if (k === 'waiting') parts.push(el('span', 'wait', s.waiting));
+      else if (k === 'busy') parts.push(el('span', '', S.working));
+      else if (k === 'unread') parts.push(el('span', '', S.unread));
+      else if (k === 'stalled') parts.push(el('span', '', S.stalled));
+      if (s.cache_deadline) {
+        const left = s.cache_deadline - now;
+        const hot = left <= s.cache_window;
+        const c = el('span', hot ? 'hot' : 'warm', fmt(s.compaction ? S.compacts : S.cache, dur(left)));
+        c.dataset.deadline = s.cache_deadline; c.dataset.window = s.cache_window; c.dataset.compaction = s.compaction ? 1 : '';
+        parts.push(c);
+      }
+      if (s.context_tokens) parts.push(el('span', '', fmt(S.context, tokens(s.context_tokens))));
+      if (!parts.length || k === 'asleep') parts.unshift(el('span', '', s.project));
+      parts.forEach((p, i) => { if (i) sub.append(' · '); sub.append(p); });
+      return sub;
+    }
+    function row(s, now) {
+      const k = kind(s);
+      const r = el('div', 'row');
+      r.title = s.title;
+      r.append(el('span', 'dot ' + k));
+      const m = el('div', 'main');
+      m.append(el('div', 'title', s.title), subline(s, now));
+      r.append(m);
+      if (k === 'asleep') {
+        const b = el('button', '', S.wake); b.onclick = e => { e.stopPropagation(); act('wake', s.id, b); }; r.append(b);
+      } else {
+        r.onclick = () => act('open', s.id);
+        r.title = S.goto + ' · ' + s.title;
+        if (k === 'idle' || k === 'unread') {
+          const b = el('button', '', S.sleep); b.onclick = e => { e.stopPropagation(); act('sleep', s.id, b); }; r.append(b);
+        }
+      }
+      return r;
+    }
+    function quotas(now) {
+      const box = document.getElementById('quotas');
+      box.replaceChildren();
+      if (!data.quotas.length) return;
+      box.append(el('h2', '', S.quotas));
+      for (const p of data.quotas) {
+        for (const w of p.windows) {
+          if (w.window !== 'five_hour' && w.window !== 'seven_day') continue;
+          const q = el('div', 'quota');
+          const pct = Math.round((w.utilization || 0));
+          const line = el('div', 'qline');
+          line.append(el('span', 'lab', p.label + ' · ' + (S[w.window] || w.window)),
+            el('span', 'val', pct + ' %' + (w.resets_at ? ' · ' + fmt(S.resets, dur(w.resets_at - now)) : '')));
+          const bar = el('div', 'bar'), fill = el('i', pct >= 100 ? 'full' : pct >= 80 ? 'high' : '');
+          fill.style.width = Math.min(100, pct) + '%';
+          bar.append(fill); q.append(line, bar); box.append(q);
+        }
+      }
+    }
+    function render() {
+      if (!data) return;
+      const now = Date.now() + offset;
+      quotas(now);
+      document.getElementById('liveh').textContent = S.live + ' (' + data.live.length + ')';
+      const live = document.getElementById('live');
+      live.replaceChildren(...(data.live.length ? data.live.map(s => row(s, now)) : [el('div', 'empty', S.none)]));
+      const ah = document.getElementById('asleeph');
+      ah.hidden = !data.asleep.length;
+      ah.textContent = S.asleep + ' (' + data.asleep.length + ')';
+      document.getElementById('asleep').replaceChildren(...data.asleep.map(s => row(s, now)));
+    }
+    // Every second only the countdowns change: rebuilding the rows would drop the hover and swallow clicks.
+    function tick() {
+      const now = Date.now() + offset;
+      for (const c of document.querySelectorAll('[data-deadline]')) {
+        const left = +c.dataset.deadline - now;
+        c.textContent = left > 0 ? fmt(c.dataset.compaction ? S.compacts : S.cache, dur(left)) : S.cold;
+        c.className = left <= +c.dataset.window ? 'hot' : 'warm';
+      }
+    }
+    async function load() {
+      const err = document.getElementById('err');
+      try {
+        const r = await fetch(base + 'state', { cache: 'no-store' });
+        if (!r.ok) throw new Error(r.status);
+        const next = await r.json();
+        offset = next.now - Date.now();
+        err.hidden = true;
+        const key = JSON.stringify([next.live, next.asleep, next.quotas]);
+        if (key !== lastKey) { lastKey = key; data = next; render(); }
+      } catch (e) { err.textContent = S.daemon; err.hidden = false; }
+    }
+    // Live sessions are sorted by the daemon: the same order as the app's list.
+    // The daemon pushes a line on every change (a tab closed, a session going idle…): the list follows at once.
+    // A slow poll stays as a safety net, for a stream cut without an error.
+    let pending = null;
+    function soon() { if (!pending) pending = setTimeout(() => { pending = null; load(); }, 100); }
+    const events = new EventSource(base + 'events');
+    events.onmessage = soon;
+    events.onopen = soon;
+    load();
+    setInterval(load, 30000);
+    setInterval(tick, 1000);
+    </script></body></html>
+    """#
+}

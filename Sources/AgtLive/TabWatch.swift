@@ -42,4 +42,13 @@ struct TabWatch {
         closed = closed.filter { alive.contains($0) }
         return pending
     }
+
+    /// The terminal itself reported these sessions' tab closed (iTerm2's API): no confirming read needed. A later
+    /// read that shows the tab again (Undo Close) makes them live again, as in `update`.
+    mutating func markClosed(_ keys: [String], kind: TerminalKind) {
+        for k in keys {
+            tracked[k] = Entry(kind: kind, misses: Self.confirmations)
+            closed.insert(k)
+        }
+    }
 }

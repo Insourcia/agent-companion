@@ -2233,6 +2233,7 @@
 "%@; the session has not started since. If a tab opens later, it will resume there." = "%@ ; la session n'a pas démarré depuis. Si un onglet s'ouvre plus tard, elle y reprendra.";
 "Press Enter to resume it here." = "Entrée pour la reprendre ici.";
 "Session asleep: %@" = "Session endormie : %@";
+"Put to sleep by Agent Companion" = "Endormie par Agent Companion";
 "To resume it here: %@" = "Pour la reprendre ici : %@";
 "already asleep" = "déjà endormie";
 "busy (status %@): --force to force" = "occupée (status %@) : --force pour forcer";
@@ -4351,3 +4352,28 @@
 "Agent Companion notice" = "Avertissement Agent Companion";
 "Message from %@" = "Message de %@";
 "Room %@" = "Salle %@";
+
+/* iTerm2 toolbelt panel */
+"Open sessions" = "Sessions ouvertes";
+"No open session" = "Aucune session ouverte";
+"Working" = "Travaille";
+"To read" = "À lire";
+"No output for a while" = "Rien affiché depuis un moment";
+"Cache %@" = "Cache %@";
+"Compacted in %@" = "Compactée dans %@";
+"Cache expired" = "Cache expiré";
+"Agent Companion is not responding" = "Agent Companion ne répond pas";
+"Go to the tab" = "Aller à l'onglet";
+"5 h" = "5 h";
+"Adding…" = "Ajout…";
+"iTerm2 toolbelt" = "Barre d'outils d'iTerm2";
+"Agent Companion panel in iTerm2's toolbelt" = "Panneau Agent Companion dans la barre d'outils d'iTerm2";
+"A column on the right of iTerm2 windows: open and sleeping sessions, cache countdown, quotas. Needs iTerm2's Python API (iTerm2 › Settings › General › Magic). Then show it with View › Show Toolbelt." = "Une colonne à droite des fenêtres d'iTerm2 : sessions ouvertes et endormies, décompte du cache, quotas. Il faut l'API Python d'iTerm2 (iTerm2 › Réglages › General › Magic). Affiche-la ensuite avec View › Show Toolbelt.";
+"Added to iTerm2's toolbelt. Show it with View › Show Toolbelt." = "Ajouté à la barre d'outils d'iTerm2. Affiche-la avec View › Show Toolbelt.";
+"iTerm2 did not hand out an API cookie" = "iTerm2 n'a pas donné d'accès à son API";
+"iTerm2 did not hand out an API cookie: %@" = "iTerm2 n'a pas donné d'accès à son API : %@";
+"iTerm2 refused the API connection: %@" = "iTerm2 a refusé la connexion à son API : %@";
+"iTerm2 refused the toolbelt tool (status %lld)" = "iTerm2 a refusé le panneau (statut %lld)";
+"iTerm2's API is not reachable (%@): turn it on in iTerm2 > Settings > General > Magic" = "L'API d'iTerm2 ne répond pas (%@) : active-la dans iTerm2 > Réglages > General > Magic";
+"iTerm2 closed the API connection" = "iTerm2 a fermé la connexion à son API";
+"%@ d" = "%@ j";

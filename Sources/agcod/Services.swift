@@ -40,6 +40,7 @@ enum Services {
         registerCheckoutMethods(d)
         startUsagePing(d)
         startMCPBridge(d)
+        startToolbelt(d)
         wireEventSources(d)
         startPeer(d)
 

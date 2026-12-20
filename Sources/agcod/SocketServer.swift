@@ -26,6 +26,12 @@ final class SocketServer: @unchecked Sendable {
 
     func register(_ method: String, _ h: @escaping Handler) { handlers[method] = h }
 
+    /// Calls a registered method in process (the toolbelt page goes through the same handlers as the app).
+    func invoke(_ method: String, _ params: JSONValue?) throws -> JSONValue {
+        guard let h = handlers[method] else { throw AgtError.invalid("unknown method \(method)") }
+        return try h(params)
+    }
+
     func start() throws {
         unlink(path)
         let fd = socket(AF_UNIX, SOCK_STREAM, 0)
@@ -110,6 +116,9 @@ final class SocketServer: @unchecked Sendable {
     }
 
     /// Signals that tables changed; subscribers receive an event coalesced over 250 ms.
+    /// In-process listeners of the coalesced changes (the toolbelt panel's push). Set at startup, before any change.
+    var onTablesChanged: [([String]) -> Void] = []
+
     func notifyChanged(_ tables: [String]) {
         metrics.notified(tables: tables.count)
         eventQueue.async {
@@ -120,6 +129,7 @@ final class SocketServer: @unchecked Sendable {
                 let t = Array(self.pendingTables).sorted()
                 self.pendingTables.removeAll(); self.flushScheduled = false
                 self.broadcast(AgtEvent(event: "db.changed", tables: t))
+                for f in self.onTablesChanged { f(t) }
             }
         }
     }

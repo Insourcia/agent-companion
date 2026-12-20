@@ -1330,6 +1330,7 @@ struct TerminalSettings: View {
     @State private var preferred = "iterm"
     @State private var itermInstalled = true
     @State private var message: SettingsMessage?
+    @State private var installingToolbelt = false
 
     var body: some View {
         Form {
@@ -1349,6 +1350,20 @@ struct TerminalSettings: View {
                 }
             }
             Section {
+                HStack {
+                    Text("Agent Companion panel in iTerm2's toolbelt")
+                    Spacer()
+                    Button(installingToolbelt ? "Adding…" : "Add") { installToolbelt() }
+                        .disabled(installingToolbelt || !itermInstalled)
+                }
+            } header: {
+                Text("iTerm2 toolbelt")
+            } footer: {
+                SettingsNote {
+                    Text("A column on the right of iTerm2 windows: open and sleeping sessions, cache countdown, quotas. Needs iTerm2's Python API (iTerm2 › Settings › General › Magic). Then show it with View › Show Toolbelt.")
+                }
+            }
+            Section {
                 PermissionRow(app: "iTerm2", permission: permission) { refresh(ask: "iterm") }
                 PermissionRow(app: "Terminal", permission: terminalPermission) { refresh(ask: "terminal") }
             } header: {
@@ -1362,6 +1377,23 @@ struct TerminalSettings: View {
         .formStyle(.grouped)
         .onAppear { refresh() }
         .settingsToast($message)
+    }
+
+    /// Registration with iTerm2 from the app: the app has the automation permission the cookie request needs.
+    func installToolbelt() {
+        installingToolbelt = true
+        Task {
+            defer { installingToolbelt = false }
+            guard let url = try? await model.client.call("toolbelt.url")["url"]?.stringValue, !url.isEmpty else {
+                message = .failure(L("The daemon is not responding: action not possible.")); return
+            }
+            do {
+                try await Task.detached { try ITermToolbelt.install(url: url) }.value
+                message = .ok(L("Added to iTerm2's toolbelt. Show it with View › Show Toolbelt."))
+            } catch {
+                message = .failure("\(error)")
+            }
+        }
     }
 
     static func label(_ permission: String, app: String) -> String {

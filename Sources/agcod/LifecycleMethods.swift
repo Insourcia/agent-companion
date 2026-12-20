@@ -56,6 +56,10 @@ extension Services {
         Services.live = live; lifecycle = lc; hibernation = hib; snapshots = snaps; transfer = tr
 
         ingest.onRegistryChange = { live.refreshSoon() }
+        // Closed iTerm tabs leave the live list as they close (iTerm keeps their process for Undo Close).
+        let events = ITermSessionEvents(iterm: iterm)
+        events.onLayout = { live.terminalLayoutChanged(present: $0) }
+        if ProcessInfo.processInfo.environment["AGT_ITERM_EVENTS"] != "0" { events.start() }
         let liveInterval = Double(ProcessInfo.processInfo.environment["AGT_LIVE_INTERVAL"] ?? "") ?? 5
         live.start(interval: liveInterval)
         DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + 2) {
