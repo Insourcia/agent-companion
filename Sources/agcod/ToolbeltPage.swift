@@ -44,7 +44,8 @@ enum ToolbeltPage {
       --blue:#0a84ff; --orange:#ff9f0a; --green:#30d158; --red:#ff453a; --purple:#bf5af2; }
     @media (prefers-color-scheme: dark) { :root { --fg:#f5f5f7; --dim:#98989d; --line:rgba(255,255,255,.1); --hover:rgba(255,255,255,.06); } }
     * { box-sizing: border-box; }
-    body { margin:0; padding:6px 6px 12px; font:12px/1.35 -apple-system, BlinkMacSystemFont, sans-serif; color:var(--fg); background:transparent; }
+    html, body { height:100%; }
+    body { margin:0; display:flex; flex-direction:column; overflow:hidden; font:12px/1.35 -apple-system, BlinkMacSystemFont, sans-serif; color:var(--fg); background:transparent; }
     h2 { font-size:10px; font-weight:600; text-transform:uppercase; letter-spacing:.04em; color:var(--dim); margin:10px 4px 4px; }
     .row { display:flex; gap:6px; align-items:flex-start; padding:5px 4px; border-radius:6px; cursor:default; }
     .row:hover { background:var(--hover); }
@@ -73,13 +74,19 @@ enum ToolbeltPage {
     .bar { height:3px; border-radius:2px; background:var(--line); margin:2px 0 4px; overflow:hidden; }
     .bar > i { display:block; height:100%; background:var(--blue); }
     .bar > i.high { background:var(--orange); } .bar > i.full { background:var(--red); }
+    /* Sessions scroll; quotas stay pinned at the bottom of the column. */
+    #list { flex:1; min-height:0; overflow-y:auto; padding:6px 6px 8px; }
+    #quotas { flex:none; padding:0 6px 8px; border-top:1px solid var(--line); }
+    #quotas:empty { display:none; }
     .empty, .err { color:var(--dim); padding:4px; }
     .err { color:var(--red); }
     </style></head>
     <body>
+    <div id="list">
     <div id="err" class="err" hidden></div>
     <h2 id="liveh"></h2><div id="live"></div>
     <h2 id="asleeph" hidden></h2><div id="asleep"></div>
+    </div>
     <div id="quotas"></div>
     <script>
     const S = __STRINGS__;
