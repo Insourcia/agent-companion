@@ -127,6 +127,7 @@ public enum RoomInbox {
         report a checked fact, nothing more. Anything that needs a decision waits for the user.
         SEND NOTHING: no message on the bus (agco bus send), not even an acknowledgement: tell the user here, \
         the reply waits for them.
+        START your reply with the first line above (who or what sent it): the terminal does not show it.
         """)
     }
 
@@ -137,25 +138,38 @@ public enum RoomInbox {
         // A wrap-up request goes out alone, and only to a session at work: idle, it would start a turn for nothing.
         let headsUps = pending.filter { $0.source == headsUpSource }
         if working, let last = headsUps.max(by: { ($0.createdAt, $0.id) < ($1.createdAt, $1.id) }) {
-            return (arrivalLine(last.createdAt) + "\n" + last.text, headsUps.map(\.id))
+            return (arrivalLine(last.createdAt, from: [last]) + "\n" + last.text, headsUps.map(\.id))
         }
         let pending = pending.filter { $0.source != headsUpSource }
         // A resume request goes out alone: the other messages would come with the safeguard, which forbids the work
         // it asks for. They wake the session again at the end of that turn.
         let limits = pending.filter { $0.source == limitSource }
-        if let first = limits.map(\.createdAt).min() { return (arrivalLine(first) + "\n" + limitResume, limits.map(\.id)) }
+        if let first = limits.map(\.createdAt).min() { return (arrivalLine(first, from: limits) + "\n" + limitResume, limits.map(\.id)) }
         guard pending.contains(where: { !$0.text.hasPrefix(infoMarker) }), let ctx = context(pending) else { return nil }
         let first = pending.filter { ctx.ids.contains($0.id) }.map(\.createdAt).min() ?? nowMs()
-        return (arrivalLine(first) + "\n" + wakeNotice + "\n\n" + ctx.text, ctx.ids)
+        return (arrivalLine(first, from: pending.filter { ctx.ids.contains($0.id) }) + "\n" + wakeNotice + "\n\n" + ctx.text, ctx.ids)
     }
 
-    /// "📬 Message received by Agent Companion [11:42]": when the first message arrived, in local time.
-    public static func arrivalLine(_ ms: Int64, timeZone: TimeZone = .current) -> String {
+    /// First line of a wake-up, naming where it comes from: "📬 Message from Victor [11:42]", "💬 Room pitch [11:42]",
+    /// "⚠️ Agent Companion notice [11:42]". The terminal only shows a fixed line (`rewakeSummary`, tested on
+    /// 2026-12-20: without it Claude Code shows "Stop hook feedback"), so the model repeats this one to the user.
+    public static func arrivalLine(_ ms: Int64, from items: [Pending] = [], timeZone: TimeZone = .current) -> String {
         let f = DateFormatter()
         f.locale = Locale(identifier: "en_US_POSIX")
         f.timeZone = timeZone
         f.dateFormat = "HH:mm"
-        return "📬 " + L("Message received by Agent Companion") + " [\(f.string(from: Date(timeIntervalSince1970: Double(ms) / 1000)))]"
+        return sourceLabel(items) + " [\(f.string(from: Date(timeIntervalSince1970: Double(ms) / 1000)))]"
+    }
+
+    static func sourceLabel(_ items: [Pending]) -> String {
+        func unique(_ xs: [String]) -> [String] { xs.reduce(into: []) { if !$0.contains($1) { $0.append($1) } } }
+        var parts: [String] = []
+        if items.contains(where: { $0.source == limitSource || $0.source == headsUpSource }) { parts.append("⚠️ " + L("Agent Companion notice")) }
+        let authors = unique(items.filter { $0.source == "bus" }.map(\.author))
+        if !authors.isEmpty { parts.append("📬 " + L(format: "Message from %@", authors.joined(separator: ", "))) }
+        let rooms = unique(items.filter { $0.source == "room" }.map(\.room))
+        if !rooms.isEmpty { parts.append("💬 " + L(format: "Room %@", rooms.joined(separator: ", "))) }
+        return parts.isEmpty ? "📬 " + L("Message received by Agent Companion") : parts.joined(separator: " · ")
     }
 
     /// Output of the UserPromptSubmit hook (one JSON line on stdout).

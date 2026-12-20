@@ -99,7 +99,7 @@ struct ProfileSwitchSheet: View {
     private func row(_ i: Item) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             if finished || running {
-                Image(systemName: icon(i.outcome)).foregroundStyle(i.outcome == "failed" ? theme.warn : .secondary)
+                statusIcon(i.outcome)
             } else {
                 Toggle("", isOn: Binding(get: { chosen.contains(i.id) }, set: { on in
                     if on { chosen.insert(i.id) } else { chosen.remove(i.id) }
@@ -120,12 +120,15 @@ struct ProfileSwitchSheet: View {
             .fixedSize(horizontal: false, vertical: true)
     }
 
-    private func icon(_ outcome: String?) -> String {
+    /// While moving, a session not done yet spins, as in the single move; a moved one gets a green check.
+    @ViewBuilder private func statusIcon(_ outcome: String?) -> some View {
         switch outcome {
-        case nil: return "clock"
-        case "failed": return "xmark.circle"
-        case "skipped": return "minus.circle"
-        default: return "checkmark.circle"
+        case nil:
+            if running { ProgressView().controlSize(.small).frame(width: 16, height: 16) }
+            else { Image(systemName: "clock").foregroundStyle(.secondary) }
+        case "failed": Image(systemName: "xmark.circle.fill").foregroundStyle(theme.warn)
+        case "skipped": Image(systemName: "minus.circle").foregroundStyle(.secondary)
+        default: Image(systemName: "checkmark.circle.fill").foregroundStyle(theme.ok)
         }
     }
 

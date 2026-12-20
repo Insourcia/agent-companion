@@ -39,7 +39,7 @@ public enum HookInstaller {
     /// The 📬 sets it apart from Claude Code's other events (Victor's request of 2026-11-29). The arrival time cannot go
     /// here: Claude Code reads this line from settings.json, so it is written at the top of the wake text instead
     /// (`RoomInbox.wakeContext`).
-    public static var rewakeSummary: String { "📬 " + L("Message received by Agent Companion") }
+    public static var rewakeSummary: String { "📬 " + L("Agent Companion: message or notice for this session") }
     /// Start of the reminder the model reads on wake-up. Without it, Claude Code presents the output as a "blocking
     /// error from a Stop hook" (seen on 2026-11-26), which is not what is happening.
     public static let rewakeMessage = AgentHooks.rewakeMessage
