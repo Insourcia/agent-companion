@@ -76,8 +76,12 @@ enum ToolbeltPage {
       background:transparent; color:var(--dim); cursor:pointer; }
     .row:hover button { color:var(--fg); }
     button:disabled { opacity:.5; }
-    .sub button.dismiss { border:none; padding:0 3px; font-size:12px; line-height:1; color:var(--dim); }
-    .sub button.dismiss:hover { color:var(--fg); }
+    .sub .pill { display:inline-flex; align-items:center; gap:3px; padding:0 2px 0 7px; border-radius:9px;
+      background:var(--hover); border:1px solid var(--line); }
+    .sub .pill.hot { background:rgba(255,69,58,.12); border-color:rgba(255,69,58,.35); }
+    .sub .pill button.dismiss { border:none; border-radius:50%; width:15px; height:15px; padding:0; font-size:12px;
+      line-height:15px; text-align:center; color:var(--dim); background:transparent; }
+    .sub .pill button.dismiss:hover { color:var(--fg); background:var(--line); }
     .quota { padding:3px 4px; }
     .qline { display:flex; justify-content:space-between; gap:6px; font-size:11px; }
     .qline .lab { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
@@ -149,10 +153,12 @@ enum ToolbeltPage {
         const hot = left <= s.cache_window;
         const c = el('span', hot ? 'hot' : 'warm', fmt(s.compaction ? S.compacts : S.cache, dur(left)));
         c.dataset.deadline = s.cache_deadline; c.dataset.window = s.cache_window; c.dataset.compaction = s.compaction ? 1 : '';
-        parts.push(c);
+        // A pill: the countdown and its × read as one thing that can be put away.
+        const pill = el('span', 'pill' + (hot ? ' hot' : ''));
         const x = el('button', 'dismiss', '×'); x.title = S.dismiss;
         x.onclick = e => { e.stopPropagation(); act('dismiss_cache', s.id, x); };
-        parts.push(x);
+        pill.append(c, x);
+        parts.push(pill);
       }
       if (!parts.length || k === 'asleep') parts.unshift(el('span', '', s.project));
       parts.forEach((p, i) => { if (i) sub.append(' · '); sub.append(p); });
@@ -248,6 +254,7 @@ enum ToolbeltPage {
         const left = +c.dataset.deadline - now;
         c.textContent = left > 0 ? fmt(c.dataset.compaction ? S.compacts : S.cache, dur(left)) : S.cold;
         c.className = left <= +c.dataset.window ? 'hot' : 'warm';
+        c.parentElement.classList.toggle('hot', left <= +c.dataset.window);
       }
     }
     async function load() {
