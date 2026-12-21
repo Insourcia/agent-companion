@@ -107,7 +107,7 @@ enum ToolbeltPage {
     <script>
     const S = __STRINGS__;
     const base = location.pathname.endsWith('/') ? location.pathname : location.pathname + '/';
-    let data = null, offset = 0, lastKey = '';
+    let data = null, lastKey = '';
     const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
     const fmt = (s, v) => s.replace('%@', v);
     function dur(ms) {
@@ -216,7 +216,7 @@ enum ToolbeltPage {
     });
     function render() {
       if (!data) return;
-      const now = Date.now() + offset;
+      const now = Date.now();
       quotas(now);
       const words = fold(q.value).split(/\s+/).filter(Boolean);
       const live = words.length ? data.live.filter(s => matches(s, words)) : data.live;
@@ -237,7 +237,7 @@ enum ToolbeltPage {
     q.addEventListener('keydown', e => { if (e.key === 'Escape') { q.value = ''; render(); } });
     // Every second only the countdowns change: rebuilding the rows would drop the hover and swallow clicks.
     function tick() {
-      const now = Date.now() + offset;
+      const now = Date.now();
       for (const c of document.querySelectorAll('[data-deadline]')) {
         const left = +c.dataset.deadline - now;
         c.textContent = left > 0 ? fmt(c.dataset.compaction ? S.compacts : S.cache, dur(left)) : S.cold;
@@ -250,7 +250,8 @@ enum ToolbeltPage {
         const r = await fetch(base + 'state', { cache: 'no-store' });
         if (!r.ok) throw new Error(r.status);
         const next = await r.json();
-        offset = next.now - Date.now();
+        // No clock offset from `next.now`: the daemon runs on this Mac, and its `now` is taken before the
+        // state is built, which put the countdowns seconds behind the menu bar's.
         err.hidden = true;
         const key = JSON.stringify([next.live, next.asleep, next.quotas]);
         if (key !== lastKey) { lastKey = key; data = next; render(); }
