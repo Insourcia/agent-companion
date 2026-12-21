@@ -26,6 +26,12 @@ enum ToolbeltPage {
             "five_hour": L("5 h"),
             "seven_day": L("Week"),
             "days": L("%@ d"),
+            "search": L("Search"),
+            "ahead": L("+%@ pts ahead"),
+            "behind": L("−%@ pts behind"),
+            "onpace": L("On pace"),
+            "left": L("%@ left"),
+            "nomatch": L("No matching session"),
         ]
     }
 
@@ -71,10 +77,17 @@ enum ToolbeltPage {
     .qline { display:flex; justify-content:space-between; gap:6px; font-size:11px; }
     .qline .lab { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
     .qline .val { color:var(--dim); font-variant-numeric:tabular-nums; white-space:nowrap; }
+    .qline .val .ahead { color:var(--green); } .qline .val .behind { color:var(--orange); }
     .bar { height:3px; border-radius:2px; background:var(--line); margin:2px 0 4px; overflow:hidden; }
+    /* The remainder sits on the right: the bar is used up from left to right as time goes. */
+    .bar { display:flex; justify-content:flex-end; }
     .bar > i { display:block; height:100%; background:var(--blue); }
-    .bar > i.high { background:var(--orange); } .bar > i.full { background:var(--red); }
+    .bar > i.ok { background:var(--green); } .bar > i.tight { background:var(--orange); } .bar > i.risk { background:var(--red); }
     /* Sessions scroll; quotas stay pinned at the bottom of the column. */
+    #search { flex:none; padding:6px 6px 0; }
+    #q { width:100%; font:inherit; padding:3px 7px; border-radius:6px; border:1px solid var(--line);
+      background:var(--hover); color:var(--fg); outline:none; }
+    #q:focus { border-color:var(--blue); }
     #list { flex:1; min-height:0; overflow-y:auto; padding:6px 6px 8px; }
     #quotas { flex:none; padding:0 6px 8px; border-top:1px solid var(--line); }
     #quotas:empty { display:none; }
@@ -82,6 +95,7 @@ enum ToolbeltPage {
     .err { color:var(--red); }
     </style></head>
     <body>
+    <div id="search"><input id="q" type="search" autocomplete="off" spellcheck="false"></div>
     <div id="list">
     <div id="err" class="err" hidden></div>
     <h2 id="liveh"></h2><div id="live"></div>
@@ -166,28 +180,46 @@ enum ToolbeltPage {
         for (const w of p.windows) {
           if (w.window !== 'five_hour' && w.window !== 'seven_day') continue;
           const q = el('div', 'quota');
-          const pct = Math.round((w.utilization || 0));
+          // What is left, as in the menu bar: the bar shows the remainder, coloured by the same verdict.
+          const left = Math.round(w.remaining != null ? w.remaining : Math.max(0, 100 - (w.utilization || 0)));
           const line = el('div', 'qline');
-          line.append(el('span', 'lab', p.label + ' · ' + (S[w.window] || w.window)),
-            el('span', 'val', pct + ' %' + (w.resets_at ? ' · ' + fmt(S.resets, dur(w.resets_at - now)) : '')));
-          const bar = el('div', 'bar'), fill = el('i', pct >= 100 ? 'full' : pct >= 80 ? 'high' : '');
-          fill.style.width = Math.min(100, pct) + '%';
+          const val = el('span', 'val', fmt(S.left, left + ' %'));
+          // Points ahead of or behind the steady pace; the reset moves to the tooltip.
+          if (w.pace != null) {
+            const pts = Math.round(Math.abs(w.pace));
+            val.append(' · ', pts < 1 ? el('span', '', S.onpace)
+              : el('span', w.pace > 0 ? 'ahead' : 'behind', fmt(w.pace > 0 ? S.ahead : S.behind, pts)));
+          } else if (w.resets_at) val.append(' · ' + fmt(S.resets, dur(w.resets_at - now)));
+          if (w.resets_at) q.title = fmt(S.resets, dur(w.resets_at - now));
+          line.append(el('span', 'lab', p.label + ' · ' + (S[w.window] || w.window)), val);
+          const bar = el('div', 'bar'), fill = el('i', w.level || (left <= 0 ? 'risk' : ''));
+          fill.style.width = Math.max(0, Math.min(100, left)) + '%';
           bar.append(fill); q.append(line, bar); box.append(q);
         }
       }
     }
+    // Case- and accent-insensitive match on title and project; every word of the query must appear.
+    const fold = t => (t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+    const q = document.getElementById('q');
+    q.placeholder = S.search;
+    function matches(s, words) { const hay = fold(s.title + ' ' + s.project); return words.every(w => hay.includes(w)); }
     function render() {
       if (!data) return;
       const now = Date.now() + offset;
       quotas(now);
-      document.getElementById('liveh').textContent = S.live + ' (' + data.live.length + ')';
-      const live = document.getElementById('live');
-      live.replaceChildren(...(data.live.length ? data.live.map(s => row(s, now)) : [el('div', 'empty', S.none)]));
+      const words = fold(q.value).split(/\s+/).filter(Boolean);
+      const live = words.length ? data.live.filter(s => matches(s, words)) : data.live;
+      const asleep = words.length ? data.asleep.filter(s => matches(s, words)) : data.asleep;
+      document.getElementById('liveh').textContent = S.live + ' (' + live.length + ')';
+      document.getElementById('live').replaceChildren(...(live.length ? live.map(s => row(s, now))
+        : [el('div', 'empty', words.length ? S.nomatch : S.none)]));
       const ah = document.getElementById('asleeph');
-      ah.hidden = !data.asleep.length;
-      ah.textContent = S.asleep + ' (' + data.asleep.length + ')';
-      document.getElementById('asleep').replaceChildren(...data.asleep.map(s => row(s, now)));
+      ah.hidden = !asleep.length;
+      ah.textContent = S.asleep + ' (' + asleep.length + ')';
+      document.getElementById('asleep').replaceChildren(...asleep.map(s => row(s, now)));
     }
+    q.addEventListener('input', render);
+    q.addEventListener('keydown', e => { if (e.key === 'Escape') { q.value = ''; render(); } });
     // Every second only the countdowns change: rebuilding the rows would drop the hover and swallow clicks.
     function tick() {
       const now = Date.now() + offset;

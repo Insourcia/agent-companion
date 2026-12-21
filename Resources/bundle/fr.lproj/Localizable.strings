@@ -4356,6 +4356,7 @@
 /* iTerm2 toolbelt panel */
 "Open sessions" = "Sessions ouvertes";
 "No open session" = "Aucune session ouverte";
+"No matching session" = "Aucune session ne correspond";
 "Working" = "Travaille";
 "To read" = "À lire";
 "No output for a while" = "Rien affiché depuis un moment";

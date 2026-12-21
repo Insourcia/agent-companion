@@ -21,6 +21,9 @@ final class ToolbeltServer: @unchecked Sendable {
     private var listener: NWListener?
     private let queue = DispatchQueue(label: "agcod.toolbelt")
     private(set) var setting: Setting
+    /// Two weeks of quota readings feed the measured pace: read at most every 5 minutes, not on every push.
+    private let historyLock = NSLock()
+    private var history: (at: Date, rows: [Int64: [String: [QuotaReading]]])?
 
     init(_ d: Daemon) {
         self.d = d
@@ -203,6 +206,14 @@ final class ToolbeltServer: @unchecked Sendable {
 
     // MARK: content
 
+    private func quotaHistory(_ now: Date) -> [Int64: [String: [QuotaReading]]] {
+        historyLock.lock(); defer { historyLock.unlock() }
+        if let h = history, now.timeIntervalSince(h.at) < 300 { return h.rows }
+        let rows = (try? d.db.read { try QuotaQueries.history($0, days: QuotaRhythm.days) }) ?? [:]
+        history = (now, rows)
+        return rows
+    }
+
     func state() throws -> JSONValue {
         let now = Date()
         let (live, asleep, caches) = try d.db.read { db -> ([SessionSummary], [SessionSummary], [String: PromptCache]) in
@@ -233,11 +244,25 @@ final class ToolbeltServer: @unchecked Sendable {
         // Read straight from the readings: `quota.status` also records projections, a write per call.
         let labels = Dictionary(Services.quotaProfiles(d).map { ($0.id, $0.label) }, uniquingKeysWith: { a, _ in a })
         let current = (try? d.db.read { try QuotaQueries.current($0) }) ?? []
+        let hist = quotaHistory(now)
         let quotas: [JSONValue] = current.compactMap { c in
             guard let label = labels[c.profileID], !c.windows.isEmpty else { return nil }
             return .object(["label": .string(label), "windows": .array(c.windows.map { w in
                 var o: [String: JSONValue] = ["window": .string(w.window), "utilization": .double(w.utilization)]
                 if let r = w.resetsAt { o["resets_at"] = .int(r) }
+                // Same pace as the app's Quotas view: remaining minus the steady rhythm, in points.
+                let readAt = c.windowReadAt[w.window] ?? c.readAt
+                let a = QuotaQueries.adaptation(w, readAt: readAt, history: hist[c.profileID]?[w.window] ?? [], now: now)
+                if let f = QuotaForecast(window: w.window, utilization: w.utilization, resetsAt: w.resetsAt, readAt: readAt,
+                                         cycleStart: a.cycleStart.map { Int64($0.timeIntervalSince1970 * 1000) }, rhythm: a.rhythm?.perHour) {
+                    o["pace"] = .double((f.paceDelta * 10).rounded() / 10)
+                    o["remaining"] = .double((f.remaining * 10).rounded() / 10)
+                    // Same verdict as the menu bar dot: on track, tight or at risk.
+                    let five = w.window == "five_hour"
+                    if let v = QuotaVerdicts.verdict(session: five ? f : nil, weekly: five ? nil : f, now: now) {
+                        o["level"] = .string(v.level == .risk ? "risk" : v.level == .tight ? "tight" : "ok")
+                    }
+                }
                 return .object(o)
             })])
         }.sorted { ($0["label"]?.stringValue ?? "") < ($1["label"]?.stringValue ?? "") }
