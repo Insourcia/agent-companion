@@ -204,7 +204,11 @@ public final class ITermAPIConnection: @unchecked Sendable {
         return fd
     }
 
+    /// One frame at a time: a request sent from another thread must not interleave with the reader's pong.
+    private let writeLock = NSLock()
+
     private func write(_ bytes: [UInt8]) throws {
+        writeLock.lock(); defer { writeLock.unlock() }
         var off = 0
         while off < bytes.count {
             let n = bytes[off...].withUnsafeBytes { Darwin.write(fd, $0.baseAddress, $0.count) }

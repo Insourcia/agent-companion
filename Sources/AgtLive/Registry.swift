@@ -19,9 +19,17 @@ public struct RegistryEntry: Codable, Sendable, Hashable {
     public var waitingFor: String?
     /// Socket for inter-session messaging: the `uds:<path>` address does not change when the session is renamed.
     public var messagingSocketPath: String?
+    /// How the process was started: `cli` in a terminal, `sdk-cli` for a process driven by a program,
+    /// such as the one `claude remote-control` spawns for each remote session.
+    public var entrypoint: String?
+    /// Remote session a `claude remote-control` process serves.
+    public var bridgeSessionId: String?
+
+    /// A process `claude remote-control` started for a remote session: it has no terminal tab of its own.
+    public var isRemoteBridge: Bool { entrypoint == "sdk-cli" && bridgeSessionId != nil }
 
     enum K: String, CodingKey {
-        case pid, sessionId, cwd, procStart, status, name, version, kind, updatedAt, statusUpdatedAt, waitingFor, messagingSocketPath
+        case pid, sessionId, cwd, procStart, status, name, version, kind, updatedAt, statusUpdatedAt, waitingFor, messagingSocketPath, entrypoint, bridgeSessionId
     }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: K.self)
@@ -37,6 +45,8 @@ public struct RegistryEntry: Codable, Sendable, Hashable {
         statusUpdatedAt = try? c.decodeIfPresent(Int64.self, forKey: .statusUpdatedAt)
         waitingFor = try? c.decodeIfPresent(String.self, forKey: .waitingFor)
         messagingSocketPath = try? c.decodeIfPresent(String.self, forKey: .messagingSocketPath)
+        entrypoint = try? c.decodeIfPresent(String.self, forKey: .entrypoint)
+        bridgeSessionId = try? c.decodeIfPresent(String.self, forKey: .bridgeSessionId)
     }
 
     /// Rereads the registry entry for this PID.
@@ -90,6 +100,9 @@ public enum Registry {
             for e in entries(configDir: p.configDir) {
                 guard let info = byPID[e.pid], Processes.isAlive(e.pid),
                       Processes.matches(procStart: e.procStart, startSec: info.startSec) else { continue }
+                // A remote-control process waiting for a first message has written nothing on this Mac: listing it
+                // showed an empty "Untitled session". It appears once its transcript exists.
+                if e.isRemoteBridge && !hasTranscript(e.sessionId, configDir: p.configDir) { continue }
                 let kids = Processes.descendants(of: e.pid, in: table)
                 let u = Processes.usage(e.pid)
                 let kidsUsage = kids.compactMap { Processes.usage($0.pid) }
@@ -100,6 +113,15 @@ public enum Registry {
             }
         }
         return out
+    }
+
+    /// `<configDir>/projects/<folder>/<id>.jsonl`, the folder being encoded by Claude Code: searched, not re-encoded.
+    static func hasTranscript(_ id: String, configDir: String) -> Bool {
+        let projects = (configDir as NSString).appendingPathComponent("projects")
+        let fm = FileManager.default
+        return ((try? fm.contentsOfDirectory(atPath: projects)) ?? []).contains {
+            fm.fileExists(atPath: (projects as NSString).appendingPathComponent("\($0)/\(id).jsonl"))
+        }
     }
 
     /// `CLAUDE_CONFIG_DIR` values seen in the environment of live `claude` processes (§4.1).

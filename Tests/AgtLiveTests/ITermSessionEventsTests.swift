@@ -32,4 +32,23 @@ import Testing
         // terminate_session_notification (7)
         #expect(ITermSessionEvents.layout(A.field(1000, bytes: A.field(7, bytes: A.field(1, string: "X")))) == nil)
     }
+
+    @Test func activateRequest() {
+        let msg = ITermSessionEvents.activate(id: 7, sessionID: "S1")
+        #expect(A.fields(msg).first.map { $0.0 } == 1)
+        let body = A.bytes(msg, 114) ?? []
+        #expect(A.bytes(body, 3) == Array("S1".utf8))
+        let flags = A.fields(body).compactMap { n, v -> Int? in if case .varint(1) = v { return n } else { return nil } }
+        #expect(flags == [4, 5, 6])
+        #expect(A.bytes(body, 7) == A.field(2, varint: 1))
+    }
+
+    @Test func activateResponseStatus() {
+        // id 7, activate_response {} (status absent: OK)
+        #expect(ITermSessionEvents.activateResponse(A.field(1, varint: 7) + A.field(114, bytes: [])).map { [$0.0, Int64($0.1)] } == [7, 0])
+        // id 8, activate_response { status: BAD_IDENTIFIER }
+        #expect(ITermSessionEvents.activateResponse(A.field(1, varint: 8) + A.field(114, bytes: A.field(1, varint: 1))).map { [$0.0, Int64($0.1)] } == [8, 1])
+        // A layout notification is not an activate response.
+        #expect(ITermSessionEvents.activateResponse(A.field(1000, bytes: A.field(8, bytes: []))) == nil)
+    }
 }

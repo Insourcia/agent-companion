@@ -10,6 +10,8 @@ import GRDB
 public final class Lifecycle: @unchecked Sendable {
     public let db: DatabasePool
     public let live: LiveService
+    /// Brings an iTerm2 session (its `unique id`) to the front through iTerm2's API; false when it could not.
+    public var activateITermSession: ((String) -> Bool)?
     public let iterm: ITerm
     /// macOS Terminal, for those without iTerm.
     public let terminal: ITerm
@@ -175,6 +177,14 @@ public final class Lifecycle: @unchecked Sendable {
     /// `agco open`), never for the daemon's own wake-ups, which must not stop a session nobody asked about.
     public func open(_ id: String, configDir: String? = nil, ask: Bool = false, localOK: Bool = false,
                      reopenLost: Bool = false) throws -> OpenResult {
+        // Fast path: the session's iTerm2 tab is in the last tab read and iTerm2's API is connected. One message,
+        // no `osascript`, no scan of every tab and no rescan of the processes first. Anything else (tab opened since
+        // the last read, session unknown to iTerm2, API off) takes the AppleScript path below.
+        if let activate = activateITermSession, let tty = live.live(sessionID: id)?.tty,
+           let tab = live.tabs().first(where: { $0.tty == tty && $0.kind == .iterm }), activate(tab.id) {
+            return OpenResult(action: "focus", command: nil,
+                              outcome: ScriptOutcome(ran: true, output: "ok", handoff: nil, bundleID: TerminalKind.iterm.bundleID))
+        }
         _ = live.refreshNow()
         if let l = live.live(sessionID: id) {
             // The terminal is asked first, not the cached tab list: that list can lag behind a tab opened since

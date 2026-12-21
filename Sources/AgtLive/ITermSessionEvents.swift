@@ -16,7 +16,47 @@ public final class ITermSessionEvents: @unchecked Sendable {
     /// iTerm2 session ids (AppleScript `unique id`) of every session shown in a tab, split pane or floating pane.
     public var onLayout: ((Set<String>) -> Void)?
 
+    /// The open connection, reused to bring a session to the front: one message instead of an AppleScript scan.
+    private let lock = NSLock()
+    private var connection: ITermAPIConnection?
+    private var nextID: Int64 = 100
+    private var pending: [Int64: (done: DispatchSemaphore, status: UInt64?)] = [:]
+
     public init(iterm: ITerm) { self.iterm = iterm }
+
+    /// Selects iTerm2 session `id` (AppleScript `unique id`), its tab and its window, and activates iTerm2.
+    /// False when the API is not connected, the session is unknown to iTerm2, or no answer came within `timeout`:
+    /// the caller then falls back to AppleScript.
+    ///
+    /// Why: going to a tab through AppleScript means an `osascript` process and a scan of every tab; measured on
+    /// 2026-12-21 with 66 tabs, 0.18 to 0.48 s before anything moved. The API answers in under a millisecond.
+    public func activate(sessionID id: String, timeout: TimeInterval = 1) -> Bool {
+        lock.lock()
+        guard let c = connection else { lock.unlock(); return false }
+        let rid = nextID; nextID += 1
+        let done = DispatchSemaphore(value: 0)
+        pending[rid] = (done, nil)
+        lock.unlock()
+        defer { lock.lock(); pending[rid] = nil; lock.unlock() }
+        do { try c.send(Self.activate(id: rid, sessionID: id)) } catch { return false }
+        guard done.wait(timeout: .now() + timeout) == .success else { return false }
+        lock.lock(); defer { lock.unlock() }
+        return pending[rid]?.status == 0
+    }
+
+    private func answered(_ id: Int64, status: UInt64) {
+        lock.lock(); defer { lock.unlock() }
+        guard let p = pending[id] else { return }
+        pending[id] = (p.done, status)
+        p.done.signal()
+    }
+
+    private func connected(_ c: ITermAPIConnection?) {
+        lock.lock(); defer { lock.unlock() }
+        connection = c
+        // A connection lost while a request waited: its answer will not come.
+        if c == nil { for p in pending.values { p.done.signal() } }
+    }
 
     public func start() {
         let t = Thread { [self] in run() }
@@ -36,13 +76,17 @@ public final class ITermSessionEvents: @unchecked Sendable {
                     let c = try ITermAPIConnection(cookieAndKey: cookie)
                     try c.send(Self.subscribe(id: 1, type: Self.layoutChange))
                     c.setReadTimeout(0)
+                    connected(c)
                     AgtLog.shared.info("iTerm : fermetures d'onglets suivies en direct")
                     lastError = ""
                     delay = 5
                     while true {
-                        if let sessions = Self.layout(try c.next()) { onLayout?(sessions) }
+                        let msg = try c.next()
+                        if let sessions = Self.layout(msg) { onLayout?(sessions) }
+                        else if let (id, status) = Self.activateResponse(msg) { answered(id, status: status) }
                     }
                 } catch {
+                    connected(nil)
                     // Once per distinct failure: iTerm quitting or its API turned off would otherwise fill the log.
                     let e = "\(error)"
                     if e != lastError { AgtLog.shared.warn("iTerm : événements de session indisponibles : \(e)"); lastError = e }
@@ -54,6 +98,25 @@ public final class ITermSessionEvents: @unchecked Sendable {
     }
 
     static let layoutChange: UInt64 = 8
+
+    /// `ClientOriginatedMessage { id; activate_request (114) { session_id 3; order_window_front 4; select_tab 5;
+    /// select_session 6; activate_app 7 { ignoring_other_apps 2 } } }`.
+    static func activate(id: Int64, sessionID: String) -> [UInt8] {
+        ITermAPI.request(id: id, field: 114, ITermAPI.field(3, string: sessionID) + ITermAPI.field(4, varint: 1)
+            + ITermAPI.field(5, varint: 1) + ITermAPI.field(6, varint: 1) + ITermAPI.field(7, bytes: ITermAPI.field(2, varint: 1)))
+    }
+
+    /// Request id and status of `ServerOriginatedMessage { id 1; activate_response (114) { status 1 } }`; an absent
+    /// status is OK (0). Nil for any other message.
+    static func activateResponse(_ msg: [UInt8]) -> (Int64, UInt64)? {
+        guard let r = ITermAPI.bytes(msg, 114) else { return nil }
+        var id: Int64?
+        for (n, v) in ITermAPI.fields(msg) where n == 1 { if case .varint(let x) = v { id = Int64(bitPattern: x) } }
+        guard let id else { return nil }
+        var status: UInt64 = 0
+        for (n, v) in ITermAPI.fields(r) where n == 1 { if case .varint(let x) = v { status = x } }
+        return (id, status)
+    }
 
     /// `ClientOriginatedMessage { id; notification_request (103) { subscribe 2 = true; notification_type 3 } }`.
     /// No session (field 1): the layout notification is posted for every change.
