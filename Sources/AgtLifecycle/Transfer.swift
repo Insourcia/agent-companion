@@ -233,7 +233,7 @@ public final class Transfer: @unchecked Sendable {
         if let l = lifecycle.live.refreshNow().first(where: { ($0.entry.cwd.map(normalizeCwd) ?? "") == A || ($0.entry.cwd ?? "").hasPrefix(A + "/") }) {
             throw AgtError.refused(L(format: "a session is running in this project (pid %@): put it to sleep or close it first", "\(l.entry.pid)"))
         }
-        let profiles = try lifecycle.db.read { db in try ProfileRow.fetchAll(db) }
+        let profiles = try lifecycle.db.read { db in try ProfileRow.fetchAll(db) }.filter { $0.agent == "claude-code" }
         let cwds = Set(try lifecycle.db.read { db in
             try String.fetchAll(db, sql: "SELECT cwd FROM projects WHERE cwd=? OR cwd LIKE ? ESCAPE '\\'", arguments: [A, Self.likePrefix(A + "/")])
         } + [A])

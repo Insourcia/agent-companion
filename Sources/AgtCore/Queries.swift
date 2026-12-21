@@ -483,6 +483,7 @@ public enum Queries {
 
     /// Claude Code resume command (the daemon's agent source produces the same one).
     public static func resumeCommand(sessionID: String, configDir: String, cwd: String?) -> String {
+        if OpenCode.isSessionID(sessionID) { return OpenCode.resumeCommand(sessionID: sessionID, cwd: cwd) }
         var cmd = ""
         if let cwd { cmd += "cd \(shellQuoted(cwd)) && " }
         return cmd + ProfileLaunch.command(configDir: configDir, arguments: ["--resume", sessionID])

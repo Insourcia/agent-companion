@@ -333,7 +333,7 @@ public final class LLMEngine: @unchecked Sendable {
             // Most recently active profile first: it is the one that is signed in. A profile folder no longer in use
             // (e.g. ~/.claude kept for its shared links) would otherwise come first in alphabetical order.
             try Row.fetchAll(db, sql: """
-                SELECT p.label, p.config_dir FROM profiles p WHERE p.enabled=1
+                SELECT p.label, p.config_dir FROM profiles p WHERE p.enabled=1 AND p.agent='claude-code'
                 ORDER BY (SELECT max(s.last_message_at) FROM session_copies c JOIN sessions s ON s.id=c.session_id WHERE c.profile_id=p.id) DESC,
                          p.config_dir
                 """)

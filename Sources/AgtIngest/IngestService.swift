@@ -19,7 +19,15 @@ public final class IngestService: @unchecked Sendable {
     /// Called at the end of each pass, with the identifiers of the sessions touched (for the follow-up tasks).
     public var onSessionsTouched: ((Set<String>) -> Void)?
 
-    public init(ingester: Ingester) { self.ingester = ingester }
+    /// opencode sessions, read from its database (nil disables the source).
+    let openCode: OpenCodeIngester?
+    var openCodeTimer: DispatchSourceTimer?
+    var openCodeStamp: Date?
+
+    public init(ingester: Ingester, openCode: OpenCodeIngester? = nil) {
+        self.ingester = ingester
+        self.openCode = openCode
+    }
 
     public func currentStatus() -> IngestStatus {
         lock.lock(); var s = status; lock.unlock()
@@ -38,6 +46,7 @@ public final class IngestService: @unchecked Sendable {
             }
             self.scan()
             self.restartWatching()
+            self.startOpenCode()
             self.backfillCacheSplit()
             self.backfillEffort()
             self.backfillLinks()
@@ -57,6 +66,7 @@ public final class IngestService: @unchecked Sendable {
 
     /// Full scan; called on the ingestion queue.
     func scan() {
+        if openCodeTimer != nil { scanOpenCode(force: true) }
         let t0 = DispatchTime.now()
         setStatus { $0.running = true; $0.files_done = 0 }
         do {
@@ -138,6 +148,39 @@ public final class IngestService: @unchecked Sendable {
         }
     }
 
+    // MARK: opencode
+
+    /// opencode writes to one SQLite database: its modification date is checked every 3 s (a stat, no read),
+    /// and the database is read only when it changed. The 60 s full scan also covers a missed change.
+    func startOpenCode() {
+        guard let openCode else { return }
+        do { try openCode.syncProfile() } catch { AgtLog.shared.error("opencode : profil : \(error)") }
+        scanOpenCode(force: true)
+        let t = DispatchSource.makeTimerSource(queue: queue)
+        t.schedule(deadline: .now() + 3, repeating: 3, leeway: .seconds(1))
+        t.setEventHandler { [weak self] in self?.scanOpenCode(force: false) }
+        t.resume()
+        openCodeTimer = t
+    }
+
+    func scanOpenCode(force: Bool) {
+        guard let openCode else { return }
+        if openCodeStamp == nil, openCode.isInstalled { _ = try? openCode.syncProfile() }
+        let stamp = openCode.changeStamp()
+        guard force || stamp != openCodeStamp else { return }
+        openCodeStamp = stamp
+        do {
+            let (c, touched) = try openCode.scan()
+            if c.inserted > 0 { AgtLog.shared.info("opencode : \(c.created) nouvelles, \(c.appended) ajouts, \(c.inserted) messages") }
+            if !touched.isEmpty {
+                onProfilesChanged?()
+                onSessionsTouched?(touched)
+            }
+        } catch {
+            AgtLog.shared.error("opencode : \(error)")
+        }
+    }
+
     public func scanNow(completion: @escaping (IngestStatus) -> Void) {
         queue.async { self.scan(); completion(self.currentStatus()) }
     }
@@ -158,7 +201,7 @@ public final class IngestService: @unchecked Sendable {
 
     func restartWatching() {
         let dirs: [String] = ((try? ingester.db.read { try ProfileRow.fetchAll($0) }) ?? [])
-            .filter(\.enabled)
+            .filter { $0.enabled && $0.agent == ingester.source.agent }
             .flatMap { ingester.source.watchedDirectories(configDir: $0.configDir) }
             .filter { FileManager.default.fileExists(atPath: $0) }
         guard dirs != watched else { return }

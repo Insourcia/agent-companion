@@ -131,7 +131,7 @@ public final class Ingester: @unchecked Sendable {
 
     /// Full scan of the active profiles. Returns the counters.
     public func fullScan(progress: ((Int, Int) -> Void)? = nil) throws -> IngestCounters {
-        let profiles = try db.read { try ProfileRow.fetchAll($0).filter(\.enabled) }
+        let profiles = try db.read { try ProfileRow.fetchAll($0).filter { $0.enabled && $0.agent == source.agent } }
         var files: [(TranscriptFile, ProfileRow)] = []
         for p in profiles {
             for t in source.transcripts(configDir: p.configDir) { files.append((t, p)) }
@@ -201,7 +201,7 @@ public final class Ingester: @unchecked Sendable {
     /// Handles a single path reported by FSEvents.
     public func ingest(path: String) throws -> IngestCounters {
         var c = IngestCounters()
-        let profiles = try db.read { try ProfileRow.fetchAll($0).filter(\.enabled) }
+        let profiles = try db.read { try ProfileRow.fetchAll($0).filter { $0.enabled && $0.agent == source.agent } }
         guard let p = profiles.first(where: { path.hasPrefix(source.projectsDirPrefix($0.configDir)) }),
               var t = source.describe(path: path, configDir: p.configDir) else { return c }
         if let attrs = try? FileManager.default.attributesOfItem(atPath: path), let size = attrs[.size] as? Int64 {

@@ -234,7 +234,7 @@ public final class LiveService: @unchecked Sendable {
 
     func refresh() {
         tick += 1
-        guard let profiles = try? db.read({ try ProfileRow.fetchAll($0) }) else { return }
+        guard let profiles = try? db.read({ try ProfileRow.fetchAll($0).filter { $0.agent == "claude-code" } }) else { return }
         let table = Processes.all()
         let all = Registry.live(profiles: profiles, table: table)
         leftovers.observe(table: table, sessions: all)
