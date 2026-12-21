@@ -56,6 +56,9 @@ struct MenuBarPopover: View {
                 .padding(.horizontal, 14).padding(.bottom, 14)
             }
             .scrollIndicators(.never)
+            // On open, macOS puts keyboard focus on the first control (the profile tabs) and rings it, which reads
+            // as a selected state. The popover is driven by the mouse: no focus ring anywhere in it.
+            .focusEffectDisabled()
             .frame(maxHeight: 640)
             .fixedSize(horizontal: false, vertical: true)
             Rectangle().fill(theme.line).frame(height: 1)

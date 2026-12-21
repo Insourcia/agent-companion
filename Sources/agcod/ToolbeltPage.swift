@@ -12,6 +12,7 @@ enum ToolbeltPage {
             "none": L("No open session"),
             "wake": L("Wake"),
             "sleep": L("Sleep"),
+            "dismiss": L("Dismiss this countdown"),
             "working": L("Working"),
             "unread": L("To read"),
             "idle": L("Idle"),
@@ -75,6 +76,8 @@ enum ToolbeltPage {
       background:transparent; color:var(--dim); cursor:pointer; }
     .row:hover button { color:var(--fg); }
     button:disabled { opacity:.5; }
+    .sub button.dismiss { border:none; padding:0 3px; font-size:12px; line-height:1; color:var(--dim); }
+    .sub button.dismiss:hover { color:var(--fg); }
     .quota { padding:3px 4px; }
     .qline { display:flex; justify-content:space-between; gap:6px; font-size:11px; }
     .qline .lab { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
@@ -147,6 +150,9 @@ enum ToolbeltPage {
         const c = el('span', hot ? 'hot' : 'warm', fmt(s.compaction ? S.compacts : S.cache, dur(left)));
         c.dataset.deadline = s.cache_deadline; c.dataset.window = s.cache_window; c.dataset.compaction = s.compaction ? 1 : '';
         parts.push(c);
+        const x = el('button', 'dismiss', '×'); x.title = S.dismiss;
+        x.onclick = e => { e.stopPropagation(); act('dismiss_cache', s.id, x); };
+        parts.push(x);
       }
       if (!parts.length || k === 'asleep') parts.unshift(el('span', '', s.project));
       parts.forEach((p, i) => { if (i) sub.append(' · '); sub.append(p); });

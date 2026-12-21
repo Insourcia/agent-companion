@@ -220,7 +220,7 @@ final class ToolbeltServer: @unchecked Sendable {
             var lf = SessionFilter(); lf.scope = .live
             var af = SessionFilter(); af.scope = .asleep; af.limit = 30
             let live = try Queries.sessions(db, filter: lf)
-            return (live, try Queries.sessions(db, filter: af), try PromptCache.load(db, sessionIDs: live.map(\.id)))
+            return (live, try Queries.sessions(db, filter: af), try CacheDismissals.loadVisible(db, sessionIDs: live.map(\.id)))
         }
         func row(_ s: SessionSummary) -> JSONValue {
             var o: [String: JSONValue] = ["id": .string(s.id), "title": .string(s.title), "project": .string(s.projectName),
@@ -279,6 +279,7 @@ final class ToolbeltServer: @unchecked Sendable {
         case "open": method = "sessions.open"
         case "wake": method = "sessions.wake"
         case "sleep": method = "sessions.sleep"; params["wait_idle"] = .bool(true)
+        case "dismiss_cache": method = "caches.dismiss"
         default: throw AgtError.invalid("unknown action")
         }
         let r = try d.server.invoke(method, .object(params))

@@ -266,6 +266,13 @@ extension Services {
             let id = try d.resolveSession(try ids(p)[0])
             return ["session": .string(id), "command": .string(try lifecycle.target(id).resumeCommand)]
         }
+        // Hides a session's cache countdown in the app and the toolbelt, until its next request.
+        s.register("caches.dismiss") { p in
+            let id = try d.resolveSession(try ids(p)[0])
+            let done = try d.db.write { try CacheDismissals.dismiss($0, sessionID: id) }
+            if done { d.server.notifyChanged(["sessions"]) }
+            return ["session": .string(id), "dismissed": .bool(done)]
+        }
         s.register("sessions.sleep") { p in
             let list = try ids(p).map { try d.resolveSession($0) }
             let r = lifecycle.sleep(list, note: p?["note"]?.stringValue, force: p?["force"]?.boolValue ?? false,

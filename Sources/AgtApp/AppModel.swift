@@ -285,7 +285,7 @@ final class AppModel: ObservableObject {
                 // `profile_accounts` is missing until the daemon has migrated the database (schema 9).
                 return (sessions, try Queries.subagentsBySession(db), try Queries.profiles(db),
                         (try? AccountSwitch.detect(db)) ?? [],
-                        (try? PromptCache.load(db, sessionIDs: sessions.filter { $0.state.isLive }.map(\.id))) ?? [:])
+                        (try? CacheDismissals.loadVisible(db, sessionIDs: sessions.filter { $0.state.isLive }.map(\.id))) ?? [:])
             }
             await MainActor.run {
                 guard let self else { return }
@@ -458,7 +458,7 @@ final class AppModel: ObservableObject {
     /// the last stretch, so the bar is redrawn once a second for a few minutes and not at all otherwise.
     func updateCacheCountdown(now: Date = Date()) {
         let on = UserDefaults.standard.object(forKey: CacheCountdown.settingKey) as? Bool ?? true
-        let caches = promptCaches.filter { dismissedCacheCountdowns[$0.key] != $0.value.lastAt }
+        let caches = promptCaches
         let next = on ? PromptCacheWatch.current(sessions, caches: caches, at: now).map { s, c in
             CacheCountdown(sessionID: s.id, title: s.title, seconds: Int(c.remaining(at: now).rounded(.up)), urgency: CacheUrgency(c, at: now),
                            compaction: c.endsInCompaction)
@@ -467,16 +467,12 @@ final class AppModel: ObservableObject {
         scheduleCacheCheck(at: on ? PromptCacheWatch.nextCheck(sessions, caches: caches, at: now) : nil)
     }
 
-    /// Sessions whose countdown the user dismissed, keyed to the request that warmed the cache: the next request
-    /// starts a new cache, and its countdown shows again.
-    private var dismissedCacheCountdowns: [String: Date] = [:]
-
-    /// Hides the current countdown; another session's, if one is in its last stretch, takes its place.
+    /// Hides a session's countdown until its next request, here and in the iTerm toolbelt (the daemon records it,
+    /// `CacheDismissals`); another session's, if one is in its last stretch, takes its place in the menu bar.
     func dismissCacheCountdown(_ sessionID: String) {
-        guard let c = promptCaches[sessionID] else { return }
-        dismissedCacheCountdowns[sessionID] = c.lastAt
-        dismissedCacheCountdowns = dismissedCacheCountdowns.filter { promptCaches[$0.key]?.lastAt == $0.value }
+        promptCaches[sessionID] = nil
         updateCacheCountdown()
+        Task { _ = await act("caches.dismiss", ["ids": .array([.string(sessionID)])]); reload() }
     }
 
     /// One timer for the countdown: a tick each second while it runs, otherwise a single wake-up when the next

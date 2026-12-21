@@ -153,3 +153,41 @@ public enum PromptCacheWatch {
             .map { $0.deadline.addingTimeInterval(-$0.countdownWindow) }.min()
     }
 }
+
+/// Cache countdowns the user dismissed, shared by the app (menu bar, lists) and the iTerm toolbelt. Each entry is keyed
+/// to the request that warmed the cache: the next request starts a new cache, and its countdown shows again.
+/// Display only: hibernation still reads every cache.
+public enum CacheDismissals {
+    static let key = "prompt_cache.dismissed"
+
+    public static func read(_ db: Database) throws -> [String: Int64] {
+        guard let s = try String.fetchOne(db, sql: "SELECT value FROM settings WHERE key=?", arguments: [key]),
+              let d = try? JSONDecoder().decode([String: Int64].self, from: Data(s.utf8)) else { return [:] }
+        return d
+    }
+
+    static func stamp(_ c: PromptCache) -> Int64 { Int64((c.lastAt.timeIntervalSince1970 * 1000).rounded()) }
+
+    /// Records the dismissal of the session's current cache, and drops entries whose cache has since been replaced.
+    @discardableResult
+    public static func dismiss(_ db: Database, sessionID: String) throws -> Bool {
+        guard let c = try PromptCache.load(db, sessionID: sessionID) else { return false }
+        var all = try read(db)
+        all[sessionID] = stamp(c)
+        let current = try PromptCache.load(db, sessionIDs: Array(all.keys))
+        all = all.filter { id, at in current[id].map(stamp) == at }
+        let json = String(data: try JSONEncoder().encode(all), encoding: .utf8) ?? "{}"
+        try db.execute(sql: "INSERT INTO settings(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+                       arguments: [key, json])
+        return true
+    }
+
+    /// The caches whose countdown is still shown.
+    public static func visible(_ caches: [String: PromptCache], dismissed: [String: Int64]) -> [String: PromptCache] {
+        caches.filter { dismissed[$0.key] != stamp($0.value) }
+    }
+
+    public static func loadVisible(_ db: Database, sessionIDs: [String]) throws -> [String: PromptCache] {
+        visible(try PromptCache.load(db, sessionIDs: sessionIDs), dismissed: (try? read(db)) ?? [:])
+    }
+}
