@@ -222,6 +222,22 @@ final class AppModel: ObservableObject {
     @Published var exportTarget: ExportTarget?
     /// Profile whose recent sessions are being moved to another account (`ProfileSwitchSheet`).
     @Published var switchFrom: QuotaCardData?
+    /// Shows the restart of open sessions (`RestartSessionsSheet`).
+    @Published var showRestart = false
+    /// Open sessions running an older Claude Code than the installed one (`sessions.restart_plan`).
+    @Published var outdatedSessions = 0
+    private var outdatedCheckedAt: Date?
+
+    /// Asks the daemon at most every 5 minutes: it runs `claude --version` (cached 10 min) and reads the live registry.
+    func refreshOutdatedSessions(force: Bool = false) {
+        if !force, let t = outdatedCheckedAt, Date().timeIntervalSince(t) < 300 { return }
+        outdatedCheckedAt = Date()
+        Task {
+            guard let r = await act("sessions.restart_plan", [:]) else { return }
+            let n = Int(r["outdated"]?.intValue ?? 0)
+            if n != outdatedSessions { outdatedSessions = n }
+        }
+    }
 
     let paths = AgtPaths()
     let client: AgtEventClient
@@ -276,6 +292,7 @@ final class AppModel: ObservableObject {
 
     /// Rereads the list; coalesces close requests (events arrive in batches of 250 ms).
     func reload() {
+        refreshOutdatedSessions()
         if reloadTask != nil { pendingReload = true; return }
         guard let db = openDB() else { return }
         reloadTask = Task.detached(priority: .userInitiated) { [weak self] in

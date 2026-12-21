@@ -72,6 +72,7 @@ extension Services {
         startRoomGuard(d, lc)
         registerLifecycleMethods(d)
         registerSwitchMethods(d)
+        registerRestartMethods(d)
         startLeftovers(d)
         registerRecapMethods(d)
     }

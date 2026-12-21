@@ -78,6 +78,7 @@ struct RootView: View {
         .sheet(item: $model.shownAnalysis) { a in AnalysisSheet(analysis: a) }
         .sheet(item: $model.exportTarget) { t in ExportSheet(target: t) }
         .sheet(item: $model.switchFrom) { ProfileSwitchSheet(from: $0) }
+        .sheet(isPresented: $model.showRestart) { RestartSessionsSheet() }
         .navigationTitle(model.pane.label)
         .onChange(of: model.settingsRequest) { _, pane in
             guard let pane else { return }
@@ -337,6 +338,7 @@ struct AppCommands: Commands {
                 ForEach(movable) { c in Button(c.label) { model.switchFrom = c } }
             }
             .disabled(movable.isEmpty)
+            Button("Restart open sessions…") { model.showRestart = true }
             Divider()
             Button("Go to tab / Wake") { model.primaryAction(model.selection) }
                 .keyboardShortcut("o", modifiers: [.command])

@@ -42,6 +42,15 @@ struct MenuBarPopover: View {
                     }
                     // What awaits an action comes before quotas: a forgotten permission blocks a session.
                     if !waiting.isEmpty { waitingSection(waiting) }
+                    if model.outdatedSessions > 0 {
+                        Button { model.showRestart = true; AppActivation.bringToFront(openWindow) } label: {
+                            Label(model.outdatedSessions == 1 ? L("1 session runs an older Claude Code: restart it")
+                                  : L(format: "%lld sessions run an older Claude Code: restart them", model.outdatedSessions),
+                                  systemImage: "arrow.clockwise.circle")
+                                .font(.system(size: 12, weight: .medium)).foregroundStyle(theme.accent)
+                        }
+                        .buttonStyle(.plain)
+                    }
                     PopoverCacheRow(store: model.cacheCountdown)
                     if model.quotaCards.count > 1 {
                         PopoverProfileTabs(cards: model.quotaCards, selected: selected?.profileID) { selectedRaw = Int($0) }
@@ -108,6 +117,9 @@ struct MenuBarPopover: View {
                 .help(model.daemonConnected ? L("Daemon running") : L("Daemon unreachable"))
                 .accessibilityLabel(model.daemonConnected ? L("Daemon running") : L("Daemon unreachable"))
             Menu {
+                Button(model.outdatedSessions > 0 ? L(format: "Restart open sessions (%lld outdated)…", model.outdatedSessions)
+                       : L("Restart open sessions…")) { model.showRestart = true; AppActivation.bringToFront(openWindow) }
+                Divider()
                 MenuBarQuotaMenu()
             } label: {
                 Image(systemName: "ellipsis.circle").font(.system(size: 14))

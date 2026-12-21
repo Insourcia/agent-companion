@@ -476,3 +476,49 @@ struct ITermCaptureCommand: ParsableCommand {
         if let id = r["stored"]?.intValue { print(L(format: "snapshot %lld saved", id)) } else { print(L("layout unchanged: nothing saved")) }
     }
 }
+
+struct RestartCommand: ParsableCommand {
+    static let configuration = CommandConfiguration(commandName: "restart",
+        abstract: L("Restart open sessions in their tab, to load a new Claude Code version or model."))
+    @Argument(help: ArgumentHelp(L("Sessions (IDs or prefixes)."))) var sessions: [String] = []
+    @Flag(name: .long, help: ArgumentHelp(L("Every open session without a command running in the background."))) var all = false
+    @Flag(name: .long, help: ArgumentHelp(L("Open sessions running an older Claude Code than the installed one."))) var outdated = false
+    @Option(name: .long, help: ArgumentHelp(L("Model to resume with (--model), e.g. opus."))) var model: String?
+    @Flag(name: .long, help: ArgumentHelp(L("List the open sessions and their version without restarting."))) var list = false
+    @OptionGroup var opts: JSONOption
+
+    func run() throws {
+        let plan = daemonCall("sessions.restart_plan", [:])
+        let items = plan["items"]?.arrayValue ?? []
+        if list {
+            if opts.json { printJSON(plan); return }
+            print(L(format: "Installed Claude Code: %@", plan["installed"]?.stringValue ?? "?"))
+            for i in items {
+                let mark = i["outdated"]?.boolValue == true ? "↻" : " "
+                print("\(mark) \(String(i["id"]?.stringValue?.prefix(8) ?? "?"))  \(i["version"]?.stringValue ?? "?")  \(i["title"]?.stringValue ?? "")")
+            }
+            return
+        }
+        var ids = sessions
+        if all || outdated {
+            ids += items.filter { $0["caution"] == nil || $0["caution"] == .null }
+                .filter { !outdated || $0["outdated"]?.boolValue == true }
+                .compactMap { $0["id"]?.stringValue }
+        }
+        guard !ids.isEmpty else { fail(L("specify sessions, --all or --outdated"), code: ExitCode.validationFailure.rawValue) }
+        var p: [String: JSONValue] = ["ids": .array(ids.map { .string($0) }), "local_ok": true]
+        if let model { p["model"] = .string(model) }
+        _ = daemonCall("sessions.restart", .object(p))
+        var shown = 0
+        while true {
+            Thread.sleep(forTimeInterval: 1)
+            let st = daemonCall("sessions.restart_status", [:])
+            let done = st["items"]?.arrayValue ?? []
+            for i in done.dropFirst(shown) {
+                print("\(String(i["id"]?.stringValue?.prefix(8) ?? "?"))  \(i["outcome"]?.stringValue ?? "?")  \(i["detail"]?.stringValue ?? "")")
+            }
+            shown = done.count
+            if st["running"]?.boolValue != true { break }
+        }
+    }
+}

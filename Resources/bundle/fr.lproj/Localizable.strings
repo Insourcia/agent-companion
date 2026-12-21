@@ -4378,3 +4378,32 @@
 "iTerm2 closed the API connection" = "iTerm2 a fermé la connexion à son API";
 "%@ d" = "%@ j";
 "Dismiss this countdown" = "Masquer ce compte à rebours";
+
+/* Restart open sessions */
+"Restart open sessions" = "Relancer les sessions ouvertes";
+"Restart open sessions…" = "Relancer les sessions ouvertes…";
+"Restart open sessions (%lld outdated)…" = "Relancer les sessions ouvertes (%lld à mettre à jour)…";
+"1 session runs an older Claude Code: restart it" = "1 session tourne sur une ancienne version de Claude Code : relance-la";
+"%lld sessions run an older Claude Code: restart them" = "%lld sessions tournent sur une ancienne version de Claude Code : relance-les";
+"Installed Claude Code: %@" = "Claude Code installé : %@";
+"No open session." = "Aucune session ouverte.";
+"Force the model" = "Forcer le modèle";
+"Each session finishes its turn, stops, then resumes in its tab (iTerm) with the installed Claude Code. Text typed in its prompt and not sent is lost. Its first message after the restart reads the whole context again without cache. With Force the model, the session resumes with --model and that alias or name." = "Chaque session finit son tour, s'arrête, puis reprend dans son onglet (iTerm) avec le Claude Code installé. Le texte tapé dans son prompt et pas encore envoyé est perdu. Son premier message après la relance relit tout le contexte sans cache. Avec Forcer le modèle, la session reprend avec --model et cet alias ou ce nom.";
+"Restarting…" = "Relance…";
+"Restart %lld sessions" = "Relancer %lld sessions";
+"Runs an older Claude Code than the one installed" = "Tourne sur une version de Claude Code plus ancienne que celle installée";
+"Claude Code version of this session" = "Version de Claude Code de cette session";
+"working: restarted once its turn ends" = "au travail : relancée à la fin de son tour";
+"restarted in its tab" = "relancée dans son onglet";
+"stopped: Return in its tab resumes it" = "arrêtée : Entrée dans son onglet la reprend";
+"left running" = "laissée en marche";
+"still busy, or a new turn started: left running" = "toujours occupée, ou un nouveau tour a commencé : laissée en marche";
+"restarted" = "relancée";
+"invalid model: %@" = "modèle invalide : %@";
+"a restart is already in progress" = "une relance est déjà en cours";
+"Restart open sessions in their tab, to load a new Claude Code version or model." = "Relancer les sessions ouvertes dans leur onglet, pour charger une nouvelle version de Claude Code ou un nouveau modèle.";
+"Every open session without a command running in the background." = "Toutes les sessions ouvertes sans commande en arrière-plan.";
+"Open sessions running an older Claude Code than the installed one." = "Les sessions ouvertes qui tournent sur un Claude Code plus ancien que celui installé.";
+"Model to resume with (--model), e.g. opus." = "Modèle de reprise (--model), par exemple opus.";
+"List the open sessions and their version without restarting." = "Lister les sessions ouvertes et leur version sans relancer.";
+"specify sessions, --all or --outdated" = "indique des sessions, --all ou --outdated";
