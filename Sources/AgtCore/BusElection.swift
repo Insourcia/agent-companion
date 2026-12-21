@@ -38,7 +38,6 @@ public enum BusElection {
     public enum Reason: Equatable, Sendable {
         case channel(String)
         case words([String])
-        case scopeOnly
     }
 
     /// The elected session, nil if no rival is in the message's scope.
@@ -70,9 +69,10 @@ public enum BusElection {
             return a.0.session < b.0.session
         }) else { return nil }
         if let channel = best.3 { return (best.0.session, .channel(channel)) }
-        if !best.2.isEmpty { return (best.0.session, .words(best.2)) }
-        let broad = scope == nil || scope == "" || scope == "all"
-        return broad ? nil : (best.0.session, .scopeOnly)
+        // No word in common elects nobody, even within a scope: the most recent session of the repository took
+        // whatever came (2026-12-21: a ClickHouse incident scoped `app` went to the session on the /usage page).
+        // The thread stays free in the app, where the user hands it to a session.
+        return best.2.isEmpty ? nil : (best.0.session, .words(best.2))
     }
 
     /// Grammar words of four letters or more, French and English, folded like `words`: they say nothing of a topic.
@@ -111,10 +111,12 @@ public enum BusElection {
     }
 
     /// Lowercased words without accents: four letters or more, short words matching everything, plus acronyms of two
-    /// or three capitals (OCR, B2, CH), which name a topic as surely as a long word.
+    /// or three capitals (OCR, B2, CH), which name a topic as surely as a long word. A snake_case identifier stays one
+    /// word: split, `max_server_memory_usage` gave "usage", and on 2026-12-21 a ClickHouse incident went to the session
+    /// on the /usage page.
     static func words(_ s: String) -> Set<String> {
         var out = Set<String>()
-        for token in s.split(whereSeparator: { !$0.isLetter && !$0.isNumber }).map(String.init) {
+        for token in s.split(whereSeparator: { !$0.isLetter && !$0.isNumber && $0 != "_" }).map({ String($0).trimmingCharacters(in: CharacterSet(charactersIn: "_")) }) {
             let folded = token.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: nil)
             if token.count >= 4 {
                 out.insert(folded)

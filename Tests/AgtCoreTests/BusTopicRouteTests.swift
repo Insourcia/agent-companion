@@ -132,7 +132,7 @@ struct BusTopicRouteTests {
     /// Victor's go. Words both parts have set neither apart, and the follower keeps the message without a clear margin.
     @Test func aTopicHandedToAnotherSessionStaysWithIt() throws {
         let q = try setUp()
-        try receive(q, seq: 1, "Essai staging OCR calque réussi : SHA1 identique sur 60 actes, rien à reprendre", at: now - 9000)
+        try receive(q, seq: 1, "Essai staging OCR calque de la carte réussi : SHA1 identique sur 60 actes, rien à reprendre", at: now - 9000)
         #expect(try claim(q, map).count == 1)
         try receive(q, seq: 2, "Deuxième relance OCR calque : promote ocr-worker fait une fois le GRANT posé, PC allumé", at: now - 8500)
         #expect(try claim(q, map).count == 1)

@@ -497,9 +497,6 @@ public enum BusDelivery {
         case .words(let w):
             return L(format: "new thread, given to you because your title, folder or channels share these words with it: %@. If the topic belongs to another session, tell the user instead of taking it.",
                      w.joined(separator: ", "))
-        case .scopeOnly:
-            return L(format: "new thread, given to you only because your repository is in its scope (%@), with no word in common. If the topic belongs to another session, tell the user instead of taking it.",
-                     scope ?? "")
         }
     }
 

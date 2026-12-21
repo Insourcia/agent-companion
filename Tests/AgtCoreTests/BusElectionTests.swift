@@ -12,22 +12,23 @@ struct BusElectionTests {
         let app = Rival(session: "app", scopes: ["app"], about: "Refonte du tableau de bord /Users/r/insourcia/app", lastActive: 50)
         let data = Rival(session: "data", scopes: ["data"], about: "Pipeline OCR des bilans /Users/r/insourcia/data", lastActive: 10)
         let any = Rival(session: "any", scopes: ["app", "data"], about: "/Users/r/notes", lastActive: 90)
-        // Out of scope: never elected.
-        #expect(BusElection.elect([app, data], scope: "data", text: "tableau de bord") == "data")
+        // Out of scope: never elected, even when the words match.
+        #expect(BusElection.elect([app, data], scope: "data", text: "tableau de bord") == nil)
+        #expect(BusElection.elect([app, data], scope: "data", text: "tableau de bord et pipeline") == "data")
         // Same scope: the words of the message decide, accents and case ignored.
         #expect(BusElection.elect([app, data, any], scope: nil, text: "Le pipeline OCR échoue sur les BILANS") == "data")
         // No word in common and no particular scope: nobody, the thread stays free in the app.
         #expect(BusElection.elect([app, data, any], scope: nil, text: "salut") == nil)
-        // No word in common but a scope: the most recently active of that scope.
-        #expect(BusElection.elect([app, data, any], scope: "app", text: "salut") == "any")
+        // No word in common, even within a scope: nobody.
+        #expect(BusElection.elect([app, data, any], scope: "app", text: "salut") == nil)
         // Tuned to the message's scope: it wins over relevance.
         let tuned = Rival(session: "tuned", scopes: ["app", "accueil"], channels: ["accueil"], about: "", lastActive: 0)
         #expect(BusElection.elect([app, tuned], scope: "accueil", text: "tableau de bord") == "tuned")
         // Nobody in scope, or a session that receives nothing.
         #expect(BusElection.elect([Rival(session: "x", scopes: nil)], scope: nil, text: "x") == nil)
         // Same score: the identifier decides, so every caller elects the same session.
-        let a = Rival(session: "a", scopes: ["app"]), b = Rival(session: "b", scopes: ["app"])
-        #expect(BusElection.elect([b, a], scope: "app", text: "x") == "a")
+        let a = Rival(session: "a", scopes: ["app"], about: "carte"), b = Rival(session: "b", scopes: ["app"], about: "carte")
+        #expect(BusElection.elect([b, a], scope: "app", text: "la carte") == "a")
     }
 
     @Test func onlyTheElectedSessionClaimsANewThread() throws {
@@ -62,6 +63,15 @@ struct BusElectionTests {
         }
         let first = try q.write { try BusDelivery.claim($0, bus: bus, identity: "alice", session: "app", scopes: ["app"], now: now) }
         #expect(first == 1)
+    }
+
+    /// 2026-12-21: `max_server_memory_usage` gave "usage" and sent a ClickHouse incident to the /usage page session.
+    @Test func snakeCaseIdentifiersStayOneWord() {
+        let w = BusElection.words("plafond max_server_memory_usage, modèle annonces_agg")
+        #expect(w.contains("max_server_memory_usage") && w.contains("annonces_agg"))
+        #expect(!w.contains("usage") && !w.contains("memory"))
+        let usage = Rival(session: "usage", scopes: ["app"], about: "Page usage insourcia.io", lastActive: 99)
+        #expect(BusElection.elect([usage], scope: "app", text: "Silver prod : max_server_memory_usage atteint par annonces_agg") == nil)
     }
 
     @Test func acronymsCountAsTopicWords() {
@@ -99,9 +109,9 @@ struct BusElectionTests {
         // Delivered on its next turn with the reason above the message.
         let text = RoomInbox.context(kept)?.text ?? ""
         #expect(text.contains("Routing: kept for you while you were asleep"))
-        // A sleeping session not tuned to the topic is never handed it.
+        // A sleeping session not tuned to the topic is never handed it, and the live one shares no word: nobody.
         let other = Rival(session: "z", scopes: ["app"], about: "OCR", lastActive: 1, asleep: true)
-        #expect(BusElection.election([rivals[0], other], scope: "app", text: "OCR")?.session == "dark")
+        #expect(BusElection.election([rivals[0], other], scope: "app", text: "OCR") == nil)
     }
 
     @Test func aThreadGivenByHandStaysWithItsNewSession() throws {

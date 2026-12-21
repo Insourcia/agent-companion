@@ -3781,7 +3781,6 @@
 "kept for you while you were asleep: %@" = "gardé pour toi pendant ton sommeil : %@";
 "new thread, given to you because you listen to the channel “%@”." = "nouveau fil, confié à toi parce que tu écoutes le canal « %@ ».";
 "new thread, given to you because your title, folder or channels share these words with it: %@. If the topic belongs to another session, tell the user instead of taking it." = "nouveau fil, confié à toi parce que ton titre, ton dossier ou tes canaux partagent ces mots avec lui : %@. Si le sujet appartient à une autre session, dis-le à l'utilisateur au lieu de le prendre.";
-"new thread, given to you only because your repository is in its scope (%@), with no word in common. If the topic belongs to another session, tell the user instead of taking it." = "nouveau fil, confié à toi seulement parce que ton dépôt est dans sa portée (%@), sans mot en commun. Si le sujet appartient à une autre session, dis-le à l'utilisateur au lieu de le prendre.";
 "bus, thread and session expected" = "bus, fil et session attendus";
 "Give a thread to a session: it follows the thread from now on, with the messages not yet delivered." = "Confier un fil à une session : elle le suit désormais, avec les messages pas encore remis.";
 "Thread #%@ given to session %@ (%lld unanswered message(s) put in its queue)" = "Fil #%@ confié à la session %@ (%lld message(s) sans réponse mis dans sa file)";
