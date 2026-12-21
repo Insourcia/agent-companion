@@ -28,6 +28,9 @@ public struct RegistryEntry: Codable, Sendable, Hashable {
     /// A process `claude remote-control` started for a remote session: it has no terminal tab of its own.
     public var isRemoteBridge: Bool { entrypoint == "sdk-cli" && bridgeSessionId != nil }
 
+    /// Started without a terminal: `claude -p`, the Agent SDK, or `claude remote-control`.
+    public var isHeadless: Bool { entrypoint == "sdk-cli" }
+
     enum K: String, CodingKey {
         case pid, sessionId, cwd, procStart, status, name, version, kind, updatedAt, statusUpdatedAt, waitingFor, messagingSocketPath, entrypoint, bridgeSessionId
     }
@@ -100,9 +103,10 @@ public enum Registry {
             for e in entries(configDir: p.configDir) {
                 guard let info = byPID[e.pid], Processes.isAlive(e.pid),
                       Processes.matches(procStart: e.procStart, startSec: info.startSec) else { continue }
-                // A remote-control process waiting for a first message has written nothing on this Mac: listing it
-                // showed an empty "Untitled session". It appears once its transcript exists.
-                if e.isRemoteBridge && !hasTranscript(e.sessionId, configDir: p.configDir) { continue }
+                // A headless process with no transcript showed as an empty "Untitled session": a remote-control
+                // process waiting for its first message, or a script running `claude -p --no-session-persistence`
+                // (seen 21/12: six at once from a batch run). It appears once its transcript exists.
+                if e.isHeadless && !hasTranscript(e.sessionId, configDir: p.configDir) { continue }
                 let kids = Processes.descendants(of: e.pid, in: table)
                 let u = Processes.usage(e.pid)
                 let kidsUsage = kids.compactMap { Processes.usage($0.pid) }

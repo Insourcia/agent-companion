@@ -232,7 +232,6 @@ final class ToolbeltServer: @unchecked Sendable {
             if let at = s.sleptAt { o["slept_at"] = .int(at) }
             if let at = s.lastMessageAt { o["last_at"] = .int(at) }
             if let c = caches[s.id] {
-                o["context_tokens"] = .int(c.contextTokens)
                 if PromptCacheWatch.watched(s), c.deadline > now {
                     o["cache_deadline"] = .int(Int64(c.deadline.timeIntervalSince1970 * 1000))
                     o["cache_window"] = .int(Int64(c.countdownWindow * 1000))

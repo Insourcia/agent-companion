@@ -757,24 +757,24 @@ public enum Queries {
         return c
     }
 
-    /// Transcript page filtered by role; messages injected by the harness stay hidden unless `showMeta`.
+    /// Transcript page filtered by role, newest first; messages injected by the harness stay hidden unless `showMeta`.
     public static func transcriptPage(_ db: Database, sessionID: String, filter: RoleFilter, showMeta: Bool,
                                       offset: Int, limit: Int) throws -> [TranscriptItem] {
         let rows = try Row.fetchAll(db, sql: """
             SELECT m.*, c.transcript_path FROM messages m LEFT JOIN session_copies c ON c.id=m.copy_id
             WHERE m.session_id=? AND m.subagent_id IS NULL AND m.type IN ('user','assistant')
               AND \(showMeta ? "1" : "m.is_meta=0") AND \(filter.predicate)
-            ORDER BY m.ts, m.byte_offset LIMIT ? OFFSET ?
+            ORDER BY m.ts DESC, m.byte_offset DESC LIMIT ? OFFSET ?
             """, arguments: [sessionID, limit, offset])
         return try items(db, rows)
     }
 
-    /// Rank of a message in the "Tout" (all) filtered list (to open the page that contains it).
+    /// Rank of a message in the "all" list, newest first (to open the page that contains it).
     public static func pageOffset(_ db: Database, sessionID: String, uuid: String, showMeta: Bool) throws -> Int? {
         guard let r = try Row.fetchOne(db, sql: "SELECT ts, byte_offset FROM messages WHERE uuid=? AND session_id=?", arguments: [uuid, sessionID]) else { return nil }
         return try Int.fetchOne(db, sql: """
             SELECT count(*) FROM messages m WHERE m.session_id=? AND m.subagent_id IS NULL AND m.type IN ('user','assistant')
-              AND \(showMeta ? "1" : "m.is_meta=0") AND (m.ts < ? OR (m.ts = ? AND m.byte_offset < ?))
+              AND \(showMeta ? "1" : "m.is_meta=0") AND (m.ts > ? OR (m.ts = ? AND m.byte_offset > ?))
             """, arguments: [sessionID, r["ts"] as Int64?, r["ts"] as Int64?, r["byte_offset"] as Int64?])
     }
 

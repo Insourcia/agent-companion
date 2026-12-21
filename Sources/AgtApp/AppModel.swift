@@ -458,12 +458,25 @@ final class AppModel: ObservableObject {
     /// the last stretch, so the bar is redrawn once a second for a few minutes and not at all otherwise.
     func updateCacheCountdown(now: Date = Date()) {
         let on = UserDefaults.standard.object(forKey: CacheCountdown.settingKey) as? Bool ?? true
-        let next = on ? PromptCacheWatch.current(sessions, caches: promptCaches, at: now).map { s, c in
+        let caches = promptCaches.filter { dismissedCacheCountdowns[$0.key] != $0.value.lastAt }
+        let next = on ? PromptCacheWatch.current(sessions, caches: caches, at: now).map { s, c in
             CacheCountdown(sessionID: s.id, title: s.title, seconds: Int(c.remaining(at: now).rounded(.up)), urgency: CacheUrgency(c, at: now),
                            compaction: c.endsInCompaction)
         } : nil
         if next != cacheCountdown.value { cacheCountdown.value = next }
-        scheduleCacheCheck(at: on ? PromptCacheWatch.nextCheck(sessions, caches: promptCaches, at: now) : nil)
+        scheduleCacheCheck(at: on ? PromptCacheWatch.nextCheck(sessions, caches: caches, at: now) : nil)
+    }
+
+    /// Sessions whose countdown the user dismissed, keyed to the request that warmed the cache: the next request
+    /// starts a new cache, and its countdown shows again.
+    private var dismissedCacheCountdowns: [String: Date] = [:]
+
+    /// Hides the current countdown; another session's, if one is in its last stretch, takes its place.
+    func dismissCacheCountdown(_ sessionID: String) {
+        guard let c = promptCaches[sessionID] else { return }
+        dismissedCacheCountdowns[sessionID] = c.lastAt
+        dismissedCacheCountdowns = dismissedCacheCountdowns.filter { promptCaches[$0.key]?.lastAt == $0.value }
+        updateCacheCountdown()
     }
 
     /// One timer for the countdown: a tick each second while it runs, otherwise a single wake-up when the next

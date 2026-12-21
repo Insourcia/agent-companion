@@ -75,7 +75,7 @@ struct TranscriptView: View {
                                 .id(it.uuid)
                         }
                         if loader.hasMore {
-                            Button("Load more") { if let db = model.openDB() { loader.more(db) } }.themedButton().padding()
+                            Button("Load older messages") { if let db = model.openDB() { loader.more(db) } }.themedButton().padding()
                         }
                         if loader.items.isEmpty {
                             Text("No messages for this filter.").font(Typo.secondary).foregroundStyle(theme.muted).padding(20)

@@ -399,6 +399,15 @@ private struct PopoverCacheRow: View {
             }
             .buttonStyle(PopoverRowStyle())
             .help("Go to tab")
+            .overlay(alignment: .topTrailing) {
+                Button { model.dismissCacheCountdown(s.id) } label: {
+                    Image(systemName: "xmark.circle.fill").font(.system(size: 12)).foregroundStyle(theme.muted)
+                }
+                .buttonStyle(.plain)
+                .help("Dismiss this countdown")
+                .accessibilityLabel("Dismiss this countdown")
+                .offset(x: 10, y: -10)
+            }
             .padding(6)
             .background(theme.warn.opacity(theme.isDark ? 0.12 : 0.09), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(theme.warn.opacity(0.35)))

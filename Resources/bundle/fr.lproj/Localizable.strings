@@ -1539,7 +1539,7 @@
 "Export as Markdown" = "Exporter en Markdown";
 "Find…" = "Trouver…";
 "Larger text" = "Texte plus grand";
-"Load more" = "Charger la suite";
+"Load older messages" = "Charger les messages plus anciens";
 "Messages injected by the harness (skills, system reminders), hidden by default" = "Messages injectés par le harnais (skills, rappels système), masqués par défaut";
 "Next match" = "Occurrence suivante";
 "No messages for this filter." = "Aucun message pour ce filtre.";
@@ -4378,3 +4378,4 @@
 "iTerm2's API is not reachable (%@): turn it on in iTerm2 > Settings > General > Magic" = "L'API d'iTerm2 ne répond pas (%@) : active-la dans iTerm2 > Réglages > General > Magic";
 "iTerm2 closed the API connection" = "iTerm2 a fermé la connexion à son API";
 "%@ d" = "%@ j";
+"Dismiss this countdown" = "Masquer ce compte à rebours";

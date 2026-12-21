@@ -11,6 +11,13 @@ import Testing
         #expect(e.isRemoteBridge)
     }
 
+    @Test func printModeProcessIsHeadless() throws {
+        let e = try entry(#"{"pid":58600,"sessionId":"015b6595","kind":"interactive","entrypoint":"sdk-cli","cwd":"/private/tmp"}"#)
+        #expect(e.isHeadless)
+        #expect(!e.isRemoteBridge)
+        #expect(try !entry(#"{"pid":1,"sessionId":"a","entrypoint":"cli"}"#).isHeadless)
+    }
+
     @Test func terminalSessionIsNotABridge() throws {
         #expect(try !entry(#"{"pid":1,"sessionId":"a","entrypoint":"cli"}"#).isRemoteBridge)
         #expect(try !entry(#"{"pid":1,"sessionId":"a"}"#).isRemoteBridge)

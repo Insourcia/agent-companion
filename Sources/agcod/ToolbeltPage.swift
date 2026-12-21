@@ -19,7 +19,6 @@ enum ToolbeltPage {
             "cache": L("Cache %@"),
             "compacts": L("Compacted in %@"),
             "cold": L("Cache expired"),
-            "context": L("%@ tokens"),
             "resets": L("resets in %@"),
             "daemon": L("Agent Companion is not responding"),
             "goto": L("Go to the tab"),
@@ -53,6 +52,9 @@ enum ToolbeltPage {
     html, body { height:100%; }
     body { margin:0; display:flex; flex-direction:column; overflow:hidden; font:12px/1.35 -apple-system, BlinkMacSystemFont, sans-serif; color:var(--fg); background:transparent; }
     h2 { font-size:10px; font-weight:600; text-transform:uppercase; letter-spacing:.04em; color:var(--dim); margin:10px 4px 4px; }
+    h2.fold { cursor:pointer; user-select:none; }
+    h2.fold::before { content:'▾'; display:inline-block; width:10px; transition:transform .12s; }
+    h2.fold.closed::before { transform:rotate(-90deg); }
     .row { display:flex; gap:6px; align-items:flex-start; padding:5px 4px; border-radius:6px; cursor:default; }
     .row:hover { background:var(--hover); }
     .dot { flex:none; width:8px; height:8px; border-radius:50%; margin-top:4px; background:var(--dim); }
@@ -99,7 +101,7 @@ enum ToolbeltPage {
     <div id="list">
     <div id="err" class="err" hidden></div>
     <h2 id="liveh"></h2><div id="live"></div>
-    <h2 id="asleeph" hidden></h2><div id="asleep"></div>
+    <h2 id="asleeph" class="fold" role="button" tabindex="0" hidden></h2><div id="asleep"></div>
     </div>
     <div id="quotas"></div>
     <script>
@@ -117,7 +119,6 @@ enum ToolbeltPage {
       if (h < 48) return h + ' h ' + String(m % 60).padStart(2, '0');
       return fmt(S.days, Math.round(h / 24));
     }
-    function tokens(n) { return n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : Math.round(n / 1000) + 'k'; }
     async function act(action, id, btn) {
       if (btn) btn.disabled = true;
       try {
@@ -147,7 +148,6 @@ enum ToolbeltPage {
         c.dataset.deadline = s.cache_deadline; c.dataset.window = s.cache_window; c.dataset.compaction = s.compaction ? 1 : '';
         parts.push(c);
       }
-      if (s.context_tokens) parts.push(el('span', '', fmt(S.context, tokens(s.context_tokens))));
       if (!parts.length || k === 'asleep') parts.unshift(el('span', '', s.project));
       parts.forEach((p, i) => { if (i) sub.append(' · '); sub.append(p); });
       return sub;
@@ -203,6 +203,17 @@ enum ToolbeltPage {
     const q = document.getElementById('q');
     q.placeholder = S.search;
     function matches(s, words) { const hay = fold(s.title + ' ' + s.project); return words.every(w => hay.includes(w)); }
+    // Folding the asleep list is remembered across reloads of the panel.
+    let asleepFolded = localStorage.getItem('asleepFolded') === '1';
+    function toggleAsleep() {
+      asleepFolded = !asleepFolded;
+      localStorage.setItem('asleepFolded', asleepFolded ? '1' : '0');
+      render();
+    }
+    document.getElementById('asleeph').addEventListener('click', toggleAsleep);
+    document.getElementById('asleeph').addEventListener('keydown', e => {
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleAsleep(); }
+    });
     function render() {
       if (!data) return;
       const now = Date.now() + offset;
@@ -216,7 +227,11 @@ enum ToolbeltPage {
       const ah = document.getElementById('asleeph');
       ah.hidden = !asleep.length;
       ah.textContent = S.asleep + ' (' + asleep.length + ')';
-      document.getElementById('asleep').replaceChildren(...asleep.map(s => row(s, now)));
+      // A search always shows its matches, even in a folded section.
+      const folded = asleepFolded && !words.length;
+      ah.classList.toggle('closed', folded);
+      ah.setAttribute('aria-expanded', String(!folded));
+      document.getElementById('asleep').replaceChildren(...(folded ? [] : asleep.map(s => row(s, now))));
     }
     q.addEventListener('input', render);
     q.addEventListener('keydown', e => { if (e.key === 'Escape') { q.value = ''; render(); } });
