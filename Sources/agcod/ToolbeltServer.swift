@@ -198,6 +198,18 @@ final class ToolbeltServer: @unchecked Sendable {
         queue.async { self.push("data: changed\n\n") }
     }
 
+    /// Agent Companion session shown in the current iTerm2 tab, "" when that tab holds none.
+    private func focusedSession() -> String {
+        guard let id = Services.toolbeltFocus.current, let live = Services.live,
+              let tty = live.tabs().first(where: { $0.id == id })?.tty else { return "" }
+        return live.snapshot().first { $0.tty == tty }?.entry.sessionId ?? ""
+    }
+
+    /// The current tab changed: the panel moves its highlight, nothing else is read again.
+    func focusChanged() {
+        queue.async { self.push("event: tab\ndata: \(self.focusedSession())\n\n") }
+    }
+
     static func same(_ a: String, _ b: String) -> Bool {
         let x = Array(a.utf8), y = Array(b.utf8)
         guard x.count == y.count else { return false }
@@ -265,7 +277,7 @@ final class ToolbeltServer: @unchecked Sendable {
                 return .object(o)
             })])
         }.sorted { ($0["label"]?.stringValue ?? "") < ($1["label"]?.stringValue ?? "") }
-        return .object(["now": .int(Int64(now.timeIntervalSince1970 * 1000)),
+        return .object(["now": .int(Int64(now.timeIntervalSince1970 * 1000)), "focused": .string(focusedSession()),
                         "live": .array(live.map(row)), "asleep": .array(asleep.map(row)), "quotas": .array(quotas)])
     }
 
@@ -296,6 +308,18 @@ final class ToolbeltServer: @unchecked Sendable {
 
 extension Services {
     nonisolated(unsafe) static var toolbelt: ToolbeltServer?
+
+    /// iTerm2 session id of the current tab, kept here since iTerm2's events start before the toolbelt server.
+    final class TabFocus: @unchecked Sendable {
+        private let lock = NSLock()
+        private var id: String?
+        var current: String? { lock.withLock { id } }
+        func set(_ new: String?) {
+            lock.withLock { id = new }
+            Services.toolbelt?.focusChanged()
+        }
+    }
+    static let toolbeltFocus = TabFocus()
 
     static func startToolbelt(_ d: Daemon) {
         let t = ToolbeltServer(d)

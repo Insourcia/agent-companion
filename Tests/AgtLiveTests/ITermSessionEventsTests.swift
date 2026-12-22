@@ -51,4 +51,26 @@ import Testing
         // A layout notification is not an activate response.
         #expect(ITermSessionEvents.activateResponse(A.field(1000, bytes: A.field(8, bytes: []))) == nil)
     }
+
+    @Test func focusedSessionIsTheActivePaneOfTheCurrentWindow() throws {
+        func leaf(_ id: String) -> [UInt8] { A.field(2, bytes: A.field(1, bytes: A.field(1, string: id))) }
+        func tab(_ id: String, _ sessions: [String]) -> [UInt8] {
+            A.field(1, bytes: A.field(2, string: id) + A.field(3, bytes: sessions.flatMap(leaf)))
+        }
+        let list = A.field(1, bytes: tab("t1", ["A"]) + tab("t2", ["B", "C"]) + A.field(2, string: "w1"))
+            + A.field(1, bytes: tab("t3", ["D"]) + A.field(2, string: "w2"))
+        let windows = try #require(ITermSessionEvents.windowList(A.request(id: 3, field: 106, list)))
+        func focus(window: String, status: UInt64) throws -> ITermSessionEvents.Focus {
+            let items: [[UInt8]] = [A.field(2, bytes: A.field(1, varint: status) + A.field(2, string: window)),
+                                    A.field(3, string: "t2"), A.field(3, string: "t3"),
+                                    A.field(4, string: "A"), A.field(4, string: "C"), A.field(4, string: "D")]
+            return try #require(ITermSessionEvents.focusState(A.request(id: 4, field: 117, items.flatMap { A.field(1, bytes: $0) })))
+        }
+        #expect(ITermSessionEvents.focusedSession(windows: windows, focus: try focus(window: "w1", status: 0)) == "C")
+        #expect(ITermSessionEvents.focusedSession(windows: windows, focus: try focus(window: "w2", status: 1)) == "D")
+        // No current window among several: nothing is highlighted rather than a guess.
+        #expect(ITermSessionEvents.focusedSession(windows: windows, focus: try focus(window: "w1", status: 2)) == nil)
+        #expect(ITermSessionEvents.isFocusChange(A.field(1000, bytes: A.field(9, bytes: A.field(3, string: "t1")))))
+        #expect(!ITermSessionEvents.isFocusChange(A.field(1000, bytes: A.field(8, bytes: []))))
+    }
 }

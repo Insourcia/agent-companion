@@ -15,6 +15,13 @@ public final class ITermSessionEvents: @unchecked Sendable {
     let iterm: ITerm
     /// iTerm2 session ids (AppleScript `unique id`) of every session shown in a tab, split pane or floating pane.
     public var onLayout: ((Set<String>) -> Void)?
+    /// iTerm2 session id of the active pane of the selected tab of the current window, each time it changes.
+    public var onFocus: ((String?) -> Void)?
+
+    /// Windows, tabs and sessions of the last list received, and the last focus state (reader thread only).
+    private var windows: [Window] = []
+    private var focus = Focus()
+    private var lastFocused: String??
 
     /// The open connection, reused to bring a session to the front: one message instead of an AppleScript scan.
     private let lock = NSLock()
@@ -75,6 +82,9 @@ public final class ITermSessionEvents: @unchecked Sendable {
                     let cookie = try iterm.run(ITermAPI.cookieScript(appName: "Agent Companion"), timeout: 10)
                     let c = try ITermAPIConnection(cookieAndKey: cookie)
                     try c.send(Self.subscribe(id: 1, type: Self.layoutChange))
+                    try c.send(Self.subscribe(id: 2, type: Self.focusChange))
+                    try c.send(ITermAPI.request(id: 3, field: 106, []))
+                    try c.send(Self.focusRequest(id: 4))
                     c.setReadTimeout(0)
                     connected(c)
                     AgtLog.shared.info("iTerm : fermetures d'onglets suivies en direct")
@@ -82,11 +92,20 @@ public final class ITermSessionEvents: @unchecked Sendable {
                     delay = 5
                     while true {
                         let msg = try c.next()
+                        if let list = Self.windowList(msg) {
+                            windows = list
+                            publishFocus()
+                        }
                         if let sessions = Self.layout(msg) { onLayout?(sessions) }
+                        // A focus notification says what changed, not the whole picture: the full state is asked for.
+                        else if Self.isFocusChange(msg) { try c.send(Self.focusRequest(id: 4)) }
+                        else if let f = Self.focusState(msg) { focus = f; publishFocus() }
                         else if let (id, status) = Self.activateResponse(msg) { answered(id, status: status) }
                     }
                 } catch {
                     connected(nil)
+                    windows = []; focus = Focus()
+                    publishFocus()
                     // Once per distinct failure: iTerm quitting or its API turned off would otherwise fill the log.
                     let e = "\(error)"
                     if e != lastError { AgtLog.shared.warn("iTerm : événements de session indisponibles : \(e)"); lastError = e }
@@ -97,7 +116,58 @@ public final class ITermSessionEvents: @unchecked Sendable {
         }
     }
 
+    private func publishFocus() {
+        let id = Self.focusedSession(windows: windows, focus: focus)
+        if lastFocused == .some(id) { return }
+        lastFocused = .some(id)
+        onFocus?(id)
+    }
+
     static let layoutChange: UInt64 = 8
+    static let focusChange: UInt64 = 9
+
+    struct Window: Equatable { var id: String; var tabs: [Tab] }
+    struct Tab: Equatable { var id: String; var sessions: Set<String> }
+    /// What `FocusResponse` says: the current window, the selected tab of each window, the active session of each tab.
+    struct Focus: Equatable { var window: String?; var tabs = Set<String>(); var sessions = Set<String>() }
+
+    static func focusRequest(id: Int64) -> [UInt8] { ITermAPI.request(id: id, field: 117, []) }
+
+    /// The selected tab of the current window, then its active session. Nil when iTerm2 has no terminal window.
+    static func focusedSession(windows: [Window], focus: Focus) -> String? {
+        let w = windows.first { $0.id == focus.window } ?? (windows.count == 1 ? windows[0] : nil)
+        guard let tab = w?.tabs.first(where: { focus.tabs.contains($0.id) }) else { return nil }
+        return tab.sessions.first { focus.sessions.contains($0) } ?? (tab.sessions.count == 1 ? tab.sessions.first : nil)
+    }
+
+    /// `ServerOriginatedMessage.notification (1000) .focus_changed_notification (9)`.
+    static func isFocusChange(_ msg: [UInt8]) -> Bool {
+        ITermAPI.bytes(msg, 1000).flatMap { ITermAPI.bytes($0, 9) } != nil
+    }
+
+    /// `ServerOriginatedMessage.focus_response (117) { repeated notifications 1 }`, each one of
+    /// `window 2 { window_status 1; window_id 2 }`, `selected_tab 3` or `session 4`; nil for any other message.
+    static func focusState(_ msg: [UInt8]) -> Focus? {
+        guard let r = ITermAPI.bytes(msg, 117) else { return nil }
+        var f = Focus()
+        for (n, v) in ITermAPI.fields(r) where n == 1 {
+            guard case .bytes(let item) = v else { continue }
+            for (k, x) in ITermAPI.fields(item) {
+                guard case .bytes(let b) = x else { continue }
+                switch k {
+                case 2:
+                    var status: UInt64 = 0
+                    for (i, s) in ITermAPI.fields(b) where i == 1 { if case .varint(let y) = s { status = y } }
+                    // 0: key window; 1: current, another kind of window being key; 2: no longer key.
+                    if status < 2, let id = ITermAPI.bytes(b, 2) { f.window = String(decoding: id, as: UTF8.self) }
+                case 3: f.tabs.insert(String(decoding: b, as: UTF8.self))
+                case 4: f.sessions.insert(String(decoding: b, as: UTF8.self))
+                default: break
+                }
+            }
+        }
+        return f
+    }
 
     /// `ClientOriginatedMessage { id; activate_request (114) { session_id 3; order_window_front 4; select_tab 5;
     /// select_session 6; activate_app 7 { ignoring_other_apps 2 } } }`.
@@ -124,27 +194,38 @@ public final class ITermSessionEvents: @unchecked Sendable {
         ITermAPI.request(id: id, field: 103, ITermAPI.field(2, varint: 1) + ITermAPI.field(3, varint: type))
     }
 
-    /// Session ids of `ServerOriginatedMessage.notification (1000) .layout_changed_notification (8)
-    /// .list_sessions_response (1)`; nil for any other message. Buried sessions are left out: like a closed tab,
-    /// they have no tab to go to (the AppleScript tab read does not list them either).
+    /// Session ids of a layout notification; nil for any other message. Buried sessions are left out: like a closed
+    /// tab, they have no tab to go to (the AppleScript tab read does not list them either).
     static func layout(_ msg: [UInt8]) -> Set<String>? {
-        guard let n = ITermAPI.bytes(msg, 1000), let change = ITermAPI.bytes(n, 8) else { return nil }
-        var ids = Set<String>()
-        guard let list = ITermAPI.bytes(change, 1) else { return ids }
-        func summary(_ s: [UInt8]) { if let id = ITermAPI.bytes(s, 1) { ids.insert(String(decoding: id, as: UTF8.self)) } }
-        func tree(_ node: [UInt8]) {
-            for (num, link) in ITermAPI.fields(node) where num == 2 {
-                guard case .bytes(let l) = link else { continue }
-                for (k, child) in ITermAPI.fields(l) {
-                    guard case .bytes(let c) = child else { continue }
-                    if k == 1 { summary(c) } else if k == 2 { tree(c) }
-                }
-            }
-        }
+        guard ITermAPI.bytes(msg, 1000).flatMap({ ITermAPI.bytes($0, 8) }) != nil else { return nil }
+        return Set((windowList(msg) ?? []).flatMap { $0.tabs.flatMap(\.sessions) })
+    }
+
+    /// Windows of a `ListSessionsResponse`, pushed in `notification (1000) .layout_changed_notification (8)
+    /// .list_sessions_response (1)` or answered in `list_sessions_response (106)`; nil for any other message.
+    static func windowList(_ msg: [UInt8]) -> [Window]? {
+        let list: [UInt8]
+        if let l = ITermAPI.bytes(msg, 106) { list = l }
+        else if let change = ITermAPI.bytes(msg, 1000).flatMap({ ITermAPI.bytes($0, 8) }) { list = ITermAPI.bytes(change, 1) ?? [] }
+        else { return nil }
+        func string(_ b: [UInt8]?) -> String { b.map { String(decoding: $0, as: UTF8.self) } ?? "" }
+        var out: [Window] = []
         for (wNum, window) in ITermAPI.fields(list) where wNum == 1 {
             guard case .bytes(let w) = window else { continue }
+            var win = Window(id: string(ITermAPI.bytes(w, 2)), tabs: [])
             for (tNum, tab) in ITermAPI.fields(w) where tNum == 1 {
                 guard case .bytes(let t) = tab else { continue }
+                var ids = Set<String>()
+                func summary(_ s: [UInt8]) { if let id = ITermAPI.bytes(s, 1) { ids.insert(string(id)) } }
+                func tree(_ node: [UInt8]) {
+                    for (num, link) in ITermAPI.fields(node) where num == 2 {
+                        guard case .bytes(let l) = link else { continue }
+                        for (k, child) in ITermAPI.fields(l) {
+                            guard case .bytes(let c) = child else { continue }
+                            if k == 1 { summary(c) } else if k == 2 { tree(c) }
+                        }
+                    }
+                }
                 for (k, v) in ITermAPI.fields(t) {
                     guard case .bytes(let b) = v else { continue }
                     switch k {
@@ -154,8 +235,10 @@ public final class ITermSessionEvents: @unchecked Sendable {
                     default: break
                     }
                 }
+                win.tabs.append(Tab(id: string(ITermAPI.bytes(t, 2)), sessions: ids))
             }
+            out.append(win)
         }
-        return ids
+        return out
     }
 }

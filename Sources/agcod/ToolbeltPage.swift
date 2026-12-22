@@ -58,6 +58,9 @@ enum ToolbeltPage {
     h2.fold.closed::before { transform:rotate(-90deg); }
     .row { display:flex; gap:6px; align-items:flex-start; padding:5px 4px; border-radius:6px; cursor:default; }
     .row:hover { background:var(--hover); }
+    /* The session of the current iTerm2 tab: tinted, so it does not read as a hovered row. */
+    .row.current { background:rgba(10,132,255,.18); }
+    .row.current:hover { background:rgba(10,132,255,.26); }
     .dot { flex:none; width:8px; height:8px; border-radius:50%; margin-top:4px; background:var(--dim); }
     .dot.busy { background:var(--blue); animation:pulse 1.4s ease-in-out infinite; }
     .dot.waiting { background:var(--orange); }
@@ -166,7 +169,9 @@ enum ToolbeltPage {
     }
     function row(s, now) {
       const k = kind(s);
-      const r = el('div', 'row');
+      const r = el('div', 'row' + (s.id === focused ? ' current' : ''));
+      r.dataset.id = s.id;
+      if (s.id === focused) r.setAttribute('aria-current', 'true');
       r.title = s.title;
       r.append(el('span', 'dot ' + k));
       const m = el('div', 'main');
@@ -257,6 +262,19 @@ enum ToolbeltPage {
         c.parentElement.classList.toggle('hot', left <= +c.dataset.window);
       }
     }
+    // Moves the highlight without rebuilding the rows.
+    let focused = '';
+    function setFocused(id) {
+      if (id === focused) return;
+      focused = id;
+      for (const r of document.querySelectorAll('.row')) {
+        const on = r.dataset.id === id;
+        r.classList.toggle('current', on);
+        if (on) r.setAttribute('aria-current', 'true'); else r.removeAttribute('aria-current');
+        // Left alone while the pointer is in the panel: the list must not move under a click.
+        if (on && !document.body.matches(':hover')) r.scrollIntoView({ block: 'nearest' });
+      }
+    }
     async function load() {
       const err = document.getElementById('err');
       try {
@@ -268,6 +286,7 @@ enum ToolbeltPage {
         err.hidden = true;
         const key = JSON.stringify([next.live, next.asleep, next.quotas]);
         if (key !== lastKey) { lastKey = key; data = next; render(); }
+        setFocused(next.focused || '');
       } catch (e) { err.textContent = S.daemon; err.hidden = false; }
     }
     // Live sessions are sorted by the daemon: the same order as the app's list.
@@ -278,6 +297,7 @@ enum ToolbeltPage {
     const events = new EventSource(base + 'events');
     events.onmessage = soon;
     events.onopen = soon;
+    events.addEventListener('tab', e => setFocused(e.data));
     load();
     setInterval(load, 30000);
     setInterval(tick, 1000);
