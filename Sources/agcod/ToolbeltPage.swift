@@ -189,6 +189,7 @@ enum ToolbeltPage {
       }
       return r;
     }
+    const decimal = v => v.toLocaleString(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 });
     function quotas(now) {
       const box = document.getElementById('quotas');
       box.replaceChildren();
@@ -202,11 +203,12 @@ enum ToolbeltPage {
           const left = Math.round(w.remaining != null ? w.remaining : Math.max(0, 100 - (w.utilization || 0)));
           const line = el('div', 'qline');
           const val = el('span', 'val', fmt(S.left, left + ' %'));
-          // Points ahead of or behind the steady pace; the reset moves to the tooltip.
+          // Points ahead of or behind the steady pace, to a tenth: the pace moves between two readings, while Anthropic
+          // only reports whole percents, so the remainder has no decimal to show. The reset moves to the tooltip.
           if (w.pace != null) {
-            const pts = Math.round(Math.abs(w.pace));
-            val.append(' · ', pts < 1 ? el('span', '', S.onpace)
-              : el('span', w.pace > 0 ? 'ahead' : 'behind', fmt(w.pace > 0 ? S.ahead : S.behind, pts)));
+            const pts = Math.abs(w.pace);
+            val.append(' · ', pts < 0.05 ? el('span', '', S.onpace)
+              : el('span', w.pace > 0 ? 'ahead' : 'behind', fmt(w.pace > 0 ? S.ahead : S.behind, decimal(pts))));
           } else if (w.resets_at) val.append(' · ' + fmt(S.resets, dur(w.resets_at - now)));
           if (w.resets_at) q.title = fmt(S.resets, dur(w.resets_at - now));
           line.append(el('span', 'lab', p.label + ' · ' + (S[w.window] || w.window)), val);
