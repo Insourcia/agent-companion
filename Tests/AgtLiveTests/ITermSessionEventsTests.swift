@@ -73,4 +73,22 @@ import Testing
         #expect(ITermSessionEvents.isFocusChange(A.field(1000, bytes: A.field(9, bytes: A.field(3, string: "t1")))))
         #expect(!ITermSessionEvents.isFocusChange(A.field(1000, bytes: A.field(8, bytes: []))))
     }
+
+    @Test func themeComesFromTheProfileOfTheSession() throws {
+        func answer(_ p: [(String, String)]) -> [UInt8] {
+            A.request(id: 5, field: 110, p.flatMap { A.field(3, bytes: A.field(1, string: $0.0) + A.field(2, string: $0.1)) })
+        }
+        func color(_ v: Double, _ space: String) -> String {
+            #"{"Red Component":\#(v),"Green Component":\#(v),"Blue Component":\#(v),"Color Space":"\#(space)"}"#
+        }
+        let all = [("Background Color", color(0.5, "sRGB")), ("Background Color (Light)", color(1, "sRGB")),
+                   ("Background Color (Dark)", color(0.17, "P3"))]
+        let both = try #require(ITermSessionEvents.theme(answer(all + [("Use Separate Colors for Light and Dark Mode", "true")])))
+        #expect(both.light.css == "color(srgb 1.0000 1.0000 1.0000)" && !both.light.isDark)
+        #expect(both.dark.css == "color(display-p3 0.1700 0.1700 0.1700)" && both.dark.isDark)
+        let single = try #require(ITermSessionEvents.theme(answer(all + [("Use Separate Colors for Light and Dark Mode", "false")])))
+        #expect(single.light == single.dark && single.light.red == 0.5)
+        #expect(ITermSessionEvents.theme(answer([])) == nil)
+        #expect(ITermSessionEvents.theme(A.request(id: 4, field: 117, [])) == nil)
+    }
 }

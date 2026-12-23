@@ -16,6 +16,14 @@ enum DaemonManager {
         return FileManager.default.isExecutableFile(atPath: u.path) ? u : nil
     }
 
+    /// The daemon the LaunchAgent must run: this copy's, or the installed app's when this copy is a build output.
+    static var targetDaemon: URL? {
+        guard let mine = bundledDaemon else { return nil }
+        let home = FileManager.default.homeDirectoryForCurrentUser.path
+        let installed = DaemonTarget.installedCandidates(home: home).filter { FileManager.default.isExecutableFile(atPath: $0) }
+        return URL(fileURLWithPath: DaemonTarget.daemon(mine: mine.path, installedDaemons: installed, home: home))
+    }
+
     static var fallbackPlist: URL {
         FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/LaunchAgents/\(AgtIdentity.daemonPlistName)")
@@ -142,7 +150,7 @@ enum DaemonManager {
 
     /// The LaunchAgent runs a daemon that is gone, or another copy than this installed one (`DaemonTarget`).
     static func fallbackNeedsRewrite() -> Bool {
-        guard let agcod = bundledDaemon else { return false }
+        guard let agcod = targetDaemon else { return false }
         let plist = NSDictionary(contentsOf: fallbackPlist)
         if let type = plist?["ProcessType"] as? String, type != processType {
             AgtLog.shared.info("daemon LaunchAgent in the \(type) class: rewritten as \(processType)")
@@ -192,7 +200,7 @@ enum DaemonManager {
     static let processType = "Standard"
 
     static func installFallback(reason: String) -> (Mode, String?) {
-        guard let agcod = bundledDaemon else { return (.none, reason) }
+        guard let agcod = targetDaemon else { return (.none, reason) }
         let plist: [String: Any] = [
             "Label": AgtIdentity.daemonLabel,
             "ProgramArguments": [agcod.path],

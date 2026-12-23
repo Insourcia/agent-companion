@@ -60,6 +60,7 @@ extension Services {
         let events = ITermSessionEvents(iterm: iterm)
         events.onLayout = { live.terminalLayoutChanged(present: $0) }
         events.onFocus = { toolbeltFocus.set($0) }
+        events.onTheme = { toolbeltFocus.set(theme: $0) }
         lc.activateITermSession = { events.activate(sessionID: $0) }
         if ProcessInfo.processInfo.environment["AGT_ITERM_EVENTS"] != "0" { events.start() }
         let liveInterval = Double(ProcessInfo.processInfo.environment["AGT_LIVE_INTERVAL"] ?? "") ?? 5

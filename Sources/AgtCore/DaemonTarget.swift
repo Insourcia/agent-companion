@@ -15,6 +15,20 @@ public enum DaemonTarget {
         return isInstalled(mine, home: home)
     }
 
+    /// The daemon the plist must name when this copy (`mine`) writes it: its own, unless it is a build output and an
+    /// installed copy exists. `brew upgrade` deletes the plist, then reopens the app by its identifier: on 2026-12-22
+    /// macOS picked an old `build/Agent Companion.app`, which found no plist and registered its own 0.5.67 daemon over
+    /// the 0.5.68 just installed.
+    public static func daemon(mine: String, installedDaemons: [String], home: String) -> String {
+        isInstalled(mine, home: home) ? mine : installedDaemons.first ?? mine
+    }
+
+    /// Where an installed copy keeps its daemon, in order of preference.
+    public static func installedCandidates(home: String) -> [String] {
+        ["/Applications", (home as NSString).appendingPathComponent("Applications")]
+            .map { $0 + "/Agent Companion.app/Contents/Helpers/agcod" }
+    }
+
     /// A copy installed by the user: in /Applications or ~/Applications, not a build output.
     public static func isInstalled(_ path: String, home: String) -> Bool {
         let roots = ["/Applications/", (home as NSString).appendingPathComponent("Applications") + "/"]

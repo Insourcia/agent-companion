@@ -1,4 +1,5 @@
 import AgtCore
+import AgtLive
 import AgtQuota
 import Foundation
 import GRDB
@@ -210,6 +211,20 @@ final class ToolbeltServer: @unchecked Sendable {
         queue.async { self.push("event: tab\ndata: \(self.focusedSession())\n\n") }
     }
 
+    /// Background colours of the current tab, for both appearances: the page picks one and its text colours.
+    private func theme() -> JSONValue {
+        guard let t = Services.toolbeltFocus.theme else { return .null }
+        func json(_ c: ITermTheme.Color) -> JSONValue { .object(["css": .string(c.css), "dark": .bool(c.isDark)]) }
+        return .object(["light": json(t.light), "dark": json(t.dark)])
+    }
+
+    func themeChanged() {
+        queue.async {
+            guard let data = try? JSONEncoder().encode(self.theme()) else { return }
+            self.push("event: theme\ndata: \(String(decoding: data, as: UTF8.self))\n\n")
+        }
+    }
+
     static func same(_ a: String, _ b: String) -> Bool {
         let x = Array(a.utf8), y = Array(b.utf8)
         guard x.count == y.count else { return false }
@@ -277,7 +292,7 @@ final class ToolbeltServer: @unchecked Sendable {
                 return .object(o)
             })])
         }.sorted { ($0["label"]?.stringValue ?? "") < ($1["label"]?.stringValue ?? "") }
-        return .object(["now": .int(Int64(now.timeIntervalSince1970 * 1000)), "focused": .string(focusedSession()),
+        return .object(["now": .int(Int64(now.timeIntervalSince1970 * 1000)), "focused": .string(focusedSession()), "theme": theme(),
                         "live": .array(live.map(row)), "asleep": .array(asleep.map(row)), "quotas": .array(quotas)])
     }
 
@@ -309,7 +324,7 @@ final class ToolbeltServer: @unchecked Sendable {
 extension Services {
     nonisolated(unsafe) static var toolbelt: ToolbeltServer?
 
-    /// iTerm2 session id of the current tab, kept here since iTerm2's events start before the toolbelt server.
+    /// iTerm2 session id and colours of the current tab, kept here since iTerm2's events start before the toolbelt server.
     final class TabFocus: @unchecked Sendable {
         private let lock = NSLock()
         private var id: String?
@@ -317,6 +332,13 @@ extension Services {
         func set(_ new: String?) {
             lock.withLock { id = new }
             Services.toolbelt?.focusChanged()
+        }
+
+        private var colors: ITermTheme?
+        var theme: ITermTheme? { lock.withLock { colors } }
+        func set(theme new: ITermTheme) {
+            lock.withLock { colors = new }
+            Services.toolbelt?.themeChanged()
         }
     }
     static let toolbeltFocus = TabFocus()

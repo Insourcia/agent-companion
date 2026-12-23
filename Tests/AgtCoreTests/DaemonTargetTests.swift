@@ -22,4 +22,12 @@ struct DaemonTargetTests {
         #expect(!DaemonTarget.needsRewrite(registered: installed, mine: worktree, registeredExists: true, home: home))
         #expect(DaemonTarget.isInstalled(built, home: home) && !DaemonTarget.isInstalled(worktree, home: home))
     }
+
+    @Test func aWorkingTreeBuildRegistersTheInstalledDaemon() {
+        // 2026-12-22: plist deleted by `brew upgrade`, app reopened from a build folder.
+        #expect(DaemonTarget.daemon(mine: worktree, installedDaemons: [installed], home: home) == installed)
+        #expect(DaemonTarget.daemon(mine: worktree, installedDaemons: [], home: home) == worktree)
+        #expect(DaemonTarget.daemon(mine: built, installedDaemons: [installed, built], home: home) == built)
+        #expect(DaemonTarget.installedCandidates(home: home) == [installed, built])
+    }
 }

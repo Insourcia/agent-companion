@@ -17,11 +17,14 @@ public final class ITermSessionEvents: @unchecked Sendable {
     public var onLayout: ((Set<String>) -> Void)?
     /// iTerm2 session id of the active pane of the selected tab of the current window, each time it changes.
     public var onFocus: ((String?) -> Void)?
+    /// Background colours of that pane, each time they change.
+    public var onTheme: ((ITermTheme) -> Void)?
 
     /// Windows, tabs and sessions of the last list received, and the last focus state (reader thread only).
     private var windows: [Window] = []
     private var focus = Focus()
     private var lastFocused: String??
+    private var lastTheme: ITermTheme?
 
     /// The open connection, reused to bring a session to the front: one message instead of an AppleScript scan.
     private let lock = NSLock()
@@ -99,7 +102,17 @@ public final class ITermSessionEvents: @unchecked Sendable {
                         if let sessions = Self.layout(msg) { onLayout?(sessions) }
                         // A focus notification says what changed, not the whole picture: the full state is asked for.
                         else if Self.isFocusChange(msg) { try c.send(Self.focusRequest(id: 4)) }
-                        else if let f = Self.focusState(msg) { focus = f; publishFocus() }
+                        else if let f = Self.focusState(msg) {
+                            focus = f; publishFocus()
+                            // Asked for on every focus change, even to the same pane: closing iTerm2's settings, where
+                            // the colours are edited, is one.
+                            if let id = Self.focusedSession(windows: windows, focus: focus) {
+                                try c.send(Self.themeRequest(id: 5, sessionID: id))
+                            }
+                        }
+                        else if let t = Self.theme(msg) {
+                            if t != lastTheme { lastTheme = t; onTheme?(t) }
+                        }
                         else if let (id, status) = Self.activateResponse(msg) { answered(id, status: status) }
                     }
                 } catch {
@@ -132,6 +145,24 @@ public final class ITermSessionEvents: @unchecked Sendable {
     struct Focus: Equatable { var window: String?; var tabs = Set<String>(); var sessions = Set<String>() }
 
     static func focusRequest(id: Int64) -> [UInt8] { ITermAPI.request(id: id, field: 117, []) }
+
+    /// `ClientOriginatedMessage { id; get_profile_property_request (110) { session 1; repeated keys 2 } }`.
+    static func themeRequest(id: Int64, sessionID: String) -> [UInt8] {
+        ITermAPI.request(id: id, field: 110, ITermAPI.field(1, string: sessionID)
+            + ITermTheme.keys.flatMap { ITermAPI.field(2, string: $0) })
+    }
+
+    /// `get_profile_property_response (110) { status 1; repeated properties 3 { key 1; json_value 2 } }`; nil for any
+    /// other message, or a session without a readable background.
+    static func theme(_ msg: [UInt8]) -> ITermTheme? {
+        guard let r = ITermAPI.bytes(msg, 110) else { return nil }
+        var properties: [String: String] = [:]
+        for (n, v) in ITermAPI.fields(r) where n == 3 {
+            guard case .bytes(let p) = v, let key = ITermAPI.bytes(p, 1), let value = ITermAPI.bytes(p, 2) else { continue }
+            properties[String(decoding: key, as: UTF8.self)] = String(decoding: value, as: UTF8.self)
+        }
+        return ITermTheme(properties: properties)
+    }
 
     /// The selected tab of the current window, then its active session. Nil when iTerm2 has no terminal window.
     static func focusedSession(windows: [Window], focus: Focus) -> String? {

@@ -193,6 +193,10 @@ done
 codesign --force --options runtime --timestamp=none --entitlements Resources/bundle/AgentCompanion-app.entitlements --sign "$IDENTITY" "$OUT"
 codesign --verify --deep --strict "$OUT"
 if [[ -n ${AGT_NO_INSTALL:-} ]]; then
+  # Forgotten by LaunchServices: `brew upgrade` reopens the app by its identifier, and macOS could pick this copy
+  # instead of the installed one (2026-12-22).
+  /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister \
+    -u "$PWD/$OUT" >/dev/null 2>&1 || true
   echo "✓ $OUT ($VERSION, build $BUILD, signature ${IDENTITY/-/ad hoc}), non installé"; exit 0
 fi
 

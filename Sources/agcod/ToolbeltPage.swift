@@ -48,7 +48,8 @@ enum ToolbeltPage {
     <style>
     :root { color-scheme: light dark; --fg:#1d1d1f; --dim:#86868b; --line:rgba(0,0,0,.08); --hover:rgba(0,0,0,.05);
       --blue:#0a84ff; --orange:#ff9f0a; --green:#30d158; --red:#ff453a; --purple:#bf5af2; }
-    @media (prefers-color-scheme: dark) { :root { --fg:#f5f5f7; --dim:#98989d; --line:rgba(255,255,255,.1); --hover:rgba(255,255,255,.06); } }
+    :root.dark { color-scheme: dark; --fg:#f5f5f7; --dim:#98989d; --line:rgba(255,255,255,.1); --hover:rgba(255,255,255,.06); }
+    :root.light { color-scheme: light; }
     * { box-sizing: border-box; }
     html, body { height:100%; }
     body { margin:0; display:flex; flex-direction:column; overflow:hidden; font:12px/1.35 -apple-system, BlinkMacSystemFont, sans-serif; color:var(--fg); background:transparent; }
@@ -262,6 +263,20 @@ enum ToolbeltPage {
         c.parentElement.classList.toggle('hot', left <= +c.dataset.window);
       }
     }
+    // The panel takes the background of the current tab, and light or dark text to match it. Without it (iTerm's API
+    // turned off), the panel stays transparent and follows the appearance.
+    let theme = null;
+    const darkMode = matchMedia('(prefers-color-scheme: dark)');
+    function paint() {
+      const c = theme && (darkMode.matches ? theme.dark : theme.light);
+      const dark = c ? c.dark : darkMode.matches;
+      const root = document.documentElement;
+      root.classList.toggle('dark', dark);
+      root.classList.toggle('light', !dark);
+      root.style.background = c ? c.css : '';
+    }
+    darkMode.addEventListener('change', paint);
+    paint();
     // Moves the highlight without rebuilding the rows.
     let focused = '';
     function setFocused(id) {
@@ -287,6 +302,7 @@ enum ToolbeltPage {
         const key = JSON.stringify([next.live, next.asleep, next.quotas]);
         if (key !== lastKey) { lastKey = key; data = next; render(); }
         setFocused(next.focused || '');
+        theme = next.theme || null; paint();
       } catch (e) { err.textContent = S.daemon; err.hidden = false; }
     }
     // Live sessions are sorted by the daemon: the same order as the app's list.
@@ -298,6 +314,7 @@ enum ToolbeltPage {
     events.onmessage = soon;
     events.onopen = soon;
     events.addEventListener('tab', e => setFocused(e.data));
+    events.addEventListener('theme', e => { theme = JSON.parse(e.data); paint(); });
     load();
     setInterval(load, 30000);
     setInterval(tick, 1000);
