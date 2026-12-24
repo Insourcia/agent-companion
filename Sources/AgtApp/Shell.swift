@@ -68,13 +68,12 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         c.delegate = self
         let wake = UNNotificationAction(identifier: "wake", title: L("Wake"), options: [.foreground])
         let go = UNNotificationAction(identifier: "bus.go", title: L("Go to session"), options: [.foreground])
-        let read = UNNotificationAction(identifier: "bus.read", title: L("Mark as read"), options: [])
         let tab = UNNotificationAction(identifier: "focus", title: L("Go to tab"), options: [])
         let allow = UNNotificationAction(identifier: "perm.allow", title: L("Allow"), options: [])
         let deny = UNNotificationAction(identifier: "perm.deny", title: L("Deny"), options: [.destructive])
         let move = UNNotificationAction(identifier: "move", title: L("Move session"), options: [])
         c.setNotificationCategories([UNNotificationCategory(identifier: "session", actions: [wake], intentIdentifiers: []),
-                                     UNNotificationCategory(identifier: "bus", actions: [go, read], intentIdentifiers: []),
+                                     UNNotificationCategory(identifier: "bus", actions: [go], intentIdentifiers: []),
                                      UNNotificationCategory(identifier: "hook", actions: [tab], intentIdentifiers: []),
                                      UNNotificationCategory(identifier: "permission", actions: [allow, deny, tab], intentIdentifiers: []),
                                      UNNotificationCategory(identifier: "move", actions: [move], intentIdentifiers: [])])
@@ -197,13 +196,12 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         }
     }
 
-    /// Bus notification (P10): "Aller à la session", "Marquer lu", or click → the thread.
+    /// Bus notification (P10): "Aller à la session", or click → the thread.
     func respondBus(action: String, bus: String, thread: String) {
         guard let model else { return }
         AgtLog.shared.info("réponse à la notification du bus : \(action) #\(thread)")
         switch action {
         case "bus.go": model.busGo(bus: bus, thread: thread)
-        case "bus.read": Task { await model.act("bus.read", ["bus": .string(bus), "thread": .string(thread)]) }
         default: model.showBusThread(bus: bus, thread: thread)
         }
     }

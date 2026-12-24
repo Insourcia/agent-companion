@@ -34,6 +34,15 @@ enum ToolbeltPage {
             "left": L("%@ left"),
             "freereset": L("Free reset, expires in %@"),
             "nomatch": L("No matching session"),
+            "searching": L("Searching…"),
+            "stopped": L("Stopped"),
+            "messages": L("Found in messages"),
+            "resume": L("Resume"),
+            "more": L("%@ more: add a word to narrow the search"),
+            "invalid": L("Invalid query"),
+            "minago": L("%lld min ago"),
+            "hago": L("%lld h ago"),
+            "dago": L("%lld d ago"),
         ]
     }
 
@@ -78,6 +87,7 @@ enum ToolbeltPage {
     .dot.unread { background:var(--green); }
     .dot.stalled { background:var(--red); }
     .dot.asleep { background:transparent; border:1.5px solid var(--dim); }
+    .dot.stopped { background:transparent; border:1.5px solid var(--dim); border-radius:2px; }
     @keyframes pulse { 50% { opacity:.35; } }
     @media (prefers-reduced-motion: reduce) { .dot.busy { animation:none; } }
     .main { flex:1; min-width:0; }
@@ -86,6 +96,9 @@ enum ToolbeltPage {
     .sub .hot { color:var(--red); font-weight:600; font-variant-numeric:tabular-nums; }
     .sub .warm { font-variant-numeric:tabular-nums; }
     .sub .wait { color:var(--orange); }
+    /* Message found by a search: two lines at most, the found words in the text colour. */
+    .excerpt { color:var(--dim); font-size:11px; overflow:hidden; overflow-wrap:anywhere; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; }
+    .excerpt b { color:var(--fg); font-weight:600; }
     button { flex:none; font:inherit; font-size:11px; padding:1px 7px; border-radius:5px; border:1px solid var(--line);
       background:transparent; color:var(--dim); cursor:pointer; }
     .row:hover button { color:var(--fg); }
@@ -124,15 +137,18 @@ enum ToolbeltPage {
     <div id="err" class="err" hidden></div>
     <h2 id="liveh"></h2><div id="live"></div>
     <h2 id="asleeph" class="fold" role="button" tabindex="0" hidden></h2><div id="asleep"></div>
+    <h2 id="stoppedh" hidden></h2><div id="stopped"></div>
+    <h2 id="messagesh" hidden></h2><div id="messages"></div>
+    <div id="foot" class="empty" hidden></div>
     </div>
     <div id="quotas"></div>
     <script>
     const S = __STRINGS__;
     const pageVersion = '__PAGE_VERSION__';
     const base = location.pathname.endsWith('/') ? location.pathname : location.pathname + '/';
-    let data = null, lastKey = '';
+    let data = null, lastKey = '', failure = '';
     const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
-    const fmt = (s, v) => s.replace('%@', v);
+    const fmt = (s, v) => s.replace(/%@|%lld/, () => v);
     function dur(ms) {
       const s = Math.max(0, Math.round(ms / 1000));
       if (s < 60) return s + ' s';
@@ -142,14 +158,22 @@ enum ToolbeltPage {
       if (h < 48) return h + ' h ' + String(m % 60).padStart(2, '0');
       return fmt(S.days, Math.round(h / 24));
     }
+    function ago(ms) {
+      const m = Math.max(1, Math.floor(ms / 60000));
+      return m < 60 ? fmt(S.minago, m) : m < 1440 ? fmt(S.hago, Math.floor(m / 60)) : fmt(S.dago, Math.floor(m / 1440));
+    }
     async function act(action, id, btn) {
       if (btn) btn.disabled = true;
+      failure = '';
       try {
-        await fetch(base + 'action', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action, id }) });
+        const r = await fetch(base + 'action', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action, id }) });
+        // An older session often cannot resume (its folder is gone): the reason shows at the top of the list.
+        if (!r.ok) failure = (await r.json()).error || '';
       } finally { if (btn) btn.disabled = false; lastKey = ''; load(); }
     }
     function kind(s) {
       if (s.state === 'endormie') return 'asleep';
+      if (s.state === 'arretee') return 'stopped';
       if (s.waiting) return 'waiting';
       if (s.stalled) return 'stalled';
       if (s.status === 'busy') return 'busy';
@@ -177,8 +201,17 @@ enum ToolbeltPage {
         parts.push(pill);
       }
       if (!parts.length || k === 'asleep') parts.unshift(el('span', '', s.project));
+      // Older sessions share titles: their age tells them apart.
+      if (query() && (k === 'asleep' || k === 'stopped') && s.last_at) parts.push(el('span', '', ago(now - s.last_at)));
       parts.forEach((p, i) => { if (i) sub.append(' · '); sub.append(p); });
       return sub;
+    }
+    // Found terms come between brackets.
+    function excerpt(text) {
+      const e = el('div', 'excerpt');
+      // Word joiner: a long word stays on the line of the ellipsis before it, and breaks there.
+      text.replace(/^…/, '…\u2060').split(/\[([^\]]*)\]/).forEach((t, i) => e.append(i % 2 ? el('b', '', t) : t));
+      return e;
     }
     function row(s, now) {
       const k = kind(s);
@@ -189,9 +222,13 @@ enum ToolbeltPage {
       r.append(el('span', 'dot ' + k));
       const m = el('div', 'main');
       m.append(el('div', 'title', s.title), subline(s, now));
+      // Found by its first prompt or a former name, a session shows neither: the excerpt says why it is there.
+      if (s.excerpt && !matches(s, fold(query()).split(/\s+/))) m.append(excerpt(s.excerpt));
       r.append(m);
       if (k === 'asleep') {
         const b = el('button', '', S.wake); b.onclick = e => { e.stopPropagation(); act('wake', s.id, b); }; r.append(b);
+      } else if (k === 'stopped') {
+        const b = el('button', '', S.resume); b.onclick = e => { e.stopPropagation(); act('open', s.id, b); }; r.append(b);
       } else {
         r.onclick = () => act('open', s.id);
         r.title = S.goto + ' · ' + s.title;
@@ -234,10 +271,50 @@ enum ToolbeltPage {
     const fold = t => (t || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
     const q = document.getElementById('q');
     q.placeholder = S.search;
+    const query = () => q.value.trim();
     function matches(s, words) { const hay = fold(s.title + ' ' + s.project); return words.every(w => hay.includes(w)); }
+    // The rows already here answer on every keystroke. The daemon then adds what it alone knows, 150 ms after the last
+    // one: the other sleeping sessions, the stopped ones, and those whose messages match.
+    let found = null, searchTimer = null, searchCall = null, searchFailed = false;
+    function search(delay) {
+      clearTimeout(searchTimer);
+      if (searchCall) searchCall.abort();
+      searchCall = null;
+      searchFailed = false;
+      const text = query();
+      if (!text) { found = null; return; }
+      searchTimer = setTimeout(async () => {
+        const call = searchCall = new AbortController();
+        try {
+          const r = await fetch(base + 'search?q=' + encodeURIComponent(text), { cache: 'no-store', signal: call.signal });
+          if (!r.ok) throw new Error(r.status);
+          const next = await r.json();
+          if (call.signal.aborted) return;
+          found = { text, ...next };
+          render();
+        } catch (e) { if (!call.signal.aborted) { searchFailed = true; showError(); render(); } }
+      }, delay);
+    }
+    // Until the answer to the current text arrives, the previous one stays under it, so that the list does not blink.
+    function results(words) {
+      const known = new Map([...data.live, ...data.asleep].map(s => [s.id, s]));
+      const fresh = s => known.has(s.id) ? { ...known.get(s.id), excerpt: s.excerpt } : s;
+      const current = found && found.text === query();
+      let names = found ? found.names.map(fresh) : [];
+      if (!current) {
+        const here = [...known.values()].filter(s => matches(s, words)), ids = new Set(here.map(s => s.id));
+        names = [...here, ...names.filter(s => !ids.has(s.id) && matches(s, words))];
+      }
+      const ids = new Set(names.map(s => s.id));
+      const messages = found ? found.messages.map(fresh).filter(s => !ids.has(s.id)) : [];
+      const of = test => names.filter(s => test(kind(s)));
+      const groups = { live: of(k => k !== 'asleep' && k !== 'stopped'), asleep: of(k => k === 'asleep'), stopped: of(k => k === 'stopped'), messages };
+      return { groups, current, counts: current ? found.counts : null, more: current ? found.total - names.length - messages.length : 0 };
+    }
     // Folding the asleep list is remembered across reloads of the panel.
     let asleepFolded = localStorage.getItem('asleepFolded') === '1';
     function toggleAsleep() {
+      if (query()) return;
       asleepFolded = !asleepFolded;
       localStorage.setItem('asleepFolded', asleepFolded ? '1' : '0');
       render();
@@ -251,22 +328,35 @@ enum ToolbeltPage {
       const now = Date.now();
       quotas(now);
       const words = fold(q.value).split(/\s+/).filter(Boolean);
-      const live = words.length ? data.live.filter(s => matches(s, words)) : data.live;
-      const asleep = words.length ? data.asleep.filter(s => matches(s, words)) : data.asleep;
-      document.getElementById('liveh').textContent = S.live + ' (' + live.length + ')';
-      document.getElementById('live').replaceChildren(...(live.length ? live.map(s => row(s, now))
-        : [el('div', 'empty', words.length ? S.nomatch : S.none)]));
-      const ah = document.getElementById('asleeph');
-      ah.hidden = !asleep.length;
-      ah.textContent = S.asleep + ' (' + asleep.length + ')';
-      // A search always shows its matches, even in a folded section.
-      const folded = asleepFolded && !words.length;
-      ah.classList.toggle('closed', folded);
-      ah.setAttribute('aria-expanded', String(!folded));
-      document.getElementById('asleep').replaceChildren(...(folded ? [] : asleep.map(s => row(s, now))));
+      const r = words.length ? results(words) : { groups: { live: data.live, asleep: data.asleep, stopped: [], messages: [] } };
+      const titles = { live: S.live, asleep: S.asleep, stopped: S.stopped, messages: S.messages };
+      for (const g of Object.keys(titles)) {
+        const rows = r.groups[g], h = document.getElementById(g + 'h');
+        h.hidden = !rows.length && (g !== 'live' || words.length > 0);
+        h.textContent = titles[g] + ' (' + (r.counts ? r.counts[g] : rows.length) + ')';
+        // A search always shows its matches, even in a folded section.
+        const folded = g === 'asleep' && asleepFolded && !words.length;
+        if (g === 'asleep') {
+          h.classList.toggle('fold', !words.length);
+          h.classList.toggle('closed', folded);
+          h.setAttribute('aria-expanded', String(!folded));
+        }
+        document.getElementById(g).replaceChildren(...(folded ? [] : rows.map(s => row(s, now))));
+      }
+      if (!words.length && !data.live.length) document.getElementById('live').append(el('div', 'empty', S.none));
+      const empty = !Object.values(r.groups).some(g => g.length);
+      const foot = document.getElementById('foot');
+      foot.textContent = !words.length ? '' : !r.current ? (searchFailed ? '' : S.searching) : found.invalid ? S.invalid
+        : empty ? S.nomatch : r.more > 0 ? fmt(S.more, r.more) : '';
+      foot.hidden = !foot.textContent;
     }
-    q.addEventListener('input', render);
-    q.addEventListener('keydown', e => { if (e.key === 'Escape') { q.value = ''; render(); } });
+    q.addEventListener('input', () => { failure = ''; search(150); showError(); render(); });
+    q.addEventListener('keydown', e => { if (e.key === 'Escape') { q.value = ''; failure = ''; search(0); showError(); render(); } });
+    function showError() {
+      const err = document.getElementById('err');
+      err.textContent = failure || (searchFailed ? S.daemon : '');
+      err.hidden = !err.textContent;
+    }
     // Every second only the countdowns change: rebuilding the rows would drop the hover and swallow clicks.
     function tick() {
       const now = Date.now();
@@ -312,8 +402,15 @@ enum ToolbeltPage {
       location.reload();
       return true;
     }
+    // A session that opens, closes or goes to sleep moves in the results of a search left in the field.
+    let states = '';
+    function statesChanged() {
+      const now = [...data.live, ...data.asleep].map(s => s.id + s.state).sort().join();
+      if (now === states) return false;
+      states = now;
+      return true;
+    }
     async function load() {
-      const err = document.getElementById('err');
       try {
         const r = await fetch(base + 'state', { cache: 'no-store' });
         if (!r.ok) throw new Error(r.status);
@@ -321,12 +418,13 @@ enum ToolbeltPage {
         if (outdated(next.page)) return;
         // No clock offset from `next.now`: the daemon runs on this Mac, and its `now` is taken before the
         // state is built, which put the countdowns seconds behind the menu bar's.
-        err.hidden = true;
+        showError();
         const key = JSON.stringify([next.live, next.asleep, next.quotas]);
-        if (key !== lastKey) { lastKey = key; data = next; render(); }
+        if (key !== lastKey) { lastKey = key; data = next; render(); if (statesChanged() && query()) search(0); }
+        if (searchFailed) search(0);
         setFocused(next.focused || '');
         theme = next.theme || null; paint();
-      } catch (e) { err.textContent = S.daemon; err.hidden = false; }
+      } catch (e) { const err = document.getElementById('err'); err.textContent = S.daemon; err.hidden = false; }
     }
     // Live sessions are sorted by the daemon: the same order as the app's list.
     // The daemon pushes a line on every change (a tab closed, a session going idle…): the list follows at once.

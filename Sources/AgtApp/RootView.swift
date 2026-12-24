@@ -157,7 +157,7 @@ struct RootView: View {
     // MARK: Sidebar
 
     /// Sessions: those waiting for an answer (the only count that calls for action). Threads: likewise, those where a
-    /// message waits for a reply (`AppModel.busAwaiting`); unread ones show in the list.
+    /// message waits for a reply (`AppModel.busAwaiting`).
     /// Performance: memory of live sessions, subprocesses included (the figure that tells when to sleep them; the
     /// CPU varies too much from one minute to the next for a badge).
     /// Quotas: what is left of the week on the profile with the least left (the one that runs out first).

@@ -3,7 +3,7 @@ import GRDB
 import SwiftUI
 
 /// Bus threads (spec §8, UX document §4.6, P10): bus picker, connection state, thread list,
-/// messages with their NATS sequence, Go to session, Mark as read, reply with scope.
+/// messages with their NATS sequence, Go to session, reply with scope.
 struct BusThreadRow: Identifiable, Hashable {
     var id: String { "\(bus)|\(thread)" }
     var bus: String
@@ -78,7 +78,7 @@ extension AppModel {
                 busSelected = busInfos.first(where: \.enabled)?.bus
             }
         }
-        reloadBusUnread()
+        reloadBusAwaiting()
         refreshTeam()
     }
 
@@ -92,13 +92,9 @@ extension AppModel {
         }
     }
 
-    func reloadBusUnread() {
+    func reloadBusAwaiting() {
         guard let db = openDB() else { return }
         Task {
-            let rows = (try? await db.read { db in
-                try Row.fetchAll(db, sql: "SELECT bus_id, sum(unread) AS n FROM bus_threads GROUP BY bus_id HAVING n > 0")
-            }) ?? []
-            busUnreadByBus = Dictionary(rows.map { (($0["bus_id"] as String?) ?? "", ($0["n"] as Int?) ?? 0) }, uniquingKeysWith: +)
             let awaiting = (try? await db.read { db in
                 try Row.fetchAll(db, sql: "SELECT bus_id, thread, updated_at FROM bus_threads WHERE awaiting > 0 ORDER BY updated_at")
             }) ?? []
@@ -258,9 +254,9 @@ struct BusView: View {
             Picker("Bus", selection: Binding(get: { model.busSelected ?? "" }, set: { model.busSelected = $0; model.busThreadSelection = nil })) {
                 ForEach(active, id: \.bus) { b in
                     let name = b.local ? "\(b.bus) (local)" : b.label
-                    let n = model.busUnreadByBus[b.bus] ?? 0
-                    // The count per bus says where the badge's unread messages are when the bus shown has none.
-                    Text(n > 0 ? L(format: "%@ · %lld unread", name, n) : name).tag(b.bus)
+                    let n = model.busAwaitingAll.filter { $0.bus == b.bus }.count
+                    // The count per bus says where the badge's threads are when the bus shown has none.
+                    Text(n > 0 ? L(format: "%@ · %lld waiting", name, n) : name).tag(b.bus)
                 }
             }
             .frame(width: 200)
@@ -281,16 +277,6 @@ struct BusView: View {
                 .accessibilityElement(children: .combine)
             }
             Spacer()
-            // Every bus being read, like the badge: the unread messages may be on a bus other than the one shown.
-            Button("Mark all as read") {
-                let buses = active.map(\.bus).filter { (model.busUnreadByBus[$0] ?? 0) > 0 }
-                Task {
-                    for b in buses { await model.act("bus.read", ["bus": .string(b)]) }
-                    model.reloadBusUnread()
-                }
-            }
-            .help("Marks the threads of every bus you read as read, not only the one shown.")
-            .disabled(model.busUnread == 0)
             Menu {
                 ForEach(model.busInfos, id: \.bus) { b in
                     Button(b.enabled ? "Stop reading “\(b.label)”" : "Read “\(b.label)”") {
@@ -319,6 +305,7 @@ struct BusView: View {
         .listStyle(.inset)
         .scrollContentBackground(.hidden)
         .onChange(of: model.busThreadSelection) { _, sel in
+            // Not shown here, where sessions handle the messages: `agco bus threads` still counts unread ones.
             if let sel, let t = threads.first(where: { $0.id == sel }), t.unread > 0 {
                 Task { await model.act("bus.read", ["bus": .string(t.bus), "thread": .string(t.thread)]) }
             }
@@ -357,7 +344,7 @@ struct BusView: View {
                              claimedBy: r["claimed_by"], updatedAt: r["updated_at"] ?? 0, unread: r["unread"] ?? 0, count: r["n"] ?? 0,
                              awaiting: r["awaiting"] ?? 0, dismissedUpto: r["dismissed_upto"])
             }
-            model.reloadBusUnread()
+            model.reloadBusAwaiting()
         }
     }
 }
@@ -383,12 +370,13 @@ struct BusThreadCell: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
-            Image(systemName: t.unread > 0 ? "circle.fill" : "circle").font(.system(size: 7)).padding(.top, 5)
-                .foregroundStyle(t.unread > 0 ? theme.accent : .clear).accessibilityHidden(true)
+            // The dot and the bold say a reply is due. Unread messages carry no mark: sessions read them, not the user.
+            Image(systemName: "circle.fill").font(.system(size: 7)).padding(.top, 5)
+                .foregroundStyle(t.awaiting > 0 ? theme.accent : .clear).accessibilityHidden(true)
             Image(systemName: kindSymbol).foregroundStyle(theme.muted).frame(width: 18).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 HStack {
-                    Text(t.remote).font(Typo.body.weight(t.unread > 0 ? .bold : .regular)).foregroundStyle(theme.text)
+                    Text(t.remote).font(Typo.body.weight(t.awaiting > 0 ? .bold : .regular)).foregroundStyle(theme.text)
                     if let tag = t.openedBy {
                         Text("#\(tag) · no reply").font(Typo.monoSmall).foregroundStyle(theme.muted)
                     } else {
@@ -401,11 +389,11 @@ struct BusThreadCell: View {
                         Text(Format.ago(t.updatedAt)).font(Typo.monoSmall).foregroundStyle(theme.muted)
                     }
                 }
-                Text(t.subject).font(Typo.secondary.weight(t.unread > 0 ? .semibold : .regular)).foregroundStyle(theme.text).lineLimit(2)
+                Text(t.subject).font(Typo.secondary.weight(t.awaiting > 0 ? .semibold : .regular)).foregroundStyle(theme.text).lineLimit(2)
                 HStack(spacing: 6) {
-                    Text(L(format: "%@ · %lld message%@", kindLabel, t.count, t.count > 1 ? "s" : "") + (t.unread == 1 ? L(" · 1 unread") : t.unread > 1 ? L(format: " · %lld unread", t.unread) : ""))
+                    Text(L(format: "%@ · %lld message%@", kindLabel, t.count, t.count > 1 ? "s" : ""))
                         .foregroundStyle(theme.muted)
-                    // Same mark as the menu bar bubble: it stays once the thread is read, until a reply.
+                    // Same mark as the menu bar bubble: it stays until a session picks the message up, or a reply.
                     if t.awaiting > 0 {
                         Label("Waiting for your reply", systemImage: "bubble.left.fill").foregroundStyle(theme.accent)
                     }
@@ -415,7 +403,7 @@ struct BusThreadCell: View {
         }
         .padding(.vertical, 3)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(t.awaiting > 0 ? L("waiting for your reply, ") : "")\(t.unread > 0 ? L("unread, ") : "")\(kindLabel), \(t.remote), \(t.subject)")
+        .accessibilityLabel("\(t.awaiting > 0 ? L("waiting for your reply, ") : "")\(kindLabel), \(t.remote), \(t.subject)")
     }
 }
 
@@ -466,8 +454,6 @@ struct BusThreadDetail: View {
                 .fixedSize()
                 Button("Go to session") { model.busGo(bus: thread.bus, thread: thread.thread) }
                     .disabled(!model.daemonConnected)
-                Button("Mark as read") { Task { await model.act("bus.read", ["bus": .string(thread.bus), "thread": .string(thread.thread)]) } }
-                    .disabled(thread.unread == 0)
                 if thread.awaiting > 0 {
                     Button("Close without replying") { dismiss(upto: .none) }
                         .help("No reply needed: the bubble in the menu bar stops reminding you of this thread until a new message comes.")

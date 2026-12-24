@@ -95,8 +95,6 @@
 "Your question" = "Ta question";
 
 /* AgtApp/BusView.swift */
-" · %lld unread" = " · %lld non lus";
-" · 1 unread" = " · 1 non lu";
 " · claimed by %@" = " · réclamé par %@";
 "#%@ · no reply" = "#%@ · sans réponse";
 "%@ · %lld message%@" = "%@ · %lld message%@";
@@ -117,8 +115,6 @@
 "Draft from session %@%@: review it before sending." = "Brouillon de la session %@%@ : relis-le avant d'envoyer.";
 "Drafting…" = "Rédaction…";
 "Go to session" = "Aller à la session";
-"Mark all as read" = "Tout marquer lu";
-"Mark as read" = "Marquer lu";
 "Move to a new thread" = "Sortir dans un nouveau fil";
 "NATS unreachable: messages reread from inbox.log and sent.log" = "NATS injoignable : messages relus dans inbox.log et sent.log";
 "No bus read" = "Aucun bus lu";
@@ -156,7 +152,6 @@
 "request" = "demande";
 "scope (slug, optional)" = "portée (slug, facultatif)";
 "seq %lld" = "seq %lld";
-"unread, " = "non lu, ";
 
 /* AgtApp/Components.swift */
 "Idle for %lld d" = "Inactive depuis %lld j";
@@ -4041,9 +4036,8 @@
 "5 h %lld %% left" = "5 h %lld %% restants";
 "Profile to resume in (claude-1, ~/.claude-2…): its copy is brought up to date first; a session running elsewhere is moved." = "Profil où reprendre (claude-1, ~/.claude-2…) : sa copie est d'abord mise à jour ; une session qui tourne ailleurs y est déplacée.";
 
-/* Bus threads: unread count per bus, new session for a thread, Remote Control sessions (2026-12-13) */
-"%@ · %lld unread" = "%@ · %lld non lus";
-"Marks the threads of every bus you read as read, not only the one shown." = "Marque comme lus les fils de tous les bus que vous lisez, pas seulement celui affiché.";
+/* Bus threads: threads waiting per bus, new session for a thread, Remote Control sessions (2026-12-13) */
+"%@ · %lld waiting" = "%@ · %lld en attente";
 "--- %@, you (%@):" = "--- %@, toi (%@) :";
 "--- %@, %@:" = "--- %@, %@ :";
 "Agent Companion: the user opened this session to handle thread #%@ of the bus “%@” with %@. Its messages, oldest first:" = "Agent Companion : l'utilisateur a ouvert cette session pour traiter le fil #%@ du bus « %@ » avec %@. Ses messages, du plus ancien au plus récent :";
@@ -4356,6 +4350,10 @@
 "Open sessions" = "Sessions ouvertes";
 "No open session" = "Aucune session ouverte";
 "No matching session" = "Aucune session ne correspond";
+"Found in messages" = "Trouvées dans les messages";
+"Resume" = "Reprendre";
+"%@ more: add a word to narrow the search" = "%@ autres : ajoute un mot pour préciser";
+"Invalid query" = "Requête invalide";
 "Working" = "Travaille";
 "To read" = "À lire";
 "No output for a while" = "Rien affiché depuis un moment";

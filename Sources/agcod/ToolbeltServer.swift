@@ -129,7 +129,13 @@ final class ToolbeltServer: @unchecked Sendable {
         let rest = r.path.dropFirst(prefix.count)
         let token = String(rest.prefix { $0 != "/" })
         guard Self.same(token, setting.token) else { return nil }
-        return String(rest.dropFirst(token.count))
+        return String(rest.dropFirst(token.count).prefix { $0 != "?" })
+    }
+
+    /// Text searched for: `q` of the request's query string.
+    static func searched(_ r: Request) -> String {
+        let q = URLComponents(string: r.path)?.queryItems?.first { $0.name == "q" }?.value ?? ""
+        return String(q.prefix(200))
     }
 
     func respond(_ r: Request) -> (Int, String, Data) {
@@ -140,6 +146,8 @@ final class ToolbeltServer: @unchecked Sendable {
                 return (200, "text/html; charset=utf-8", Data(ToolbeltPage.current().html.utf8))
             case ("GET", "/state"):
                 return (200, "application/json", try JSONEncoder.agtLine.encode(try state()))
+            case ("GET", "/search"):
+                return (200, "application/json", try JSONEncoder.agtLine.encode(try search(Self.searched(r))))
             case ("POST", "/action"):
                 // A JSON body forces a CORS preflight from any other origin, which this server never answers.
                 guard r.headers["content-type"]?.hasPrefix("application/json") == true else { return (400, "text/plain", Data()) }
@@ -241,6 +249,47 @@ final class ToolbeltServer: @unchecked Sendable {
         return rows
     }
 
+    private func row(_ s: SessionSummary, _ cache: PromptCache?, _ now: Date) -> JSONValue {
+        var o: [String: JSONValue] = ["id": .string(s.id), "title": .string(s.title), "project": .string(s.projectName),
+                                      "state": .string(s.state.rawValue)]
+        if let st = s.liveStatus { o["status"] = .string(st) }
+        if let w = s.waitingFor { o["waiting"] = .string(Waiting.label(w)) }
+        if s.isUnread { o["unread"] = .bool(true) }
+        if s.isStalled { o["stalled"] = .bool(true) }
+        if let at = s.sleptAt { o["slept_at"] = .int(at) }
+        if let at = s.lastMessageAt { o["last_at"] = .int(at) }
+        if let c = cache, PromptCacheWatch.watched(s), c.deadline > now {
+            o["cache_deadline"] = .int(Int64(c.deadline.timeIntervalSince1970 * 1000))
+            o["cache_window"] = .int(Int64(c.countdownWindow * 1000))
+            if c.endsInCompaction { o["compaction"] = .bool(true) }
+        }
+        return .object(o)
+    }
+
+    /// Rows a search shows at most, names first: the column is narrow, and another word narrows the search better than scrolling.
+    static let searchLimit = 30
+
+    /// Every session that can still be opened, by name then by message. `counts` and `total` cover all of them, `names` and `messages` the first ones.
+    func search(_ query: String) throws -> JSONValue {
+        let now = Date()
+        let (found, caches) = try d.db.read { db -> (FoundSessions, [String: PromptCache]) in
+            let f = try Queries.findSessions(db, query: query)
+            let live = (f.byName + f.byMessage).map(\.session).filter(\.state.isLive).map(\.id)
+            return (f, try CacheDismissals.loadVisible(db, sessionIDs: live))
+        }
+        func json(_ f: FoundSessions.Found) -> JSONValue {
+            guard case .object(var o) = row(f.session, caches[f.session.id], now) else { return .null }
+            if let e = f.excerpt { o["excerpt"] = .string(e) }
+            return .object(o)
+        }
+        let names = found.byName.prefix(Self.searchLimit).map(json)
+        let messages = found.byMessage.prefix(Self.searchLimit - names.count).map(json)
+        func count(_ test: (SessionState) -> Bool) -> JSONValue { .int(Int64(found.byName.filter { test($0.session.state) }.count)) }
+        return .object(["names": .array(names), "messages": .array(messages), "invalid": .bool(found.invalidQuery), "total": .int(Int64(found.total)),
+                        "counts": .object(["live": count(\.isLive), "asleep": count { $0 == .asleep }, "stopped": count { $0 == .stopped },
+                                           "messages": .int(Int64(found.byMessage.count))])])
+    }
+
     func state() throws -> JSONValue {
         let now = Date()
         let (live, asleep, caches) = try d.db.read { db -> ([SessionSummary], [SessionSummary], [String: PromptCache]) in
@@ -248,24 +297,6 @@ final class ToolbeltServer: @unchecked Sendable {
             var af = SessionFilter(); af.scope = .asleep; af.limit = 30
             let live = try Queries.sessions(db, filter: lf)
             return (live, try Queries.sessions(db, filter: af), try CacheDismissals.loadVisible(db, sessionIDs: live.map(\.id)))
-        }
-        func row(_ s: SessionSummary) -> JSONValue {
-            var o: [String: JSONValue] = ["id": .string(s.id), "title": .string(s.title), "project": .string(s.projectName),
-                                          "state": .string(s.state.rawValue)]
-            if let st = s.liveStatus { o["status"] = .string(st) }
-            if let w = s.waitingFor { o["waiting"] = .string(Waiting.label(w)) }
-            if s.isUnread { o["unread"] = .bool(true) }
-            if s.isStalled { o["stalled"] = .bool(true) }
-            if let at = s.sleptAt { o["slept_at"] = .int(at) }
-            if let at = s.lastMessageAt { o["last_at"] = .int(at) }
-            if let c = caches[s.id] {
-                if PromptCacheWatch.watched(s), c.deadline > now {
-                    o["cache_deadline"] = .int(Int64(c.deadline.timeIntervalSince1970 * 1000))
-                    o["cache_window"] = .int(Int64(c.countdownWindow * 1000))
-                    if c.endsInCompaction { o["compaction"] = .bool(true) }
-                }
-            }
-            return .object(o)
         }
         // Read straight from the readings: `quota.status` also records projections, a write per call.
         let labels = Dictionary(Services.quotaProfiles(d).map { ($0.id, $0.label) }, uniquingKeysWith: { a, _ in a })
@@ -296,7 +327,8 @@ final class ToolbeltServer: @unchecked Sendable {
         }.sorted { ($0["label"]?.stringValue ?? "") < ($1["label"]?.stringValue ?? "") }
         return .object(["page": .string(ToolbeltPage.current().version),
                         "now": .int(Int64(now.timeIntervalSince1970 * 1000)), "focused": .string(focusedSession()), "theme": theme(),
-                        "live": .array(live.map(row)), "asleep": .array(asleep.map(row)), "quotas": .array(quotas)])
+                        "live": .array(live.map { row($0, caches[$0.id], now) }), "asleep": .array(asleep.map { row($0, nil, now) }),
+                        "quotas": .array(quotas)])
     }
 
     /// Actions go through the same methods as the app. When the daemon may not drive the terminal, the

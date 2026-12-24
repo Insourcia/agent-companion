@@ -124,12 +124,16 @@ public struct SessionSummary: Codable, Sendable, Identifiable, Hashable {
     public var isStalled: Bool { noOutputSince != nil && !isWaiting && state.isLive }
     public var projectName: String { project.map { ($0 as NSString).lastPathComponent } ?? "—" }
 
-    /// Typed filter: display name, other names, project, identifier prefix; ignoring case and accents.
+    /// Typed filter: every word is in the display name, another name or the project, in any order, or the text starts
+    /// the identifier; ignoring case and accents.
     public func matches(_ text: String) -> Bool {
-        let t = text.trimmingCharacters(in: .whitespaces)
-        guard !t.isEmpty else { return true }
-        func has(_ s: String?) -> Bool { s?.range(of: t, options: [.caseInsensitive, .diacriticInsensitive]) != nil }
-        return has(title) || (otherNames ?? []).contains(where: has) || has(project) || id.hasPrefix(t.lowercased())
+        let words = text.split(whereSeparator: \.isWhitespace)
+        guard !words.isEmpty else { return true }
+        let fields = [title] + (otherNames ?? []) + (project.map { [$0] } ?? [])
+        func found(_ word: Substring) -> Bool {
+            fields.contains { $0.range(of: word, options: [.caseInsensitive, .diacriticInsensitive]) != nil }
+        }
+        return words.allSatisfy(found) || id.hasPrefix(words.joined(separator: " ").lowercased())
     }
 }
 

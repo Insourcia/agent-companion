@@ -9,23 +9,21 @@ chosen when the first message arrived (by its title and folder). That session re
 
 ## The “Bus threads” view
 
-- The bus picker at the top; the “Mark all as read” button marks every thread of every bus read.
-- The list: a dot and bold text for unread messages; “Waiting for your reply” when a message addressed to the user
-  has no reply yet.
+- The bus picker at the top.
+- The list: a dot, bold text and “Waiting for your reply” when a message addressed to the user waits for a reply (see
+  below). Unread messages carry no mark: the sessions read them. `agco bus threads --unread` still lists them.
 - In a thread:
   - “Give to…” makes another open session follow the thread; “New session…” starts one in a folder the user picks,
     with the thread's messages in its first prompt;
   - “Go to session” brings the following session's tab to the front. When no tab shows it (a session started with
     `claude remote-control`, a tab closed while its process kept running), the session is stopped and resumed in a
     new tab, at the end of its turn if it is working;
-  - “Mark as read”;
   - “Close without replying” (see below); the reply field at the bottom sends from the app.
 
 ## The blue bubble: a reply is due
 
 The menu bar bubble and the number on “Bus threads” in the sidebar count the threads where a message addressed to the
-user waits for a reply and no session picked it up. Reading the thread does not remove it, nor does “Mark all as
-read”. Three things do:
+user waits for a reply and no session picked it up. Reading the thread does not remove it. Three things do:
 
 - a session of this Mac receives the message in one of its turns (team channels): that session deals with it. If
   the message goes back to its queue because the model never got it, the thread waits again;

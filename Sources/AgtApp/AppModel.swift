@@ -105,17 +105,8 @@ final class AppModel: ObservableObject {
     @Published var busTeamHome = "~/.agent-bus"
     @Published var busSelected: String?
     @Published var busThreadSelection: String?
-    /// Unread messages per bus, every bus the index knows, read or not (`reloadBusUnread`).
-    @Published var busUnreadByBus: [String: Int] = [:]
-    /// Unread messages of the buses being read: "Mark all as read" (the badge and the bubble follow `busAwaiting`). A bus
-    /// no longer read keeps its unread threads out of the count (seen on 2026-12-13: 9 messages of the old NATS bus kept
-    /// the badge at 9 while the bus shown had none, and "Mark all as read" stayed disabled).
-    var busUnread: Int {
-        let read = Set(busInfos.filter(\.enabled).map(\.bus))
-        return busUnreadByBus.reduce(0) { $0 + (busInfos.isEmpty || read.contains($1.key) ? $1.value : 0) }
-    }
     /// Threads where a message waits for this Mac's reply, every bus the index knows, least recently active first
-    /// (`reloadBusUnread`, `BusStore.awaitingSQL`).
+    /// (`reloadBusAwaiting`, `BusStore.awaitingSQL`).
     @Published var busAwaitingAll: [BusAwaitingThread] = []
     /// Threads waiting for a reply on the buses being read: the menu bar bubble, the sidebar badge. Reading a thread does
     /// not take it out: a session picking the message up does, a reply, or "Close without replying" on that thread.
