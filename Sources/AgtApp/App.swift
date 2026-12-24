@@ -78,6 +78,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.setActivationPolicy(.regular)
+        allowQuitWithOpenSheet()
         if let dir = ProcessInfo.processInfo.environment["AGT_SNAPSHOT_DIR"] {
             if let scenes = ProcessInfo.processInfo.environment["AGT_SNAPSHOT_SCENES"] {
                 SceneSnapshots.run(scenes.split(separator: ",").map(String.init), into: URL(fileURLWithPath: dir))
@@ -124,6 +125,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         AppActivation.bringToFront()
         model.pendingInvitationLink = link
         model.settingsRequest = SettingsPane.team.rawValue
+    }
+
+    /// AppKit refuses to quit while a sheet is open ("User canceled", -128). `brew upgrade` then replaces the app under
+    /// the old process, which keeps running without its daemon (seen on 2026-12-24 with 0.5.71). The sheet is not
+    /// attached yet when the notification is posted.
+    private func allowQuitWithOpenSheet() {
+        NotificationCenter.default.addObserver(forName: NSWindow.willBeginSheetNotification, object: nil, queue: .main) { note in
+            let parent = note.object as? NSWindow
+            DispatchQueue.main.async { parent?.attachedSheet?.preventsApplicationTerminationWhenModal = false }
+        }
     }
 
     /// The menu bar icon keeps the app alive when the window closes.

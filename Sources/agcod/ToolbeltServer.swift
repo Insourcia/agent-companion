@@ -137,7 +137,7 @@ final class ToolbeltServer: @unchecked Sendable {
         do {
             switch (r.method, route) {
             case ("GET", "/"), ("GET", ""):
-                return (200, "text/html; charset=utf-8", Data(ToolbeltPage.html(strings: ToolbeltPage.strings()).utf8))
+                return (200, "text/html; charset=utf-8", Data(ToolbeltPage.current().html.utf8))
             case ("GET", "/state"):
                 return (200, "application/json", try JSONEncoder.agtLine.encode(try state()))
             case ("POST", "/action"):
@@ -294,7 +294,8 @@ final class ToolbeltServer: @unchecked Sendable {
                 return .object(o)
             })])
         }.sorted { ($0["label"]?.stringValue ?? "") < ($1["label"]?.stringValue ?? "") }
-        return .object(["now": .int(Int64(now.timeIntervalSince1970 * 1000)), "focused": .string(focusedSession()), "theme": theme(),
+        return .object(["page": .string(ToolbeltPage.current().version),
+                        "now": .int(Int64(now.timeIntervalSince1970 * 1000)), "focused": .string(focusedSession()), "theme": theme(),
                         "live": .array(live.map(row)), "asleep": .array(asleep.map(row)), "quotas": .array(quotas)])
     }
 

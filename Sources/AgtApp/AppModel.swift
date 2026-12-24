@@ -251,12 +251,13 @@ final class AppModel: ObservableObject {
         client = AgtEventClient(paths: paths)
         // A snapshot instance does not touch launchd: launched from build/, it would attach the daemon to itself.
         let (mode, msg) = SceneSnapshots.active ? (DaemonManager.Mode.none, "capture") : DaemonManager.ensureRegistered()
-        registration = mode.label + (msg.map { " — \($0)" } ?? "")
+        showRegistration(mode, msg)
         Self.refreshShellFunction()
         client.onConnectionChange = { [weak self] ok in
             Task { @MainActor in
                 guard let self else { return }
                 self.daemonConnected = ok
+                if ok { self.daemonRecovery?.cancel(); self.daemonRecovery = nil }
                 if ok { self.refreshStatus(); self.reload(); self.checkRestore(); self.refreshLLMStatus(); self.refreshBus(); self.refreshQuotas(); self.refreshUpdater(); self.refreshPermissionAsks(); self.refreshSharedCheckouts() }
                 else { self.startDaemonIfStillDown() }
             }
@@ -270,15 +271,32 @@ final class AppModel: ObservableObject {
     }
 
     /// A daemon still unreachable 15 s later is started again if it is stopped: launchd leaves down a daemon that
-    /// exited cleanly (a plain `kill`), and the colleague's natural remedy, relaunching the app, must work.
+    /// exited cleanly (a plain `kill`), and the colleague's natural remedy, relaunching the app, must work. The app keeps
+    /// trying until the daemon answers, and registers it again when its LaunchAgent is gone (`DaemonRecovery`).
     private func startDaemonIfStillDown() {
-        guard !SceneSnapshots.active else { return }
-        Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .seconds(15))
-            guard let self, !self.daemonConnected else { return }
-            AgtLog.shared.info("daemon unreachable for 15 s: kickstart")
-            await Task.detached { DaemonManager.startIfStopped() }.value
+        guard !SceneSnapshots.active, daemonRecovery == nil else { return }
+        daemonRecovery = Task { @MainActor [weak self] in
+            var attempt = 1
+            while true {
+                try? await Task.sleep(for: .seconds(DaemonRecovery.delay(beforeAttempt: attempt)))
+                guard let self, !Task.isCancelled, !self.daemonConnected else { return }
+                let step = DaemonRecovery.step(attempt: attempt, launchAgentExists: DaemonManager.launchAgentExists)
+                AgtLog.shared.info("daemon unreachable, attempt \(attempt): \(step)")
+                let registered: (DaemonManager.Mode, String?)? = await Task.detached {
+                    let r = step == .register ? DaemonManager.ensureRegistered() : nil
+                    DaemonManager.startIfStopped()
+                    return r
+                }.value
+                if let (mode, msg) = registered { self.showRegistration(mode, msg) }
+                attempt += 1
+            }
         }
+    }
+
+    private var daemonRecovery: Task<Void, Never>?
+
+    private func showRegistration(_ mode: DaemonManager.Mode, _ msg: String?) {
+        registration = mode.label + (msg.map { " — \($0)" } ?? "")
     }
 
     // MARK: Reads

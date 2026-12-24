@@ -29,6 +29,8 @@ enum DaemonManager {
             .appendingPathComponent("Library/LaunchAgents/\(AgtIdentity.daemonPlistName)")
     }
 
+    static var launchAgentExists: Bool { FileManager.default.fileExists(atPath: fallbackPlist.path) }
+
     static var service: SMAppService { SMAppService.agent(plistName: AgtIdentity.daemonPlistName) }
 
     /// The copy of the app that registered the daemon: its path and build number.
@@ -85,7 +87,7 @@ enum DaemonManager {
     /// macOS waits for the user's approval (System Settings › General › Login Items) to launch the daemon.
     /// Not applicable in launchctl fallback mode, which does not go through that approval.
     static var needsApproval: Bool {
-        !FileManager.default.fileExists(atPath: fallbackPlist.path) && service.status == .requiresApproval
+        !launchAgentExists && service.status == .requiresApproval
     }
 
     static func statusLabel(_ s: SMAppService.Status) -> String {
@@ -103,7 +105,7 @@ enum DaemonManager {
     static func ensureRegistered() -> (Mode, String?) {
         guard bundledDaemon != nil else { return (.none, L("daemon missing from the bundle (launched outside the .app)")) }
         guard !bundleIsStale else { return (.none, staleMessage) }
-        if FileManager.default.fileExists(atPath: fallbackPlist.path) {
+        if launchAgentExists {
             retireServiceForFallback()
             if fallbackNeedsRewrite() { return switchToLaunchAgent() }
             if loadedJobPath() == nil { launchctl(["bootstrap", "gui/\(getuid())", fallbackPlist.path]) }
@@ -222,7 +224,7 @@ enum DaemonManager {
     /// Unregisters then re-registers the daemon (SMAppService), or reloads the fallback LaunchAgent.
     static func reregister() -> String {
         guard !bundleIsStale else { return L(format: "failed %@", staleMessage) }
-        if FileManager.default.fileExists(atPath: fallbackPlist.path) {
+        if launchAgentExists {
             retireServiceForFallback()
             if fallbackNeedsRewrite() { let (mode, msg) = switchToLaunchAgent(); return summary(mode, msg) }
             launchctl(["bootout", "gui/\(getuid())/\(AgtIdentity.daemonLabel)"])

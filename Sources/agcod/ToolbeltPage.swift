@@ -1,4 +1,5 @@
 import AgtCore
+import CryptoKit
 import Foundation
 
 /// The toolbelt page: one self-contained document (no external resource), sized for iTerm2's narrow column.
@@ -36,10 +37,14 @@ enum ToolbeltPage {
         ]
     }
 
-    static func html(strings: [String: String]) -> String {
-        let json = (try? JSONSerialization.data(withJSONObject: strings)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
+    /// The page and its fingerprint. An open panel compares the fingerprint it was served with to the one in `/state`,
+    /// and reloads itself when they differ: iTerm2 keeps the page of the previous version after an update.
+    static func current() -> (html: String, version: String) {
+        let json = (try? JSONSerialization.data(withJSONObject: strings(), options: .sortedKeys)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
         // `</` cannot appear in the JSON once escaped: the script block stays closed where it should.
-        return template.replacingOccurrences(of: "__STRINGS__", with: json.replacingOccurrences(of: "</", with: "<\\/"))
+        let html = template.replacingOccurrences(of: "__STRINGS__", with: json.replacingOccurrences(of: "</", with: "<\\/"))
+        let version = SHA256.hash(data: Data(html.utf8)).prefix(8).map { String(format: "%02x", $0) }.joined()
+        return (html.replacingOccurrences(of: "__PAGE_VERSION__", with: version), version)
     }
 
     static let template = #"""
@@ -55,9 +60,13 @@ enum ToolbeltPage {
     html, body { height:100%; }
     body { margin:0; display:flex; flex-direction:column; overflow:hidden; font:12px/1.35 -apple-system, BlinkMacSystemFont, sans-serif; color:var(--fg); background:transparent; }
     h2 { font-size:10px; font-weight:600; text-transform:uppercase; letter-spacing:.04em; color:var(--dim); margin:10px 4px 4px; }
-    h2.fold { cursor:pointer; user-select:none; }
-    h2.fold::before { content:'▾'; display:inline-block; width:10px; transition:transform .12s; }
-    h2.fold.closed::before { transform:rotate(-90deg); }
+    h2.fold { cursor:pointer; user-select:none; display:flex; align-items:center; gap:5px; margin:8px 0 2px; padding:4px; border-radius:6px; }
+    h2.fold[hidden] { display:none; }
+    h2.fold:hover { background:var(--hover); color:var(--fg); }
+    /* A macOS-like chevron, drawn: the ▾ glyph came out a few pixels wide at this size. It takes the title's colour. */
+    h2.fold::before { content:''; flex:none; width:11px; height:11px; margin-left:-1px; background:currentColor; transform:rotate(90deg); transition:transform .12s;
+      -webkit-mask:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M4.25 2.25 8 6l-3.75 3.75'/%3E%3C/svg%3E") center/contain no-repeat; }
+    h2.fold.closed::before { transform:none; }
     .row { display:flex; gap:6px; align-items:flex-start; padding:5px 4px; border-radius:6px; cursor:default; }
     .row:hover { background:var(--hover); }
     /* The session of the current iTerm2 tab: tinted, so it does not read as a hovered row. */
@@ -119,6 +128,7 @@ enum ToolbeltPage {
     <div id="quotas"></div>
     <script>
     const S = __STRINGS__;
+    const pageVersion = '__PAGE_VERSION__';
     const base = location.pathname.endsWith('/') ? location.pathname : location.pathname + '/';
     let data = null, lastKey = '';
     const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
@@ -294,12 +304,21 @@ enum ToolbeltPage {
         if (on && !document.body.matches(':hover')) r.scrollIntoView({ block: 'nearest' });
       }
     }
+    // After an update the daemon serves another page: this one gives way to it, but not under a search being typed.
+    // Once per version, so that a page served stale could never reload in a loop.
+    function outdated(served) {
+      if (!served || served === pageVersion || q.value || sessionStorage.getItem('reloadedFor') === served) return false;
+      sessionStorage.setItem('reloadedFor', served);
+      location.reload();
+      return true;
+    }
     async function load() {
       const err = document.getElementById('err');
       try {
         const r = await fetch(base + 'state', { cache: 'no-store' });
         if (!r.ok) throw new Error(r.status);
         const next = await r.json();
+        if (outdated(next.page)) return;
         // No clock offset from `next.now`: the daemon runs on this Mac, and its `now` is taken before the
         // state is built, which put the countdowns seconds behind the menu bar's.
         err.hidden = true;
