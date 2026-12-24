@@ -515,31 +515,49 @@ public final class Lifecycle: @unchecked Sendable {
     /// Waits for the session to be idle after the request, stable for 2 s; gives up after 15 min,
     /// if the registry disappears, if the PID is reused or if a new turn starts (port of `ccsleep --watch`).
     func waitForIdle(_ l: LiveSession, requestedAt: Int64) -> Bool {
+        waitForTurnEnd(l, requestedAt: requestedAt, settleOnBackground: false) == .idle
+    }
+
+    /// Status Claude Code gives a session whose turn is over while a command it started still runs in the background
+    /// (measured on 2.1.358). It becomes `idle` only once that command ends, which can take hours.
+    static let backgroundStatus = "shell"
+
+    enum TurnEnd { case idle, background, gaveUp }
+
+    /// Waits for the current turn to end, 15 min at most. `settleOnBackground`: a turn over with a command left in the
+    /// background counts as an answer (`.background`); otherwise the wait goes on until that command ends.
+    func waitForTurnEnd(_ l: LiveSession, requestedAt: Int64, settleOnBackground: Bool) -> TurnEnd {
         let deadline = Date().addingTimeInterval(900)
-        var idleSince: Date?
+        var idleSince: Date?, backgroundSince: Date?
         var seenIdle = false
         while Date() < deadline {
             guard let e = RegistryEntry.reload(configDir: l.configDir, pid: l.entry.pid), e.sessionId == l.entry.sessionId,
                   Processes.info(pid: l.entry.pid)?.startSec == l.startSec else {
                 AgtLog.shared.info("sleep --self \(l.entry.sessionId.prefix(8)) : session terminée avant le repos, rien à faire")
-                return false
+                return .gaveUp
             }
             let fresh = (e.statusUpdatedAt ?? 0) >= requestedAt - 1000
+            if settleOnBackground && e.status == Self.backgroundStatus {
+                if backgroundSince == nil { backgroundSince = Date() }
+                if Date().timeIntervalSince(backgroundSince!) >= 2 { return .background }
+            } else {
+                backgroundSince = nil
+            }
             if e.status == "idle" && fresh {
                 seenIdle = true
                 if idleSince == nil { idleSince = Date() }
-                if Date().timeIntervalSince(idleSince!) >= 2 { return true }
+                if Date().timeIntervalSince(idleSince!) >= 2 { return .idle }
             } else {
                 if seenIdle && e.status == "busy" {
                     AgtLog.shared.info("sleep --self \(l.entry.sessionId.prefix(8)) : nouveau tour démarré, abandon")
-                    return false
+                    return .gaveUp
                 }
                 idleSince = nil
             }
             usleep(500_000)
         }
         AgtLog.shared.info("sleep --self \(l.entry.sessionId.prefix(8)) : toujours occupée après 15 min, abandon")
-        return false
+        return .gaveUp
     }
 
     /// Stops a live session, unless a request already in progress is stopping it. Returns the memory freed and,
@@ -582,13 +600,15 @@ public final class Lifecycle: @unchecked Sendable {
         }
     }
 
-    /// Records the sleeping state, then stops the process and its children.
-    func halt(_ l: LiveSession, note: String?, reason: SleepReason, requireIdle: Bool) throws -> Halted {
+    /// Records the sleeping state, then stops the process and its children. `allowBackground`: with `requireIdle`, a
+    /// session whose turn is over is stopped even if it left a command running in the background.
+    func halt(_ l: LiveSession, note: String?, reason: SleepReason, requireIdle: Bool, allowBackground: Bool = false) throws -> Halted {
         let started = Date()
         let pid = l.entry.pid
         guard Processes.info(pid: pid)?.startSec == l.startSec else { throw AgtError.refused(L("process already ended")) }
         if requireIdle {
-            guard let e = RegistryEntry.reload(configDir: l.configDir, pid: pid), e.status == "idle" else {
+            guard let e = RegistryEntry.reload(configDir: l.configDir, pid: pid),
+                  e.status == "idle" || (allowBackground && e.status == Self.backgroundStatus) else {
                 throw AgtError.refused(L("busy again"))
             }
         }

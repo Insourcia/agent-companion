@@ -48,14 +48,37 @@ extension Transfer {
             guard let t = try? lifecycle.target(id), t.profileID == from.id else { return nil }
             var item = SwitchItem(id: id, title: t.title, state: .stopped, last_message_at: t.lastMessageAt)
             if let l = lifecycle.live.live(sessionID: id) {
-                item.state = l.entry.status == "idle" ? .idle : .busy
-                if let c = Self.backgroundCommand(l, table) {
-                    item.caution = L(format: "a command is running in the background (%@): it would be stopped", c)
-                }
+                item.state = Self.turnIsOver(l.entry.status) ? .idle : .busy
+                item.caution = Self.backgroundCaution(l, table)
             } else if lifecycle.isAsleep(id) {
                 item.state = .asleep
             }
             return item
+        }
+    }
+
+    /// At its prompt, with or without a command left running in the background.
+    static func turnIsOver(_ status: String?) -> Bool { status == "idle" || status == Lifecycle.backgroundStatus }
+
+    /// Why stopping the session has a cost: the command it left in the background would stop with it.
+    static func backgroundCaution(_ l: LiveSession, _ table: [Processes.Info]) -> String? {
+        guard let c = backgroundCommand(l, table) ?? (l.entry.status == Lifecycle.backgroundStatus ? "shell" : nil) else { return nil }
+        return L(format: "a command is running in the background (%@): it would be stopped", c)
+    }
+
+    /// Waits for the session's turn to end. Nil when it can be stopped, otherwise why it is left alone. A command in
+    /// the background only holds it when nobody was warned about it (`warned`): the user chose the session knowing it
+    /// would be stopped, and waiting for its end would leave the whole move hanging (2026-12-24).
+    func blockedAfterTurn(_ l: LiveSession, warned: Bool) -> String? {
+        // No status yet: Claude Code has not run a turn since this process started, it sits at its prompt.
+        let neverRan = l.entry.status == nil && l.entry.statusUpdatedAt == nil
+        if l.entry.status == "idle" || neverRan { return nil }
+        let end = l.entry.status == Lifecycle.backgroundStatus ? .background
+            : lifecycle.waitForTurnEnd(l, requestedAt: nowMs(), settleOnBackground: true)
+        switch end {
+        case .idle: return nil
+        case .background: return warned ? nil : L("a command started running in the background: left as it is")
+        case .gaveUp: return L("still busy, or a new turn started: left as it is")
         }
     }
 
@@ -95,7 +118,9 @@ extension Transfer {
         guard let l = lifecycle.live.live(sessionID: id) else { throw AgtError.refused(L("the session is not running")) }
         let neverRan = l.entry.status == nil && l.entry.statusUpdatedAt == nil
         guard l.entry.status == "idle" || neverRan else {
-            throw AgtError.refused(L("the session is answering: move it once its turn ends"))
+            throw AgtError.refused(l.entry.status == Lifecycle.backgroundStatus
+                ? L("a command is running in the background: move the session once it ends")
+                : L("the session is answering: move it once its turn ends"))
         }
         guard l.profileID != to.id else { throw AgtError.refused(L(format: "the session already runs in %@", to.displayLabel)) }
         let t = try lifecycle.target(id)
@@ -115,10 +140,9 @@ extension Transfer {
                 r.outcome = asleep ? .asleepMoved : .moved
                 return r
             }
-            // No status yet: Claude Code has not run a turn since this process started, it sits at its prompt.
-            let neverRan = l.entry.status == nil && l.entry.statusUpdatedAt == nil
-            if l.entry.status != "idle" && !neverRan && !lifecycle.waitForIdle(l, requestedAt: nowMs()) {
-                r.outcome = .skipped; r.detail = L("still busy, or a new turn started: left on its profile")
+            if let why = blockedAfterTurn(l, warned: item.caution != nil) {
+                r.outcome = .skipped; r.detail = why
+                AgtLog.shared.info("switch \(item.id.prefix(8)) → \(to.displayLabel) : skipped, \(why)")
                 return r
             }
             guard lifecycle.stopping.join(item.id) == nil else {
@@ -128,7 +152,8 @@ extension Transfer {
             let h: Lifecycle.Halted
             do {
                 defer { lifecycle.stopping.end(item.id) }
-                h = try lifecycle.halt(l, note: L(format: "moved to %@", to.displayLabel), reason: .manual, requireIdle: true)
+                h = try lifecycle.halt(l, note: L(format: "moved to %@", to.displayLabel), reason: .manual, requireIdle: true,
+                                       allowBackground: item.caution != nil)
             }
             let m: MoveResult
             do {

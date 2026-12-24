@@ -40,11 +40,9 @@ extension Transfer {
             let id = l.entry.sessionId
             let title = (try? lifecycle.target(id).title) ?? l.entry.name ?? String(id.prefix(8))
             let v = l.entry.version
-            var item = RestartItem(id: id, title: title, state: l.entry.status == "idle" || l.entry.status == nil ? .idle : .busy,
+            var item = RestartItem(id: id, title: title, state: Self.turnIsOver(l.entry.status) || l.entry.status == nil ? .idle : .busy,
                                    version: v, outdated: v.flatMap { Self.isOlder($0, than: installed) } ?? false)
-            if let c = Self.backgroundCommand(l, table) {
-                item.caution = L(format: "a command is running in the background (%@): it would be stopped", c)
-            }
+            item.caution = Self.backgroundCaution(l, table)
             return item
         }
         var seen = Set<String>()
@@ -80,9 +78,9 @@ extension Transfer {
                 r.outcome = .skipped; r.detail = L("the session is not running")
                 return r
             }
-            let neverRan = l.entry.status == nil && l.entry.statusUpdatedAt == nil
-            if l.entry.status != "idle" && !neverRan && !lifecycle.waitForIdle(l, requestedAt: nowMs()) {
-                r.outcome = .skipped; r.detail = L("still busy, or a new turn started: left running")
+            if let why = blockedAfterTurn(l, warned: item.caution != nil) {
+                r.outcome = .skipped; r.detail = why
+                AgtLog.shared.info("restart \(item.id.prefix(8)) : skipped, \(why)")
                 return r
             }
             guard lifecycle.stopping.join(item.id) == nil else {
@@ -92,7 +90,7 @@ extension Transfer {
             let h: Lifecycle.Halted
             do {
                 defer { lifecycle.stopping.end(item.id) }
-                h = try lifecycle.halt(l, note: L("restarted"), reason: .manual, requireIdle: true)
+                h = try lifecycle.halt(l, note: L("restarted"), reason: .manual, requireIdle: true, allowBackground: item.caution != nil)
             }
             let command = model.map { h.resume + " --model " + shellQuoted($0) } ?? h.resume
             if relaunchInTab(h, command: command, localOK: localOK) {

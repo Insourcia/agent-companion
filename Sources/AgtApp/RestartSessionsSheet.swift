@@ -56,7 +56,9 @@ struct RestartSessionsSheet: View {
                 if finished {
                     Button("Done") { dismiss() }.keyboardShortcut(.defaultAction).themedButton(primary: true)
                 } else {
-                    Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction).disabled(running)
+                    // Never locked in: a session can take minutes to finish its turn, and the daemon carries on alone.
+                    Button(running ? L("Close") : L("Cancel")) { dismiss() }.keyboardShortcut(.cancelAction)
+                        .help(running ? L("The restart continues in the background") : "")
                     Button(running ? L("Restarting…") : L(format: "Restart %lld sessions", chosen.count)) { Task { await run() } }
                         .keyboardShortcut(.defaultAction).themedButton(primary: true)
                         .disabled(running || chosen.isEmpty || (forceModel && savedModel.trimmingCharacters(in: .whitespaces).isEmpty))

@@ -4102,7 +4102,11 @@
 "open, working: moved once its turn ends" = "ouverte, au travail : déplacée à la fin de son tour";
 "open, working" = "ouverte, au travail";
 "resumed on the target profile" = "reprise sur le profil cible";
-"still busy, or a new turn started: left on its profile" = "toujours occupée, ou un nouveau tour a commencé : laissée sur son profil";
+"still busy, or a new turn started: left as it is" = "toujours occupée, ou un nouveau tour a commencé : laissée telle quelle";
+"a command started running in the background: left as it is" = "une commande s'est mise à tourner en arrière-plan : laissée telle quelle";
+"a command is running in the background: move the session once it ends" = "une commande tourne en arrière-plan : déplace la session quand elle sera finie";
+"The move continues in the background" = "Le déplacement continue en arrière-plan";
+"The restart continues in the background" = "Le redémarrage continue en arrière-plan";
 "stopped: Return in its tab resumes it on the target profile" = "arrêtée : Entrée dans son onglet la reprend sur le profil cible";
 "the source and target profiles are the same" = "le profil source et le profil cible sont les mêmes";
 "To" = "Vers";
@@ -4395,7 +4399,6 @@
 "restarted in its tab" = "relancée dans son onglet";
 "stopped: Return in its tab resumes it" = "arrêtée : Entrée dans son onglet la reprend";
 "left running" = "laissée en marche";
-"still busy, or a new turn started: left running" = "toujours occupée, ou un nouveau tour a commencé : laissée en marche";
 "restarted" = "relancée";
 "invalid model: %@" = "modèle invalide : %@";
 "a restart is already in progress" = "une relance est déjà en cours";
