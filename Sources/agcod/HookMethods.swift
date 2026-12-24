@@ -41,6 +41,7 @@ extension Services {
             var outcome = HookState.Outcome.none
             var state = HookState(sessionID: e.sessionID)
             var previous: [String] = []
+            let watched = e.event == "Stop" && Services.live?.shownSession() == e.sessionID
             try d.db.write { db in
                 var st = try HookState.fetchOne(db, key: e.sessionID) ?? HookState(sessionID: e.sessionID)
                 if let dir = p["config_dir"]?.stringValue, !dir.isEmpty { st.configDir = normalizeCwd(dir) }
@@ -72,6 +73,8 @@ extension Services {
                     }
                 }
                 outcome = st.apply(e, now: now)
+                // The turn ended under the user's eyes: there is nothing left to read.
+                if watched { st.focusedAt = now }
                 try st.save(db)
                 state = st
             }

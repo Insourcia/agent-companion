@@ -230,6 +230,7 @@ struct MoveCommand: ParsableCommand {
             return
         }
         print(L(format: "%@ to %@: %@", moveActionLabel(r["action"]?.stringValue ?? ""), r["to"]?.stringValue ?? "", r["transcript"]?.stringValue ?? ""))
+        if let n = r["note"]?.stringValue { print(n) }
         print(L(format: "resume: %@", r["resume_command"]?.stringValue ?? ""))
     }
 }

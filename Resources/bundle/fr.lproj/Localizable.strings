@@ -2311,7 +2311,8 @@
 "folders already present on the Claude Code side: %@" = "dossiers déjà présents côté Claude Code : %@";
 "invalid destination" = "destination invalide";
 "live session (pid %@): put it to sleep or close it first" = "session vivante (pid %@) : l'endormir ou la fermer d'abord";
-"merge refused: it would create %lld orphan parentUuids (copies too far apart)" = "fusion refusée : elle créerait %lld parentUuid orphelins (copies trop divergentes)";
+"the two copies of this session cannot be joined: unexpected transcript format" = "les deux copies de cette session ne peuvent pas être réunies : format de transcript inattendu";
+"%lld messages of the other copy are in the transcript, but the agent will not see them when it resumes." = "%lld messages de l'autre copie sont dans le transcript, mais l'agent ne les verra pas à la reprise.";
 "the session only exists in %@" = "la session n'existe que dans %@";
 "unknown profile %@ (%@)" = "profil %@ inconnu (%@)";
 

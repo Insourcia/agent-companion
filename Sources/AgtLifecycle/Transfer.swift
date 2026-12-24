@@ -47,6 +47,8 @@ public final class Transfer: @unchecked Sendable {
         public var copied: [String]
         public var resume_command: String
         public var backup: String?
+        /// What the user should know about a merge, if anything.
+        public var note: String?
     }
 
     /// Copies the session to profile `to`. The original stays in place (like `ccmove`).
@@ -73,7 +75,7 @@ public final class Transfer: @unchecked Sendable {
         if let existing = copies.first(where: { ($0["profile_id"] as Int64) == dest.id }) {
             let dstPath: String = existing["transcript_path"]
             let r = try merge(id: id, a: srcPath, b: dstPath)
-            return MoveResult(action: r.action, to: dest.displayLabel, transcript: dstPath, copied: [], resume_command: resume, backup: r.backup)
+            return MoveResult(action: r.action, to: dest.displayLabel, transcript: dstPath, copied: [], resume_command: resume, backup: r.backup, note: r.note)
         }
         // Copy: same project folder name as the source, then the attachments.
         let slugDir = (srcPath as NSString).deletingLastPathComponent
@@ -104,26 +106,26 @@ public final class Transfer: @unchecked Sendable {
 
     func size(_ p: String) -> Int64 { ((try? fm.attributesOfItem(atPath: p))?[.size] as? NSNumber)?.int64Value ?? 0 }
 
-    /// Session present on both sides: identical → nothing; one extends the other → the longer one on both
-    /// sides; otherwise the longer one plus the lines missing from the other, refused if the merge creates
-    /// orphan `parentUuid`s that existed in neither original (port of `ccmove`).
-    func merge(id: String, a: String, b: String) throws -> (action: String, backup: String?) {
+    /// Session present on both sides: identical → nothing; one extends the other → the longer one on both sides;
+    /// otherwise the two parts joined into one conversation (`CopyJoin`), on both sides too.
+    func merge(id: String, a: String, b: String) throws -> (action: String, backup: String?, note: String?) {
         let la = try lines(a), lb = try lines(b)
-        if la == lb { return ("identique", nil) }
-        let (long, short) = la.count >= lb.count ? (la, lb) : (lb, la)
-        var merged = long
-        let action: String
-        if Array(long.prefix(short.count)) == short {
+        var common = 0
+        while common < min(la.count, lb.count), la[common] == lb[common] { common += 1 }
+        if common == la.count && common == lb.count { return ("identique", nil, nil) }
+        let merged: [Data], action: String
+        var note: String?
+        if common == la.count || common == lb.count {
+            merged = la.count > lb.count ? la : lb
             action = "rattrapage"
         } else {
-            let have = Set(long)
-            merged += short.filter { !have.contains($0) }
-            let before = orphans(la).union(orphans(lb))
-            let created = orphans(merged).subtracting(before)
-            if !created.isEmpty {
-                throw AgtError.refused(L(format: "merge refused: it would create %lld orphan parentUuids (copies too far apart)", created.count))
-            }
+            let j = try CopyJoin.join(la, lb, common: common)
+            merged = j.lines
             action = "fusion"
+            if j.unseen > 0 {
+                note = L(format: "%lld messages of the other copy are in the transcript, but the agent will not see them when it resumes.", j.unseen)
+            }
+            AgtLog.shared.info("merge \(id.prefix(8)) : \(common) common lines, \(la.count - common) and \(lb.count - common) own ones, \(j.unseen) messages unseen by the agent")
         }
         // Two merges in the same second never share their backup folder.
         let stamp = Int(Date().timeIntervalSince1970)
@@ -136,28 +138,48 @@ public final class Transfer: @unchecked Sendable {
         try fm.createDirectory(at: backup, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         try fm.copyItem(atPath: a, toPath: backup.appendingPathComponent("a.jsonl").path)
         try fm.copyItem(atPath: b, toPath: backup.appendingPathComponent("b.jsonl").path)
-        let body = Data((merged.joined(separator: "\n") + "\n").utf8)
-        for p in [a, b] {
-            try body.write(to: URL(fileURLWithPath: p), options: .atomic)
-            chmod(p, 0o600)
+        try write(merged, to: [a, b])
+        if action == "fusion" {
+            // Lines moved inside the files: both are reread from the start, not from where the last reading stopped.
+            try lifecycle.db.write { db in
+                try db.execute(sql: "UPDATE session_copies SET byte_cursor=0, head_hash=NULL WHERE transcript_path IN (?, ?)", arguments: [a, b])
+            }
         }
         MoveBackups.prune(supportDir: supportDir)
-        return (action, backup.path)
+        return (action, backup.path, note)
     }
 
-    func lines(_ p: String) throws -> [String] {
-        let s = try String(contentsOfFile: p, encoding: .utf8)
-        return s.split(separator: "\n", omittingEmptySubsequences: true).map(String.init)
+    /// Lines of a transcript, without copying the file into memory (some weigh hundreds of MB). A last line cut off
+    /// by a killed process is left out.
+    func lines(_ p: String) throws -> [Data] {
+        let data = try Data(contentsOf: URL(fileURLWithPath: p), options: .mappedIfSafe)
+        var out = data.split(separator: 0x0A, omittingEmptySubsequences: true)
+        if data.last != 0x0A, let last = out.last, CopyJoin.object(last) == nil { out.removeLast() }
+        return out
     }
 
-    func orphans(_ lines: [String]) -> Set<String> {
-        var uuids = Set<String>(), parents = Set<String>()
-        for l in lines {
-            guard let d = l.data(using: .utf8), let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { continue }
-            if let u = o["uuid"] as? String { uuids.insert(u) }
-            if let p = o["parentUuid"] as? String { parents.insert(p) }
+    /// Written once next to the first file, cloned next to the others (APFS shares the blocks), then put in place.
+    func write(_ lines: [Data], to paths: [String]) throws {
+        let temps = paths.map { $0 + ".agco-tmp-\(getpid())" }
+        defer { for t in temps { try? fm.removeItem(atPath: t) } }
+        guard fm.createFile(atPath: temps[0], contents: nil, attributes: [.posixPermissions: 0o600]) else {
+            throw CocoaError(.fileWriteUnknown, userInfo: [NSFilePathErrorKey: temps[0]])
         }
-        return parents.subtracting(uuids)
+        let h = try FileHandle(forWritingTo: URL(fileURLWithPath: temps[0]))
+        defer { try? h.close() }
+        let chunk = 4 << 20
+        var buffer = Data(capacity: chunk)
+        for l in lines {
+            buffer.append(l)
+            buffer.append(0x0A)
+            if buffer.count >= chunk { try h.write(contentsOf: buffer); buffer.removeAll(keepingCapacity: true) }
+        }
+        try h.write(contentsOf: buffer)
+        try h.synchronize()
+        for t in temps.dropFirst() { try fm.copyItem(atPath: temps[0], toPath: t) }
+        for (t, p) in zip(temps, paths) {
+            guard rename(t, p) == 0 else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        }
     }
 
     // MARK: delete

@@ -70,7 +70,7 @@ let T1 = "aaaaaaaa-1111-4111-8111-111111111111"
         #expect(Transfer.slug("/tmp/é") == "-tmp--")
     }
 
-    @Test func moveCopiesThenCatchesUpThenRefusesOrphans() throws {
+    @Test func moveCopiesThenCatchesUpThenMerges() throws {
         let sb = try LSandbox()
         try sb.write("p1", T1, [sb.line("u1", nil, T1, "premier"), sb.line("u2", "u1", T1, "deuxième")])
         // Side files: sibling folder (subagents) and todos.
@@ -97,11 +97,10 @@ let T1 = "aaaaaaaa-1111-4111-8111-111111111111"
         #expect(try String(contentsOf: sb.file("p2", T1), encoding: .utf8).contains("troisième"))
         #expect(try sb.transfer.move(T1, to: "p2").action == "identique")
 
-        // Divergence whose merge would create an orphan parent: rejected, files untouched.
+        // Divergence: `CopyJoinTests` covers how the two parts are attached.
         try sb.write("p2", T1, [sb.line("u1", nil, T1, "premier"), sb.line("v9", "zz-inconnu-p2", T1, "autre branche")])
         let before = try String(contentsOf: sb.file("p2", T1), encoding: .utf8)
         try sb.write("p1", T1, [sb.line("u1", nil, T1, "premier"), sb.line("u2", "u1", T1, "deuxième"), sb.line("w1", "v9-absent", T1, "x")])
-        // w1 → v9-absent is already orphaned in p1, v9 → zz-inconnu-p2 in p2: the merge creates no new one.
         #expect(try sb.transfer.move(T1, to: "p2").action == "fusion")
         #expect(try String(contentsOf: sb.file("p2", T1), encoding: .utf8) != before)
     }

@@ -209,14 +209,18 @@ final class ToolbeltServer: @unchecked Sendable {
 
     /// Agent Companion session shown in the current iTerm2 tab, "" when that tab holds none.
     private func focusedSession() -> String {
-        guard let id = Services.toolbeltFocus.current, let live = Services.live,
-              let tty = live.tabs().first(where: { $0.id == id })?.tty else { return "" }
-        return live.snapshot().first { $0.tty == tty }?.entry.sessionId ?? ""
+        Services.toolbeltFocus.current.flatMap { Services.live?.session(inTerminal: $0) } ?? ""
     }
 
     /// The current tab changed: the panel moves its highlight, nothing else is read again.
     func focusChanged() {
         queue.async { self.push("event: tab\ndata: \(self.focusedSession())\n\n") }
+    }
+
+    /// The user looks at another session, or at another application: the row on screen stops being "to read" at once,
+    /// before the visit is recorded (`LiveService.readAfter`).
+    func shownChanged() {
+        queue.async { self.push("event: seen\ndata: \(Services.live?.shownSession() ?? "")\n\n") }
     }
 
     /// Background colours of the current tab, for both appearances: the page picks one and its text colours.
@@ -326,7 +330,8 @@ final class ToolbeltServer: @unchecked Sendable {
             })])
         }.sorted { ($0["label"]?.stringValue ?? "") < ($1["label"]?.stringValue ?? "") }
         return .object(["page": .string(ToolbeltPage.current().version),
-                        "now": .int(Int64(now.timeIntervalSince1970 * 1000)), "focused": .string(focusedSession()), "theme": theme(),
+                        "now": .int(Int64(now.timeIntervalSince1970 * 1000)), "focused": .string(focusedSession()),
+                        "seen": .string(Services.live?.shownSession() ?? ""), "theme": theme(),
                         "live": .array(live.map { row($0, caches[$0.id], now) }), "asleep": .array(asleep.map { row($0, nil, now) }),
                         "quotas": .array(quotas)])
     }

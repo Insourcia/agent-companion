@@ -177,7 +177,7 @@ enum ToolbeltPage {
       if (s.waiting) return 'waiting';
       if (s.stalled) return 'stalled';
       if (s.status === 'busy') return 'busy';
-      if (s.unread) return 'unread';
+      if (s.unread && s.id !== seen) return 'unread';
       return 'idle';
     }
     function subline(s, now) {
@@ -217,6 +217,7 @@ enum ToolbeltPage {
       const k = kind(s);
       const r = el('div', 'row' + (s.id === focused ? ' current' : ''));
       r.dataset.id = s.id;
+      r.session = s;
       if (s.id === focused) r.setAttribute('aria-current', 'true');
       r.title = s.title;
       r.append(el('span', 'dot ' + k));
@@ -394,6 +395,17 @@ enum ToolbeltPage {
         if (on && !document.body.matches(':hover')) r.scrollIntoView({ block: 'nearest' });
       }
     }
+    // The session on screen is not "to read", from the moment its tab shows. The daemon records it a second later: the
+    // mark comes back on a tab that was only crossed.
+    let seen = '';
+    function setSeen(id) {
+      if (id === seen) return;
+      const before = seen;
+      seen = id;
+      for (const r of document.querySelectorAll('.row')) {
+        if ((r.dataset.id === id || r.dataset.id === before) && r.session.unread) r.replaceWith(row(r.session, Date.now()));
+      }
+    }
     // After an update the daemon serves another page: this one gives way to it, but not under a search being typed.
     // Once per version, so that a page served stale could never reload in a loop.
     function outdated(served) {
@@ -422,7 +434,7 @@ enum ToolbeltPage {
         const key = JSON.stringify([next.live, next.asleep, next.quotas]);
         if (key !== lastKey) { lastKey = key; data = next; render(); if (statesChanged() && query()) search(0); }
         if (searchFailed) search(0);
-        setFocused(next.focused || '');
+        setFocused(next.focused || ''); setSeen(next.seen || '');
         theme = next.theme || null; paint();
       } catch (e) { const err = document.getElementById('err'); err.textContent = S.daemon; err.hidden = false; }
     }
@@ -435,6 +447,7 @@ enum ToolbeltPage {
     events.onmessage = soon;
     events.onopen = soon;
     events.addEventListener('tab', e => setFocused(e.data));
+    events.addEventListener('seen', e => setSeen(e.data));
     events.addEventListener('theme', e => { theme = JSON.parse(e.data); paint(); });
     load();
     setInterval(load, 30000);

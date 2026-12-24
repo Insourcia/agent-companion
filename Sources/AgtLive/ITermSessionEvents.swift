@@ -17,6 +17,8 @@ public final class ITermSessionEvents: @unchecked Sendable {
     public var onLayout: ((Set<String>) -> Void)?
     /// iTerm2 session id of the active pane of the selected tab of the current window, each time it changes.
     public var onFocus: ((String?) -> Void)?
+    /// What the user has in front of them, each time it changes: unlike `onFocus`, nothing while another application is.
+    public var onShown: ((Shown) -> Void)?
     /// Background colours of that pane, each time they change.
     public var onTheme: ((ITermTheme) -> Void)?
 
@@ -24,6 +26,7 @@ public final class ITermSessionEvents: @unchecked Sendable {
     private var windows: [Window] = []
     private var focus = Focus()
     private var lastFocused: String??
+    private var lastShown: Shown?
     private var lastTheme: ITermTheme?
 
     /// The open connection, reused to bring a session to the front: one message instead of an AppleScript scan.
@@ -119,6 +122,7 @@ public final class ITermSessionEvents: @unchecked Sendable {
                     connected(nil)
                     windows = []; focus = Focus()
                     publishFocus()
+                    publish(.unknown)
                     // Once per distinct failure: iTerm quitting or its API turned off would otherwise fill the log.
                     let e = "\(error)"
                     if e != lastError { AgtLog.shared.warn("iTerm : événements de session indisponibles : \(e)"); lastError = e }
@@ -131,9 +135,23 @@ public final class ITermSessionEvents: @unchecked Sendable {
 
     private func publishFocus() {
         let id = Self.focusedSession(windows: windows, focus: focus)
-        if lastFocused == .some(id) { return }
-        lastFocused = .some(id)
-        onFocus?(id)
+        if lastFocused != .some(id) { lastFocused = .some(id); onFocus?(id) }
+        publish(focus.active ? id.map(Shown.session) ?? .nothing : .nothing)
+    }
+
+    private func publish(_ s: Shown) {
+        if s == lastShown { return }
+        lastShown = s
+        onShown?(s)
+    }
+
+    public enum Shown: Equatable, Sendable {
+        /// The API is not connected: nobody knows.
+        case unknown
+        /// Another application is in front, or iTerm2 has no terminal window.
+        case nothing
+        /// iTerm2 is in front, on this session (AppleScript `unique id`).
+        case session(String)
     }
 
     static let layoutChange: UInt64 = 8
@@ -141,8 +159,9 @@ public final class ITermSessionEvents: @unchecked Sendable {
 
     struct Window: Equatable { var id: String; var tabs: [Tab] }
     struct Tab: Equatable { var id: String; var sessions: Set<String> }
-    /// What `FocusResponse` says: the current window, the selected tab of each window, the active session of each tab.
-    struct Focus: Equatable { var window: String?; var tabs = Set<String>(); var sessions = Set<String>() }
+    /// What `FocusResponse` says: whether iTerm2 is the front application, the current window, the selected tab of each
+    /// window, the active session of each tab.
+    struct Focus: Equatable { var active = false; var window: String?; var tabs = Set<String>(); var sessions = Set<String>() }
 
     static func focusRequest(id: Int64) -> [UInt8] { ITermAPI.request(id: id, field: 117, []) }
 
@@ -176,7 +195,7 @@ public final class ITermSessionEvents: @unchecked Sendable {
         ITermAPI.bytes(msg, 1000).flatMap { ITermAPI.bytes($0, 9) } != nil
     }
 
-    /// `ServerOriginatedMessage.focus_response (117) { repeated notifications 1 }`, each one of
+    /// `ServerOriginatedMessage.focus_response (117) { repeated notifications 1 }`, each one of `application_active 1`,
     /// `window 2 { window_status 1; window_id 2 }`, `selected_tab 3` or `session 4`; nil for any other message.
     static func focusState(_ msg: [UInt8]) -> Focus? {
         guard let r = ITermAPI.bytes(msg, 117) else { return nil }
@@ -184,6 +203,7 @@ public final class ITermSessionEvents: @unchecked Sendable {
         for (n, v) in ITermAPI.fields(r) where n == 1 {
             guard case .bytes(let item) = v else { continue }
             for (k, x) in ITermAPI.fields(item) {
+                if k == 1, case .varint(let y) = x { f.active = y != 0 }
                 guard case .bytes(let b) = x else { continue }
                 switch k {
                 case 2:

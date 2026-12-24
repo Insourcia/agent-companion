@@ -449,7 +449,7 @@ public final class Ingester: @unchecked Sendable {
             try db.execute(sql: "UPDATE session_copies SET uuid_count=0 WHERE id=?", arguments: [cid])
         }
         let (ins, dup, newUuids) = try write(db, messages: b.messages, sessionID: t.sessionID, copyID: cid,
-                                             subagentID: t.subagentID, subagentType: b.plan.subagentType)
+                                             subagentID: t.subagentID, subagentType: b.plan.subagentType, reread: b.plan.rewrite)
         c.inserted += ins; c.duplicates += dup; c.lines += b.lines; c.bytesRead += b.bytes; c.errors += b.errors.count
         for (off, reason) in b.errors {
             try db.execute(sql: "INSERT INTO ingest_errors(copy_id, byte_offset, reason, cc_version, at) VALUES(?,?,?,?,?)",
@@ -746,13 +746,15 @@ public final class Ingester: @unchecked Sendable {
     }
 
     func write(_ db: Database, messages: [ParsedMessage], sessionID: String, copyID: Int64,
-               subagentID: String?, subagentType: String?) throws -> (Int, Int, Int) {
+               subagentID: String?, subagentType: String?, reread: Bool = false) throws -> (Int, Int, Int) {
         let insMsg = try db.cachedStatement(sql: """
             INSERT INTO messages(uuid, session_id, parent_uuid, type, role, ts, model, tokens_in, tokens_out,
               subagent_id, subagent_type, text, copy_id, byte_offset, cc_version, is_meta, tool_result_len, tool_error,
               cache_write, cache_write_1h, cache_read, effort, thinking_tokens)
             VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(uuid) DO NOTHING
             """)
+        // File replaced (merged copies): its messages are known, but no longer at the same place nor always after the same one.
+        let move = try db.cachedStatement(sql: "UPDATE messages SET byte_offset=?, parent_uuid=? WHERE uuid=? AND copy_id=?")
         let insUuid = try db.cachedStatement(sql: "INSERT INTO copy_uuids(copy_id, uuid) VALUES(?, ?) ON CONFLICT DO NOTHING")
         let insDoc = try db.cachedStatement(sql: "INSERT INTO search_docs(session_id, message_uuid, kind, ts, body) VALUES(?,?,?,?,?)")
         let insFts = try db.cachedStatement(sql: "INSERT INTO search_fts(rowid, body) VALUES(?, ?)")
@@ -777,7 +779,10 @@ public final class Ingester: @unchecked Sendable {
                                            sub, m.subagentID != nil ? m.subagentType : subagentType, m.text, copyID, m.byteOffset, m.version,
                                            m.isMeta ? 1 : 0, m.toolResultLen, m.toolError ? 1 : 0,
                                            m.cacheWrite, m.cacheWrite1h, m.cacheRead, m.effort, m.thinkingTokens])
-            guard db.changesCount > 0 else { dup += 1; continue }
+            guard db.changesCount > 0 else {
+                if reread { try move.execute(arguments: [m.byteOffset, m.parentUuid, m.uuid, copyID]) }
+                dup += 1; continue
+            }
             inserted += 1
             for tc in m.toolCalls {
                 try insTool.execute(arguments: [m.uuid, tc.id, tc.name, tc.summary])

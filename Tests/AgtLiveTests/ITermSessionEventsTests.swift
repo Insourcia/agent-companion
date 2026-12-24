@@ -74,6 +74,15 @@ import Testing
         #expect(!ITermSessionEvents.isFocusChange(A.field(1000, bytes: A.field(8, bytes: []))))
     }
 
+    @Test func focusSaysWhetherITermIsInFront() throws {
+        func state(_ items: [[UInt8]]) throws -> ITermSessionEvents.Focus {
+            try #require(ITermSessionEvents.focusState(A.request(id: 4, field: 117, items.flatMap { A.field(1, bytes: $0) })))
+        }
+        #expect(try state([A.field(1, varint: 1), A.field(3, string: "t1")]).active)
+        #expect(try !state([A.field(1, varint: 0), A.field(3, string: "t1")]).active)
+        #expect(try !state([A.field(3, string: "t1")]).active)
+    }
+
     @Test func themeComesFromTheProfileOfTheSession() throws {
         func answer(_ p: [(String, String)]) -> [UInt8] {
             A.request(id: 5, field: 110, p.flatMap { A.field(3, bytes: A.field(1, string: $0.0) + A.field(2, string: $0.1)) })

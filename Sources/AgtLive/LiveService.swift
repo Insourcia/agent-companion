@@ -200,11 +200,50 @@ public final class LiveService: @unchecked Sendable {
     /// Frontmost read in progress (one at a time, on the tabs queue).
     var focusInFlight = false
 
-    /// A finished turn is "unread" only until its tab comes to the front. When an unread session
-    /// exists and a terminal is the front application, the daemon checks which tab is in front (a short
-    /// script, with no permission prompt) and records the visit. Nothing is read while no session is unread.
+    /// What iTerm2 has in front of the user (guarded by `lock`).
+    private var shown = ITermSessionEvents.Shown.unknown
+    /// Time spent on a tab before its finished turn counts as read: tabs crossed on the way to another one stay unread.
+    public static let readAfter: TimeInterval = 1
+
+    /// iTerm2 shows something else (`ITermSessionEvents.onShown`). Still there after `readAfter`: the turn is read.
+    public func terminalShows(_ s: ITermSessionEvents.Shown) {
+        lock.withLock { shown = s }
+        guard case .session = s else { return }
+        DispatchQueue.global(qos: .utility).asyncAfter(deadline: .now() + Self.readAfter) { [weak self] in
+            guard let self, self.lock.withLock({ self.shown }) == s, let id = self.shownSession() else { return }
+            self.markRead(id)
+        }
+    }
+
+    /// Claude Code session on screen in iTerm2, nil when another application is in front or iTerm2's events are off.
+    public func shownSession() -> String? {
+        guard case .session(let id) = lock.withLock({ shown }) else { return nil }
+        return session(inTerminal: id)
+    }
+
+    /// Claude Code session running in iTerm2 session `id` (AppleScript `unique id`).
+    public func session(inTerminal id: String) -> String? {
+        lock.lock(); defer { lock.unlock() }
+        guard let tty = currentTabs.first(where: { $0.id == id })?.tty else { return nil }
+        return current.first { $0.tty == tty }?.entry.sessionId
+    }
+
+    /// Records the visit, only if a finished turn was waiting for it.
+    func markRead(_ id: String) {
+        let changed = try? db.write { db -> Bool in
+            try db.execute(sql: """
+                UPDATE session_hooks SET focused_at=? WHERE session_id=?
+                AND stop_at > max(COALESCE(focused_at, 0), COALESCE(prompt_at, 0))
+                """, arguments: [nowMs(), id])
+            return db.changesCount > 0
+        }
+        if changed == true { onChange?(["session_hooks"]) }
+    }
+
+    /// A finished turn is "unread" only until its tab comes to the front. iTerm2's events say it at once
+    /// (`terminalShows`); this pass covers Terminal, iTerm2 without its API, and a session found in its tab after the
+    /// tab came to the front. Nothing is read while no session is unread.
     func trackFocus(_ live: [LiveSession]) {
-        // Every 10 s: a briefer visit to the tab does not count as a read.
         guard tick % 2 == 0 else { return }
         let unread = live.filter { $0.hook?.unread == true && $0.tty != nil }
         guard !unread.isEmpty else { return }
@@ -216,17 +255,15 @@ public final class LiveService: @unchecked Sendable {
         tabsQueue.async { [self] in
             defer { lock.withLock { focusInFlight = false } }
             guard let tty = frontTTY(), let s = unread.first(where: { $0.tty == tty }) else { return }
-            if (try? db.write({ db in
-                try db.execute(sql: "UPDATE session_hooks SET focused_at=? WHERE session_id=?", arguments: [nowMs(), s.entry.sessionId])
-            })) != nil {
-                onChange?(["session_hooks"])
-            }
+            markRead(s.entry.sessionId)
         }
     }
 
-    /// tty of the frontmost tab, in iTerm or in Terminal.
+    /// tty of the frontmost tab, in iTerm or in Terminal. iTerm2 is only asked (a script) while its events are off.
     public func frontTTY() -> String? {
-        for driver in [iterm, terminal].compactMap({ $0 }) {
+        let shown = lock.withLock { self.shown }
+        if case .session(let id) = shown { return tabs().first { $0.id == id }?.tty }
+        for driver in [shown == .unknown ? iterm : nil, terminal].compactMap({ $0 }) {
             if let t = driver.frontTTY() { return t }
         }
         return nil

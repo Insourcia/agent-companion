@@ -138,6 +138,7 @@ extension Transfer {
                 let m = try move(item.id, to: to.configDir)
                 if asleep { try retargetSleep(item.id, to: to, resume: m.resume_command) }
                 r.outcome = asleep ? .asleepMoved : .moved
+                r.detail = m.note
                 return r
             }
             if let why = blockedAfterTurn(l, warned: item.caution != nil) {
@@ -165,6 +166,7 @@ extension Transfer {
                 throw error
             }
             try retargetSleep(item.id, to: to, resume: m.resume_command)
+            r.detail = m.note
             if relaunchInTab(h, command: m.resume_command, localOK: localOK) {
                 lifecycle.clearSleep([item.id])
                 r.outcome = .relaunched

@@ -728,7 +728,8 @@ final class AppModel: ObservableObject {
                         self.undo = UndoBanner(text: L(format: "Session moved to %@ and resumed", profile.displayLabel), sessions: [])
                     }
                 } else if let r = await self.act("sessions.move", ["id": .string(id), "to": .string(profile.configDir)]) {
-                    self.undo = UndoBanner(text: Self.moveLabel(r["action"]?.stringValue ?? "copie", profile.displayLabel), sessions: [])
+                    let done = Self.moveLabel(r["action"]?.stringValue ?? "copie", profile.displayLabel)
+                    self.undo = UndoBanner(text: [done, r["note"]?.stringValue].compactMap { $0 }.joined(separator: ". "), sessions: [])
                 }
             }
         }
