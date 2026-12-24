@@ -31,6 +31,7 @@ enum ToolbeltPage {
             "behind": L("−%@ pts behind"),
             "onpace": L("On pace"),
             "left": L("%@ left"),
+            "freereset": L("Free reset, expires in %@"),
             "nomatch": L("No matching session"),
         ]
     }
@@ -89,6 +90,7 @@ enum ToolbeltPage {
     .quota { padding:3px 4px; }
     .qline { display:flex; justify-content:space-between; gap:6px; font-size:11px; }
     .qline .lab { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+    .gift { color:var(--orange); font-size:11px; padding:2px 4px; }
     .qline .val { color:var(--dim); font-variant-numeric:tabular-nums; white-space:nowrap; }
     .qline .val .ahead { color:var(--green); } .qline .val .behind { color:var(--orange); }
     .bar { height:3px; border-radius:2px; background:var(--line); margin:2px 0 4px; overflow:hidden; }
@@ -196,15 +198,15 @@ enum ToolbeltPage {
       if (!data.quotas.length) return;
       box.append(el('h2', '', S.quotas));
       for (const p of data.quotas) {
+        if (p.limit_reset > now) box.append(el('div', 'gift', p.label + ' · ' + fmt(S.freereset, dur(p.limit_reset - now))));
         for (const w of p.windows) {
           if (w.window !== 'five_hour' && w.window !== 'seven_day') continue;
           const q = el('div', 'quota');
           // What is left, as in the menu bar: the bar shows the remainder, coloured by the same verdict.
-          const left = Math.round(w.remaining != null ? w.remaining : Math.max(0, 100 - (w.utilization || 0)));
+          const left = w.remaining != null ? w.remaining : Math.max(0, 100 - (w.utilization || 0));
           const line = el('div', 'qline');
-          const val = el('span', 'val', fmt(S.left, left + ' %'));
-          // Points ahead of or behind the steady pace, to a tenth: the pace moves between two readings, while Anthropic
-          // only reports whole percents, so the remainder has no decimal to show. The reset moves to the tooltip.
+          const val = el('span', 'val', fmt(S.left, left.toLocaleString(undefined, { maximumFractionDigits: 1 }) + ' %'));
+          // Points ahead of or behind the steady pace, to a tenth; the reset moves to the tooltip.
           if (w.pace != null) {
             const pts = Math.abs(w.pace);
             val.append(' · ', pts < 0.05 ? el('span', '', S.onpace)

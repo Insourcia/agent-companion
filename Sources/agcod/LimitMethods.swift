@@ -15,7 +15,7 @@ extension Services {
     static func startLimits(_ d: Daemon) {
         let t = DispatchSource.makeTimerSource(queue: limitQueue)
         t.schedule(deadline: .now() + 30, repeating: 30)
-        t.setEventHandler { runLimitWakeups(d) }
+        t.setEventHandler { runLimitWakeups(d); remindLimitResets(d) }
         t.resume()
         limitTimer = t
         registerLimitMethods(d)

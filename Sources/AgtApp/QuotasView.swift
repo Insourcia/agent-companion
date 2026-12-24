@@ -32,6 +32,8 @@ struct QuotaCardData: Identifiable, Hashable {
     var sharedFrom: String? = nil
     /// Points of the week used in the last 24 hours.
     var weekUsed24h: Double = 0
+    /// Deadline of the free limit reset the user noted for this profile (`LimitResetReminder`).
+    var limitResetExpiresAt: Int64? = nil
 
     /// "compte x@y · même compte que claude-1", for the card and the tab.
     var accountLine: String? {
@@ -112,7 +114,8 @@ extension AppModel {
                               plan: p["plan"]?.stringValue, pricePerMonth: p["price_per_month"]?.doubleValue,
                               accountEmail: p["account_email"]?.stringValue,
                               sameAccountAs: (p["same_account_as"]?.arrayValue ?? []).compactMap(\.stringValue),
-                              sharedFrom: p["shared_from"]?.stringValue, weekUsed24h: p["week_used_24h"]?.doubleValue ?? 0)
+                              sharedFrom: p["shared_from"]?.stringValue, weekUsed24h: p["week_used_24h"]?.doubleValue ?? 0,
+                              limitResetExpiresAt: p["limit_reset_expires_at"]?.intValue)
             }
         }
     }
@@ -307,6 +310,58 @@ struct ProfileTabs: View {
     }
 }
 
+// MARK: - Free limit reset
+
+/// Free limit reset noted by the user: its deadline, the page where it is used, and its removal. Without one, a
+/// button to note it.
+struct LimitResetRow: View {
+    @Environment(\.theme) private var theme
+    @EnvironmentObject var model: AppModel
+    let card: QuotaCardData
+    let now: Date
+    @State private var editing = false
+    @State private var expires = Date()
+
+    var body: some View {
+        HStack(spacing: 10) {
+            if let at = card.limitResetExpiresAt.map({ Date(ms: $0) }), at > now {
+                Label(L(format: "Free limit reset, expires %@", QuotaText.format(at, "EEE d MMM HH:mm")), systemImage: "gift")
+                    .font(Typo.secondary).foregroundStyle(at.timeIntervalSince(now) < 86_400 ? theme.warn : theme.text)
+                Button("Open usage page") { if let u = URL(string: LimitResetReminder.usageURL) { NSWorkspace.shared.open(u) } }
+                    .help("The reset is used on claude.ai, signed in to this account.")
+                Button("Remove") { save(nil) }.buttonStyle(.borderless).help("Once used, or to stop the reminder.")
+            } else {
+                Button { expires = now.addingTimeInterval(86_400); editing = true } label: {
+                    Label("Note a free limit reset…", systemImage: "gift")
+                }
+                .buttonStyle(.borderless).font(Typo.secondary)
+                .help("Anthropic shows free resets in Claude, Settings › Usage, but not to other apps. Copy the expiry date here to be reminded.")
+                .popover(isPresented: $editing, arrowEdge: .bottom) { editor }
+            }
+        }
+    }
+
+    private var editor: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text("Copy the expiry date shown in Claude, Settings › Usage. You are reminded 24 hours and 3 hours before.")
+                .font(Typo.secondary).foregroundStyle(theme.muted).fixedSize(horizontal: false, vertical: true)
+            DatePicker("Expires", selection: $expires, in: now..., displayedComponents: [.date, .hourAndMinute])
+            HStack {
+                Button("Open usage page") { if let u = URL(string: LimitResetReminder.usageURL) { NSWorkspace.shared.open(u) } }
+                Spacer()
+                Button("Save") { save(expires); editing = false }.keyboardShortcut(.defaultAction)
+            }
+        }
+        .padding(16).frame(width: 340)
+    }
+
+    private func save(_ date: Date?) {
+        var p: [String: JSONValue] = ["profile": .int(card.profileID)]
+        if let date { p["expires_at"] = .int(Int64(date.timeIntervalSince1970 * 1000)) }
+        Task { _ = await model.act("quota.limit_reset", p); model.refreshQuotas() }
+    }
+}
+
 // MARK: - Profile card (Split Deck)
 
 struct ProfileQuotaCard: View {
@@ -364,6 +419,7 @@ struct ProfileQuotaCard: View {
                     .font(Typo.secondary).foregroundStyle(theme.muted).padding(.top, -10)
             }
             if let v = QuotaVerdicts.verdict(session: session, weekly: weekly, now: now) { VerdictBanner(verdict: v) }
+            LimitResetRow(card: card, now: now)
             if !card.windows.isEmpty {
                 HStack(alignment: .top, spacing: 14) {
                     if card.hasSessionLimit {

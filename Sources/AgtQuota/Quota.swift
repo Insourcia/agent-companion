@@ -24,6 +24,13 @@ public enum QuotaParse {
         return min(max(n.doubleValue, 0), 100)
     }
 
+    /// Use of a window from the endpoint: the precise value when it is there (63.1 beside a rounded 64, seen on
+    /// 2026-12-24). A window reported full stays at 100: the exhaustion checks rely on it.
+    static func used(_ rounded: Any?, precise: Any?) -> Double? {
+        guard let r = percent(rounded) else { return percent(precise) }
+        return r >= 100 ? r : percent(precise) ?? r
+    }
+
     /// RFC 3339 with or without fractional seconds (the endpoint returns six digits).
     static func isoMs(_ s: Any?) -> Int64? {
         guard var str = s as? String, !str.isEmpty else { return nil }
@@ -43,12 +50,12 @@ public enum QuotaParse {
         guard let o = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return nil }
         var out: [String: QuotaWindow] = [:]
         for key in ["five_hour", "seven_day", "seven_day_opus", "seven_day_sonnet"] {
-            guard let w = o[key] as? [String: Any], let u = percent(w["utilization"]) else { continue }
+            guard let w = o[key] as? [String: Any], let u = used(w["utilization"], precise: w["utilization_precise"]) else { continue }
             let name = key.hasPrefix("seven_day_") ? "seven_day:\(key.dropFirst(10).capitalized)" : key
             out[name] = QuotaWindow(window: name, utilization: u, resetsAt: isoMs(w["resets_at"]))
         }
         for l in (o["limits"] as? [[String: Any]]) ?? [] {
-            guard let u = percent(l["percent"]) ?? percent(l["utilization"]) else { continue }
+            guard let u = used(l["percent"] ?? l["utilization"], precise: l["percent_precise"]) else { continue }
             let reset = isoMs(l["resets_at"])
             switch l["kind"] as? String {
             case "session" where out["five_hour"] == nil: out["five_hour"] = QuotaWindow(window: "five_hour", utilization: u, resetsAt: reset)

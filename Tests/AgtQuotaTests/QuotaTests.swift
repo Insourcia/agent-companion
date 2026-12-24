@@ -101,4 +101,11 @@ import Testing
         #expect(back?["model"] as? String == "x")
         #expect(FileManager.default.fileExists(atPath: profile.appendingPathComponent("settings.json.agt-bak").path))
     }
+
+    @Test func thePreciseUseWinsExceptAtTheLimit() throws {
+        let body = #"{"five_hour":{"utilization":100.0,"utilization_precise":99.2},"seven_day":{"utilization":64.0,"utilization_precise":63.1},"limits":[{"kind":"weekly_scoped","percent":8,"percent_precise":7.4,"scope":{"model":{"display_name":"Fable"}}}]}"#
+        let w = try #require(QuotaParse.endpoint(Data(body.utf8)))
+        #expect(w.map(\.window) == ["five_hour", "seven_day", "seven_day:Fable"])
+        #expect(w.map(\.utilization) == [100, 63.1, 7.4])
+    }
 }

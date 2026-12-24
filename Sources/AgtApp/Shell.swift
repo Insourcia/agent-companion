@@ -127,7 +127,9 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         let content = UNMutableNotificationContent()
         content.title = data?["title"]?.stringValue ?? "Agent Companion"
         content.body = data?["body"]?.stringValue ?? ""
-        if data?["action"]?.stringValue == "bus", let bus = data?["bus"]?.stringValue, let thread = data?["thread"]?.stringValue {
+        if let url = data?["url"]?.stringValue {
+            content.userInfo = ["url": url]
+        } else if data?["action"]?.stringValue == "bus", let bus = data?["bus"]?.stringValue, let thread = data?["thread"]?.stringValue {
             content.userInfo = ["bus": bus, "thread": thread]
             content.categoryIdentifier = "bus"
         } else if let sid = data?["session"]?.stringValue {
@@ -179,11 +181,14 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         let sid = info["session"] as? String
         let bus = info["bus"] as? String, thread = info["thread"] as? String, to = info["to"] as? String
         let ask = info["ask"] as? String
+        let url = (info["url"] as? String).flatMap(URL.init(string:))
         let action = (info["focus"] as? Bool) == true && response.actionIdentifier == UNNotificationDefaultActionIdentifier
             ? "focus" : response.actionIdentifier
         Task { @MainActor in
             defer { completionHandler() }
-            if let ask, action == "perm.allow" || action == "perm.deny" {
+            if let url {
+                if action == UNNotificationDefaultActionIdentifier, url.scheme == "https" { NSWorkspace.shared.open(url) }
+            } else if let ask, action == "perm.allow" || action == "perm.deny" {
                 AgtLog.shared.info("réponse à la notification : permission \(action) \(ask.prefix(8))")
                 self.model?.decidePermission(id: ask, allow: action == "perm.allow")
             } else if let bus, let thread { self.respondBus(action: action, bus: bus, thread: thread) }

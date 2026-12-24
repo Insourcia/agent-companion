@@ -4407,3 +4407,17 @@
 "Model to resume with (--model), e.g. opus." = "Modèle de reprise (--model), par exemple opus.";
 "List the open sessions and their version without restarting." = "Lister les sessions ouvertes et leur version sans relancer.";
 "specify sessions, --all or --outdated" = "indique des sessions, --all ou --outdated";
+
+/* Free limit resets */
+"%@: free limit reset not used yet" = "%@ : reset offert pas encore utilisé";
+"Expires %@. Use it in Claude, Settings › Usage." = "Expire %@. À utiliser dans Claude, Réglages › Utilisation.";
+"This date is already past." = "Cette date est déjà passée.";
+"Free limit reset, expires %@" = "Reset offert, expire %@";
+"Open usage page" = "Ouvrir la page d'utilisation";
+"The reset is used on claude.ai, signed in to this account." = "Le reset s'utilise sur claude.ai, connecté à ce compte.";
+"Once used, or to stop the reminder." = "Une fois utilisé, ou pour arrêter le rappel.";
+"Note a free limit reset…" = "Noter un reset offert…";
+"Anthropic shows free resets in Claude, Settings › Usage, but not to other apps. Copy the expiry date here to be reminded." = "Anthropic affiche les resets offerts dans Claude, Réglages › Utilisation, mais pas aux autres apps. Recopie ici la date d'expiration pour recevoir un rappel.";
+"Copy the expiry date shown in Claude, Settings › Usage. You are reminded 24 hours and 3 hours before." = "Recopie la date d'expiration affichée dans Claude, Réglages › Utilisation. Tu reçois un rappel 24 heures puis 3 heures avant.";
+"Expires" = "Expire";
+"Free reset, expires in %@" = "Reset offert, expire dans %@";

@@ -271,9 +271,11 @@ final class ToolbeltServer: @unchecked Sendable {
         let labels = Dictionary(Services.quotaProfiles(d).map { ($0.id, $0.label) }, uniquingKeysWith: { a, _ in a })
         let current = (try? d.db.read { try QuotaQueries.current($0) }) ?? []
         let hist = quotaHistory(now)
+        let resets = (try? d.db.read { try LimitResetReminder.read($0) }) ?? [:]
         let quotas: [JSONValue] = current.compactMap { c in
             guard let label = labels[c.profileID], !c.windows.isEmpty else { return nil }
-            return .object(["label": .string(label), "windows": .array(c.windows.map { w in
+            let reset = resets[c.profileID].flatMap { $0.expiresAt > Int64(now.timeIntervalSince1970 * 1000) ? $0.expiresAt : nil }
+            return .object(["label": .string(label), "limit_reset": reset.map { .int($0) } ?? .null, "windows": .array(c.windows.map { w in
                 var o: [String: JSONValue] = ["window": .string(w.window), "utilization": .double(w.utilization)]
                 if let r = w.resetsAt { o["resets_at"] = .int(r) }
                 // Same pace as the app's Quotas view: remaining minus the steady rhythm, in points.

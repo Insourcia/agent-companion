@@ -58,12 +58,28 @@ extension Services {
         postQuotaNotification(d, title: title, body: body, profile: a.profileID)
     }
 
+    /// Free limit reset about to expire unused: a click opens the usage page, where it is used.
+    static func remindLimitResets(_ d: Daemon) {
+        guard let due = try? d.db.write({ try LimitResetReminder.takeDue($0, now: nowMs()) }), !due.isEmpty else { return }
+        let labels = Dictionary(quotaProfiles(d).map { ($0.id, $0.label) }, uniquingKeysWith: { a, _ in a })
+        for r in due {
+            guard let label = labels[r.profile] else { continue }
+            AgtLog.shared.info("limit reset reminder: \(label)")
+            postQuotaNotification(d, title: L(format: "%@: free limit reset not used yet", label),
+                                  body: L(format: "Expires %@. Use it in Claude, Settings › Usage.",
+                                          QuotaText.format(Date(timeIntervalSince1970: Double(r.expiresAt) / 1000), "EEE HH:mm")),
+                                  profile: r.profile, url: LimitResetReminder.usageURL)
+        }
+        d.server.notifyChanged(["quota_readings"])
+    }
+
     /// Quota notification: through the app if it is listening, otherwise `osascript`.
-    static func postQuotaNotification(_ d: Daemon, title: String, body: String, profile: Int64) {
+    static func postQuotaNotification(_ d: Daemon, title: String, body: String, profile: Int64, url: String? = nil) {
         mirrorToPhone(.quota, title: title, body: body)
         if d.server.hasSubscribers {
-            d.server.broadcast(AgtEvent(event: "notify", data: ["title": .string(title), "body": .string(body), "action": "quota",
-                                                              "profile": .int(profile)]))
+            var data: [String: JSONValue] = ["title": .string(title), "body": .string(body), "action": "quota", "profile": .int(profile)]
+            if let url { data["url"] = .string(url) }
+            d.server.broadcast(AgtEvent(event: "notify", data: .object(data)))
         } else {
             let p = Process()
             p.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
@@ -99,6 +115,7 @@ extension Services {
         let history = (try? d.db.read { try QuotaQueries.history($0, days: QuotaRhythm.days) }) ?? [:]
         let outcomes = QuotaOutcomeCache.shared.get { try d.db.read { try QuotaQueries.outcomes($0) } }
         let now = Date()
+        let resets = (try? d.db.read { try LimitResetReminder.read($0) }) ?? [:]
         let accounts = Dictionary(uniqueKeysWithValues: profiles.compactMap { p in p.accountUUID.map { (p.id, $0) } })
         let advice = QuotaQueries.advice(current, labels: labels, accounts: accounts)
         let emails = Dictionary((try? d.db.read { try Row.fetchAll($0, sql: "SELECT id, account_email FROM profiles") })?.compactMap { r -> (Int64, String)? in
@@ -112,6 +129,7 @@ extension Services {
                 o["plan"] = .string(plan.name)
                 o["price_per_month"] = .double(plan.pricePerMonth)
             }
+            if let r = resets[p.id], r.expiresAt > nowMs() { o["limit_reset_expires_at"] = .int(r.expiresAt) }
             if let e = st.error { o["error"] = .string(e) }
             o["direct"] = .bool(QuotaDirect.enabled(d.db))
             // The profile's account, and the other profiles carrying the same one: same quotas, no switching between them.
@@ -163,6 +181,16 @@ extension Services {
             let pid = p?["profile"]?.intValue
             svc.refresh(profile: pid, force: true)
             return try quotaStatus(d, svc)
+        }
+        // Free limit reset noted by the user: `expires_at` in ms, absent to remove it.
+        s.register("quota.limit_reset") { p in
+            guard let pid = p?["profile"]?.intValue else { throw AgtError.invalid("profile expected") }
+            guard quotaProfiles(d).contains(where: { $0.id == pid }) else { throw AgtError.notFound(L(format: "unknown profile %@", "\(pid)")) }
+            let expires = p?["expires_at"]?.intValue
+            if let expires, expires <= nowMs() { throw AgtError.invalid(L("This date is already past.")) }
+            try d.db.write { try LimitResetReminder.set($0, profile: pid, expiresAt: expires, now: nowMs()) }
+            d.server.notifyChanged(["quota_readings"])
+            return ["ok": .bool(true)]
         }
         s.register("quota.direct") { p in
             if let on = p?["enabled"]?.boolValue {
