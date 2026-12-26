@@ -143,7 +143,8 @@ struct SessionCard: View {
                     Text(StallDetector.label(since: since)).font(Typo.secondary.weight(.semibold)).foregroundStyle(theme.warn)
                         .help("Working, but nothing has come out and its processes are idle: it may be stuck.")
                 } else {
-                    Text(SessionStateIcon.label(s.state, lastMessageAt: s.lastMessageAt)).font(Typo.secondary).foregroundStyle(theme.muted)
+                    Text(SessionStateIcon.label(s.state, lastMessageAt: s.lastMessageAt) + (s.endedAt.map { " · " + L(format: "closed %@", Format.date($0)) } ?? ""))
+                        .font(Typo.secondary).foregroundStyle(theme.muted)
                 }
                 if s.pinned { Label("pinned", systemImage: "pin.fill").font(Typo.secondary).foregroundStyle(theme.muted) }
             }

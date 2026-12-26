@@ -48,6 +48,8 @@ struct ListRow: Identifiable, Hashable {
     var isSubagent: Bool { subagent != nil }
     var title: String { subagent.map { $0.description ?? $0.type ?? L("Subagent") } ?? session.title }
     var lastActivity: Int64 { subagent?.lastAt ?? session.lastMessageAt ?? session.startedAt ?? 0 }
+    /// When the session was closed, 0 while it runs or when nobody knows.
+    var closed: Int64 { subagent == nil ? (session.endedAt ?? 0) : 0 }
     var messages: Int { subagent?.messageCount ?? session.messageCount }
     var ram: Int64 { subagent == nil ? (session.rssBytes ?? 0) : 0 }
     var model: String { subagent?.model ?? session.model ?? "" }

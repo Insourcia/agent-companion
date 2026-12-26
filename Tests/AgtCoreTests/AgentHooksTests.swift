@@ -442,7 +442,7 @@ struct AgentHooksTests {
         ask.source = "bus"
         let (text, ids) = try #require(RoomInbox.wakeContext([ask, resume]))
         #expect(ids == [1], "the bus message waits for the end of that turn")
-        #expect(text.hasPrefix("📬 ") && text.contains("\nAUTOMATIC RESUME") && !text.contains("CHANGE NOTHING"))
+        #expect(text.hasPrefix("⚠️ ") && text.contains("\nAUTOMATIC RESUME") && !text.contains("CHANGE NOTHING"))
         let typed = try #require(RoomInbox.context([resume, ask]))
         #expect(typed.ids == [1, 2])
         #expect(typed.text.hasPrefix(RoomInbox.limitResetNote) && !typed.text.contains("Pick up the task"))

@@ -46,6 +46,7 @@ do {
     pool = try AgtDatabase.openWriter(paths: paths)
     if freshInstall { Hibernation.seedFreshInstall(pool) }
     try pool.write { db in
+        try SessionEnds.carryOver(db)
         for t in AgtSchema.liveTables { try db.execute(sql: "DELETE FROM \(t)") }
     }
 } catch {

@@ -207,6 +207,7 @@ struct ShowCommand: ParsableCommand {
         if s.isStalled, let since = s.noOutputSince { print("⚠️ \(StallDetector.label(since: since))") }
         print(L(format: "project  %@", s.project ?? "—") + (s.gitBranch.map { " (\($0))" } ?? ""))
         print(L(format: "period   %@ → %@ · %lld messages · %lld tool calls", dateString(s.startedAt), dateString(s.lastMessageAt), s.messageCount, d.toolCallCount))
+        if let e = s.endedAt { print(L(format: "closed   %@", dateString(e))) }
         print(L(format: "model    %@ · tokens %lld in / %lld out", s.model ?? "—", s.tokensIn, s.tokensOut) + (s.costUSD.map { L(format: " · %.2f $ at API prices", $0) } ?? ""))
         if let pid = s.pid { print(L(format: "process pid %lld · %@ · %@", Int64(pid), s.tty ?? L("no tty"), humanBytes(s.rssBytes))) }
         for t in d.texts where t.value != nil {

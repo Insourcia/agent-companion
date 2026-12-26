@@ -518,6 +518,11 @@ def seed_db(home):
                               VALUES(?,?,?,?,?,?,?)""",
                            (session, at + 20 * 60_000, f"cd '{cwd}' && CLAUDE_CONFIG_DIR='{config}' claude --resume '{session}'",
                             cwd, profile_id[s["profile"]], s["state"].split(":")[1], s["freed"] * 1_000_000))
+        # Heure de fermeture : les transcripts viennent d'être écrits, leur date dirait « à l'instant » partout.
+        for s in all_sessions():
+            if s["state"] == "closed" or s["state"].startswith("asleep"):
+                last = now_ms - s["ago"] * 60_000
+                db.execute("UPDATE sessions SET ended_at=? WHERE id=?", (last + (4 + s["turns"] % 9 * 17) * 60_000, sid(s["slug"])))
         seed_week(db, now_ms)
         db.execute("DELETE FROM quota_readings")
         rng = random.Random("quotas")

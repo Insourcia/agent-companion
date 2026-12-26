@@ -15,7 +15,7 @@ struct LimitHeadsUpTests {
         #expect(RoomInbox.context([old, new]) == nil)
         let (text, ids) = try #require(RoomInbox.wakeContext([old, new], working: true))
         #expect(ids == [1, 2])
-        #expect(text.hasPrefix("📬 ") && text.hasSuffix("USAGE NOTICE 95%") && !text.contains("91%"))
+        #expect(text.hasPrefix("⚠️ ") && text.hasSuffix("USAGE NOTICE 95%") && !text.contains("91%"))
     }
 
     @Test func otherMessagesKeepTheirOwnPath() throws {

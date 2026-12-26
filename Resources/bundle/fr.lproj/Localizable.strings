@@ -1104,6 +1104,9 @@
 "Hidden from the team" = "Discrète pour l'équipe";
 "Indexing" = "Indexation en cours";
 "Last activity" = "Dernière activité";
+"Closed" = "Fermeture";
+"Closed before Agent Companion could note when." = "Fermée avant qu'Agent Companion puisse noter l'heure.";
+"closed %@" = "fermée le %@";
 "Live %lld" = "Vivantes %lld";
 "Live sessions idle for longer than the hibernation threshold, except pinned ones" = "Sessions vivantes au repos depuis plus que le seuil d'hibernation, hors épinglées";
 "Messages" = "Messages";
@@ -3296,6 +3299,7 @@
 "period   %@ → %@ · %lld messages · %lld tool calls" = "période  %@ → %@ · %lld messages · %lld appels d'outils";
 "process pid %lld · %@ · %@" = "processus pid %lld · %@ · %@";
 "project  %@" = "projet   %@";
+"closed   %@" = "fermée   %@";
 "read" = "lecture";
 "reindexed: %lld files, %lld messages, %lld errors, %lld ms" = "réindexé : %lld fichiers, %lld messages, %lld erreurs, %lld ms";
 "session %@ not found" = "session %@ introuvable";

@@ -179,7 +179,7 @@ enum ThemeSnapshots {
 
 /// Snapshots of views with real daemon data, rendered by the app itself (no screen recording permission).
 /// `AGT_SNAPSHOT_SCENES`: `quotas`, `outils`, `fils` or `fils:<bus>:<fil>`, `recherche:<requête>` and `extraits:<requête>` (session list during a search, as a table or as excerpts; `recherche:<requête>:<id>` selects that session and opens its matches),
-/// `sessions` or `sessions:<id>` (that session's sheet), `vue:fiche:<id>` (full sheet), `vue:fiche-etroite:<id>` (400 pt, compact action bar), `vue:liste:<largeur>[:<requête>]` (session list alone at that width, with or without a search), `vue:destinations`, `vue:hibernation`, `vue:equipe`, `vue:espace` (teams expanded), `vue:pont-mcp`, `vue:llm`, `vue:profils`, `vue:demon`, `vue:assistant:<étape 0-4>`, `vue:separer`, `vue:salle-ouvrir`, `vue:salle-collegues` (colleagues to invite, sample), `vue:salles-invitations` and `vue:salle-accepter` (received invitations, sample), `vue:demander:<id>`, `vue:envoyer:<id>` (sending a session to a colleague), `vue:recevoir:<bus>:<envoi>`, `vue:barre` (menu bar label), `vue:popover` (its window), `salles`, `vue:quotas[:<profil>]` (offscreen window), `vue:performance[:hour|sixHours|day|week]`.
+/// `sessions` or `sessions:<id>` (that session's sheet), `vue:fiche:<id>` (full sheet), `vue:fiche-etroite:<id>` (400 pt, compact action bar), `vue:liste:<largeur>[:<requête>]` (session list alone at that width, with or without a search; `AGT_SNAPSHOT_SCOPE=all|live|asleep|archived` picks the state), `vue:destinations`, `vue:hibernation`, `vue:equipe`, `vue:espace` (teams expanded), `vue:pont-mcp`, `vue:llm`, `vue:profils`, `vue:demon`, `vue:assistant:<étape 0-4>`, `vue:separer`, `vue:salle-ouvrir`, `vue:salle-collegues` (colleagues to invite, sample), `vue:salles-invitations` and `vue:salle-accepter` (received invitations, sample), `vue:demander:<id>`, `vue:envoyer:<id>` (sending a session to a colleague), `vue:recevoir:<bus>:<envoi>`, `vue:barre` (menu bar label), `vue:popover` (its window), `salles`, `vue:quotas[:<profil>]` (offscreen window), `vue:performance[:hour|sixHours|day|week]`.
 /// Snapshot window: macOS does not pull its frame back within the screen bounds.
 final class OffscreenWindow: NSWindow {
     override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }
@@ -308,6 +308,7 @@ enum SceneSnapshots {
                     model.searchLayout = .sessions
                     model.filterText = listArgs.count > 1 ? listArgs[1] : ""
                     model.runSearch()
+                    if let s = ProcessInfo.processInfo.environment["AGT_SNAPSHOT_SCOPE"].flatMap(SessionFilter.Scope.init(rawValue:)) { model.scope = s }
                     root = AnyView(PaneBackground { SessionsList() })
                 // "Ouvrir une salle" sheet with the first two open sessions.
                 case "demander":

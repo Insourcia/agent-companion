@@ -316,6 +316,7 @@ public final class LiveService: @unchecked Sendable {
         var woke: [String] = []
         do {
             try db.write { db in
+                let running = try SessionEnds.running(db)
                 try db.execute(sql: "DELETE FROM live_processes")
                 // Copies made by "Demander à cette session…" (`claude -p` for the length of a question): neither live nor listed.
                 let forks = Set(try String.fetchAll(db, sql: "SELECT fork_id FROM ask_forks"))
@@ -342,6 +343,7 @@ public final class LiveService: @unchecked Sendable {
                           cwd=COALESCE(sessions.cwd, excluded.cwd)
                         """, arguments: [s.entry.sessionId, projectID, s.entry.cwd.map(normalizeCwd), Int64(s.startSec) * 1000])
                 }
+                try SessionEnds.record(db, before: running, now: now)
                 // A sleeping session running again is no longer asleep. The 10 s delay covers
                 // the stop in progress (the state is written before the signal).
                 let asleep = try Row.fetchAll(db, sql: "SELECT session_id, slept_at FROM sleep_states")
@@ -361,6 +363,8 @@ public final class LiveService: @unchecked Sendable {
             AgtLog.shared.error("état vivant : \(error)")
             return
         }
+        // About every minute, the first time on the first scan, which says what is running.
+        if tick % 12 == 1, let n = try? SessionEnds.fill(db, now: now), n > 0 { onChange?(["sessions"]) }
         if !woke.isEmpty { onWoke?(woke) }
         onSnapshot?(live)
         trackFocus(live)

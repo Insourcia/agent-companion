@@ -242,6 +242,17 @@ struct SessionsList: View {
             .width(min: 90, ideal: 140)
             .customizationID("activite")
 
+            TableColumn("Closed", value: \ListRow.closed) { (r: ListRow) in
+                if !r.isSubagent, !r.session.state.isLive {
+                    Text(Format.ago(r.closed)).font(Typo.numbers).cellForeground().lineLimit(1)
+                        .help(r.closed > 0 ? Format.date(r.closed) : L("Closed before Agent Companion could note when."))
+                }
+            }
+            .width(min: 80, ideal: 110)
+            .customizationID("fermeture")
+            // Nothing to show while the list only has open sessions; a search goes through every state.
+            .defaultVisibility(model.scope == .live && !model.isSearching ? .hidden : .visible)
+
             TableColumn("Project", value: \ListRow.project) { (r: ListRow) in
                 Text(r.project).font(Typo.secondary).cellForeground().lineLimit(1)
                     .help(r.session.project ?? "")

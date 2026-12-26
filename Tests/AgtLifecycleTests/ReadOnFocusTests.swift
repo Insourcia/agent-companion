@@ -36,7 +36,9 @@ import Testing
         #expect(try unread(sb) && changes == 0)
         // Stayed on.
         live.terminalShows(.session("tab-1"))
-        Thread.sleep(forTimeInterval: LiveService.readAfter + 0.4)
+        // Up to 10 s: the whole suite running at once delays the background queue well past `readAfter`.
+        let limit = Date().addingTimeInterval(10)
+        while changes == 0, Date() < limit { Thread.sleep(forTimeInterval: 0.05) }
         #expect(try !unread(sb) && changes == 1)
         // Already read: nothing more to write or announce.
         live.markRead(sid)

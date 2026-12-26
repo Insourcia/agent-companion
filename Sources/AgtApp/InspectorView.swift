@@ -78,6 +78,7 @@ struct SessionInspector: View {
                         row("started", Format.date(s.startedAt))
                         ForEach(loader.models, id: \.0) { m in row(verbatim: Format.modelName(m.0).replacingOccurrences(of: "claude-", with: ""), Format.date(m.1)) }
                         row("activity", Format.date(s.lastMessageAt))
+                        if let e = s.endedAt { row("ended", Format.date(e)) }
                     }
                 }
                 .padding(14)
