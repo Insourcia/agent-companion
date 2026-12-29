@@ -14,7 +14,7 @@
   <img src="docs/screenshots/sessions.png" width="900" alt="The main window: five live sessions, two of which are waiting for a reply, and the selected session's summary card">
 </p>
 
-https://github.com/user-attachments/assets/2ee10214-f883-461b-9ff4-f5bc88b87a62
+https://github.com/user-attachments/assets/70593f9e-a834-4197-883f-c518785bec39
 
 <p align="center"><sub>A 39-second tour on made-up sessions and accounts: the session list, search, sessions waiting for you, hibernation, usage limits per account and the weekly recap.</sub></p>
 
