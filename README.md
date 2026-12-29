@@ -138,7 +138,7 @@ After a Claude Code update or a new model, "Restart open sessions…" (or `agco 
 
 ### Side panel in iTerm2
 
-`agco toolbelt install`, or Settings › Terminal, adds a panel to iTerm2's toolbelt: the sessions that wait for you first, then the other open and sleeping ones, a search over every session that can be resumed, the time left on each prompt cache, what is left to do in the session of the current tab, and your usage limits. The daemon serves it on `127.0.0.1` under a secret address: do not share what `agco toolbelt url` prints.
+`agco toolbelt install`, or Settings › Terminal, adds a panel to iTerm2's toolbelt: the sessions that wait for you first, then the other open and sleeping ones, a search over every session that can be resumed, the time left on each prompt cache, what is left to do in the session of the current tab, and your usage limits. Drag the borders between its parts to resize them. The daemon serves it on `127.0.0.1` under a secret address: do not share what `agco toolbelt url` prints.
 
 ### Leftover processes
 

@@ -4446,6 +4446,7 @@
 "this session is not listening to Agent Companion: type /open-items in its tab instead" = "cette session n'écoute pas Agent Companion : tape plutôt /open-items dans son onglet";
 "Work through these" = "Traiter ces points";
 "To do here" = "À faire ici";
+"Drag to resize, double-click for the default sizes" = "Glisser pour redimensionner, double-cliquer pour les tailles par défaut";
 "In progress…" = "En cours…";
 "After this turn" = "Après ce tour";
 "Reopen and start" = "Rouvrir et traiter";

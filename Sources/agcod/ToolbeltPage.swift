@@ -30,6 +30,7 @@ enum ToolbeltPage {
             "afterturn": L("After this turn"),
             "afterturnhelp": L("Asked: the session takes these items when its current turn ends."),
             "cancel": L("Cancel"),
+            "resize": L("Drag to resize, double-click for the default sizes"),
             "working": L("Working"),
             "unread": L("To read"),
             "idle": L("Idle"),
@@ -169,8 +170,16 @@ enum ToolbeltPage {
     .item .text { flex:1; min-width:0; overflow:hidden; overflow-wrap:anywhere; cursor:default; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; }
     .item.open .text { display:block; }
     .item.done .text { color:var(--dim); text-decoration:line-through; }
-    #quotas { flex:none; padding:0 6px 8px; border-top:1px solid var(--line); }
+    /* A height chosen by hand (`setSizes`) replaces the default limit: the sessions keep their minimum above it. */
+    #todo.sized { max-height:none; }
+    #quotas { flex:none; padding:0 6px 8px; border-top:1px solid var(--line); overflow-y:auto; }
     #quotas:empty { display:none; }
+    /* The borders above "To do here" and the quotas can be dragged. Taking no room, each lies over the line below it. */
+    .grip { flex:none; position:relative; z-index:1; height:0; outline:none; touch-action:none; }
+    .grip[hidden] { display:none; }
+    .grip::before { content:''; position:absolute; inset:-4px 0 auto; height:9px; cursor:row-resize; }
+    .grip::after { content:''; position:absolute; inset:-1px 0 auto; height:3px; background:var(--blue); opacity:0; transition:opacity .12s; pointer-events:none; }
+    .grip:hover::after, .grip:focus-visible::after, .grip.moving::after { opacity:1; }
     .empty, .err { color:var(--dim); padding:4px; }
     .err { color:var(--red); }
     </style></head>
@@ -186,11 +195,13 @@ enum ToolbeltPage {
     <h2 id="messagesh" hidden></h2><div id="messages"></div>
     <div id="foot" class="empty" hidden></div>
     </div>
+    <div id="todogrip" class="grip" role="separator" aria-orientation="horizontal" tabindex="0" hidden></div>
     <div id="todo" hidden>
     <div class="head"><h2 id="todoh" class="fold" role="button" tabindex="0"></h2><div id="work"></div></div>
     <div id="todoerr" class="err" hidden></div>
     <div id="todolist"></div>
     </div>
+    <div id="quotasgrip" class="grip" role="separator" aria-orientation="horizontal" tabindex="0" hidden></div>
     <div id="quotas"></div>
     <script>
     const S = __STRINGS__;
@@ -310,6 +321,7 @@ enum ToolbeltPage {
     function quotas(now) {
       const box = document.getElementById('quotas');
       box.replaceChildren();
+      document.getElementById('quotasgrip').hidden = !data.quotas.length;
       if (!data.quotas.length) return;
       box.append(el('h2', '', S.quotas));
       for (const p of data.quotas) {
@@ -439,6 +451,8 @@ enum ToolbeltPage {
       const block = document.getElementById('todo');
       block.hidden = !items.length;
       block.classList.toggle('folded', todoFolded);
+      document.getElementById('todogrip').hidden = !items.length || todoFolded;
+      setSizes();
       const h = document.getElementById('todoh');
       h.textContent = S.todo + ' (' + left + ')';
       h.classList.toggle('closed', todoFolded);
@@ -468,6 +482,59 @@ enum ToolbeltPage {
     document.getElementById('todoh').addEventListener('keydown', e => {
       if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggleTodo(); }
     });
+    // Heights of "To do here" and of the quotas, chosen by dragging the border above each: null is the default height.
+    // The quotas' one is a limit, so that they never leave a gap under them. Remembered like the folded lists.
+    let sizes = {};
+    function readSizes() { try { sizes = JSON.parse(localStorage.getItem('panelSizes')) || {}; } catch (e) { sizes = {}; } }
+    readSizes();
+    function setSizes() {
+      const t = document.getElementById('todo'), custom = sizes.todo != null && !todoFolded;
+      t.classList.toggle('sized', custom);
+      t.style.height = custom ? sizes.todo + 'px' : '';
+      document.getElementById('quotas').style.maxHeight = sizes.quotas != null ? sizes.quotas + 'px' : '';
+    }
+    // The border above "To do here" takes from the sessions. The one above the quotas takes from "To do here" when it
+    // shows, from the sessions otherwise. Each panel keeps its title and a line; the sessions, their CSS minimum.
+    function dragFrom(which) {
+      const h = id => document.getElementById(id).offsetHeight, quotas = document.getElementById('quotas');
+      const from = { todo: h('todo'), quotas: h('quotas') };
+      const spare = Math.max(0, document.getElementById('list').offsetHeight - Math.min(140, innerHeight * .35));
+      const least = { todo: 72, quotas: 58 }, shown = !document.getElementById('todogrip').hidden;
+      const natural = quotas.scrollHeight + quotas.offsetHeight - quotas.clientHeight;
+      // `up`: by how many pixels the border rises from where it was taken.
+      return up => {
+        if (which === 'todo') sizes.todo = Math.round(from.todo + Math.max(Math.min(least.todo - from.todo, 0), Math.min(up, spare)));
+        else {
+          up = Math.min(up, natural - from.quotas, shown ? Math.max(0, from.todo - least.todo) : spare);
+          up = Math.round(Math.max(up, Math.min(least.quotas - from.quotas, 0)));
+          sizes.quotas = from.quotas + up >= natural ? null : from.quotas + up;
+          if (shown) sizes.todo = from.todo - up;
+        }
+        setSizes();
+      };
+    }
+    const saveSizes = () => localStorage.setItem('panelSizes', JSON.stringify(sizes));
+    for (const which of ['todo', 'quotas']) {
+      const grip = document.getElementById(which + 'grip');
+      grip.title = S.resize; grip.setAttribute('aria-label', S.resize);
+      let move = null, y = 0;
+      grip.addEventListener('pointerdown', e => {
+        if (e.button) return;
+        e.preventDefault();
+        grip.setPointerCapture(e.pointerId);
+        move = dragFrom(which); y = e.clientY;
+        grip.classList.add('moving');
+      });
+      grip.addEventListener('pointermove', e => { if (move) move(y - e.clientY); });
+      grip.addEventListener('lostpointercapture', () => { if (move) saveSizes(); move = null; grip.classList.remove('moving'); });
+      grip.addEventListener('dblclick', () => { sizes = {}; setSizes(); saveSizes(); });
+      grip.addEventListener('keydown', e => {
+        const up = { ArrowUp: 16, ArrowDown: -16 }[e.key];
+        if (up) { e.preventDefault(); dragFrom(which)(up); saveSizes(); }
+      });
+    }
+    // The panels of the other iTerm2 windows follow.
+    addEventListener('storage', e => { if (e.key === 'panelSizes') { readSizes(); setSizes(); } });
     function render() {
       if (!data) return;
       const now = Date.now();
