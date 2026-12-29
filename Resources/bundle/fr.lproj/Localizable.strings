@@ -97,7 +97,7 @@
 /* AgtApp/BusView.swift */
 " · claimed by %@" = " · réclamé par %@";
 "#%@ · no reply" = "#%@ · sans réponse";
-"%@ · %lld message%@" = "%@ · %lld message%@";
+"%lld message%@" = "%lld message%@";
 "%@, from %@ to %@, sequence %lld: %@" = "%@, de %@ à %@, séquence %lld : %@";
 "Automatic draft from “%@”%@" = "Brouillon automatique de « %@ »%@";
 "Automatic draft picked up: review it before sending." = "Brouillon automatique repris : relis-le avant d'envoyer.";
@@ -146,10 +146,8 @@
 "Use" = "Reprendre";
 "Written by your session %@ to %@ · no reply yet" = "Écrit par ta session %@ à %@ · sans réponse pour l'instant";
 "agent-bus-say.sh not found: cannot send on this bus." = "agent-bus-say.sh introuvable : envoi impossible sur ce bus.";
-"claimed request" = "demande réclamée";
 "info" = "info";
 "received" = "reçu";
-"request" = "demande";
 "scope (slug, optional)" = "portée (slug, facultatif)";
 "seq %lld" = "seq %lld";
 
@@ -3461,6 +3459,8 @@
 "bus expected" = "bus attendu";
 "bus, stream and seq expected" = "bus, stream et seq attendus";
 "empty message" = "message vide";
+"message that calls for no reply" = "message qui n'appelle pas de réponse";
+"Opened by your session %@ · with %@" = "Ouvert par ta session %@ · avec %@";
 "no message received in this thread" = "aucun message reçu dans ce fil";
 "no session attached to thread #%@: no claim, no receipt, no reply, no project from the correspondent's repository (agco bus where %@ for the brief)" = "aucune session rattachée au fil #%@ : aucune réservation, aucune réception, aucune réponse, aucun projet du dépôt du correspondant (agco bus where %@ pour le brief)";
 

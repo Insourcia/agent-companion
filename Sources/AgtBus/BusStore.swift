@@ -389,10 +389,11 @@ public enum BusStore {
     /// thread without replying, and that no session of this Mac picked up. Reading the thread does not count: the menu
     /// bar bubble reminds of a message until it is dealt with (2026-12-13). A message delivered to a session in one of
     /// its turns (`room_inbox`, team channels) is dealt with by that session: the bubble is for what needs the user,
-    /// a message no session took (2026-12-16).
+    /// a message no session took (2026-12-16). A message that calls for no reply (`[info]`) never waits: it wakes no
+    /// session, so it stayed in the queue and kept the bubble lit until the thread was closed by hand (2026-12-29).
     static let awaitingSQL = """
         (SELECT count(*) FROM bus_messages m WHERE m.bus_id=bus_threads.bus_id AND m.thread=bus_threads.thread
-           AND \(mine("m.recipient")) AND NOT \(mine("m.sender"))
+           AND \(mine("m.recipient")) AND NOT \(mine("m.sender")) AND NOT \(RoomInbox.callsForNoReplySQL("m.text"))
            AND m.ts > max(coalesce(bus_threads.dismissed_upto, 0),
                           coalesce((SELECT max(o.ts) FROM bus_messages o
                                     WHERE o.bus_id=bus_threads.bus_id AND o.thread=bus_threads.thread AND \(mine("o.sender"))), 0))

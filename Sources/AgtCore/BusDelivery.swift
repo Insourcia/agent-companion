@@ -61,11 +61,11 @@ public enum BusDelivery {
         let rows = try Row.fetchAll(db, sql: """
             SELECT i.id, i.session_id, i.author, i.room_id FROM room_inbox i
             JOIN sessions s ON s.id=i.session_id AND s.deleted_at IS NULL
-            WHERE i.source='bus' AND i.delivered_at IS NULL AND substr(i.text, 1, ?) <> ?
+            WHERE i.source='bus' AND i.delivered_at IS NULL AND NOT \(RoomInbox.callsForNoReplySQL("i.text"))
               AND i.created_at BETWEEN ? AND ? AND coalesce(s.last_message_at, 0) <= ?
               AND NOT EXISTS(SELECT 1 FROM live_processes l WHERE l.session_id=i.session_id)
             ORDER BY i.id
-            """, arguments: [RoomInbox.infoMarker.count, RoomInbox.infoMarker, now - window, now - grace, now - grace])
+            """, arguments: [now - window, now - grace, now - grace])
         var out: [Wakeup] = []
         for r in rows {
             let w = Wakeup(session: r["session_id"], newest: r["id"], author: r["author"], room: r["room_id"])

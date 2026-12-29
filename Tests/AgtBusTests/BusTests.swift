@@ -174,6 +174,56 @@ import Testing
         #expect(try awaiting() == 1)
     }
 
+    /// A message that calls for no reply lights nothing, wherever its marker stands; a question asked before it still
+    /// waits. Without this, `[info]` waited for ever: it wakes no session, so none took it (2026-12-29).
+    @Test func aMessageThatCallsForNoReplyNeverWaits() throws {
+        let dir = tempDir()
+        let pool = try AgtDatabase.openWriter(paths: AgtPaths(supportDir: dir.appendingPathComponent("db")))
+        let c = bus(dir)
+        var seq: Int64 = 0
+        func receive(_ thread: String, _ text: String) throws -> Int? {
+            seq += 1
+            let e = try #require(BusEnvelope.parse("2026-12-29 bob@data#\(thread)>alice: \(text)"))
+            return try pool.write { db in
+                let t = try BusStore.insert(db, bus: c, stream: "AGENTS", seq: seq, subject: nil, ts: seq * 1000, env: e)
+                return try Int.fetchOne(db, sql: "SELECT awaiting FROM bus_threads WHERE thread=?", arguments: [t])
+            }
+        }
+        #expect(try receive("aaaa1111", "[info] Re #aaaa1111 merged, nothing to do") == 0)
+        #expect(try receive("bbbb2222", "Re #bbbb2222 [info] merged") == 0)
+        #expect(try receive("cccc3333", "can you check?") == 1)
+        #expect(try receive("cccc3333", "[info] the build is green") == 1, "the question still waits")
+        #expect(try receive("dddd4444", "the log prints [info] twice, is that normal?") == 1, "quoted, it marks nothing")
+        // The recount puts right the threads counted before the rule.
+        try pool.write { db in
+            try db.execute(sql: "UPDATE bus_threads SET awaiting=2")
+            try BusStore.recountAwaiting(db, bus: c)
+        }
+        let counts = try pool.read { try Row.fetchAll($0, sql: "SELECT thread, awaiting FROM bus_threads ORDER BY thread").map { $0["awaiting"] as Int } }
+        #expect(counts == [0, 0, 1, 1])
+    }
+
+    /// "No reply" is for a thread where this Mac asked something and the correspondent wrote nothing.
+    @Test func aThreadIsUnansweredUntilTheCorrespondentWritesInIt() throws {
+        let dir = tempDir()
+        let pool = try AgtDatabase.openWriter(paths: AgtPaths(supportDir: dir.appendingPathComponent("db")))
+        let c = bus(dir)
+        func insert(_ line: String, seq: Int64) throws -> String {
+            let e = try #require(BusEnvelope.parse(line))
+            return try #require(try pool.write { try BusStore.insert($0, bus: c, stream: "AGENTS", seq: seq, subject: nil, ts: seq * 1000, env: e) })
+        }
+        func unanswered(_ thread: String) throws -> Bool? {
+            try pool.read { try Bool.fetchOne($0, sql: "SELECT \(BusThreads.unansweredSQL("t")) FROM bus_threads t WHERE thread=?", arguments: [thread]) }
+        }
+        let own = try insert("2026-12-29 alice@project#cafe0001>bob: which image do we keep?", seq: 1)
+        #expect(own == "cafe0001bob")
+        #expect(try unanswered(own) == true)
+        #expect(try insert("2026-12-29 bob@data#1234abcd>alice: Re #cafe0001 the current one", seq: 2) == own)
+        #expect(try unanswered(own) == false)
+        let told = try insert("2026-12-29 alice@project#cafe0002>bob: [info] deployed", seq: 3)
+        #expect(try unanswered(told) == false, "nothing was asked")
+    }
+
     /// The menu bar bubble is for messages no session took: one delivered to a session in its turn no longer waits,
     /// and waits again if it goes back to the session's queue.
     @Test func aMessageASessionPickedUpNoLongerWaits() throws {
@@ -391,6 +441,9 @@ import Testing
                 "its own thread: the other Mac already files it by the sending session")
         #expect(BusThreads.citingThread("Re #663a9a84 vu", thread: "663a9a84", to: "victor", sessionTag: "30a5b17c") == "Re #663a9a84 vu")
         #expect(BusThreads.citingThread("vu", thread: nil, to: "victor", sessionTag: "30a5b17c") == "vu")
+        let info = BusThreads.citingThread("[info] vu", thread: "663a9a84", to: "victor", sessionTag: "30a5b17c")
+        #expect(info == "[info] Re #663a9a84 vu", "the marker stays first: older versions look for it there")
+        #expect(BusThreads.openingCitations(info) == ["663a9a84"])
         #expect(BusThreads.citingThread("vu", thread: "663a9a84", to: "all", sessionTag: "30a5b17c") == "vu")
         #expect(BusThreads.citingThread("vu", thread: "victor", to: "victor", sessionTag: nil) == "vu", "a thread per correspondent cites no session")
     }

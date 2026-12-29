@@ -73,6 +73,7 @@ struct BusFollowerTests {
     @Test func theDaemonReopensTheFollowerForAMessageThatCallsForAnAnswer() throws {
         let q = try setUp()
         try receive(q, seq: 3, "\(RoomInbox.infoMarker) passe de nuit relancée", at: now - 200_000)
+        try receive(q, seq: 5, "Re #663a9a84 \(RoomInbox.infoMarker) passe finie", at: now - 200_000)
         _ = try claim(q, dns)
         #expect(try q.read { try BusDelivery.wakeups($0, now: now) }.isEmpty, "[info] alone wakes no one")
         try receive(q, seq: 4, "Quelle machine peut porter le crawl ?", at: now - 10_000)

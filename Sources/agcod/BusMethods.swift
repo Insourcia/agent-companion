@@ -386,7 +386,7 @@ extension Services {
             let file = p?["file"]?.stringValue
             guard !text.isEmpty || file != nil else { throw AgtError.invalid(L("empty message")) }
             // `--info`: asks for no reply, wakes no one (`RoomInbox.infoMarker`, like `say.sh --info`).
-            if p?["info"]?.boolValue == true, !text.hasPrefix(RoomInbox.infoMarker) {
+            if p?["info"]?.boolValue == true, !RoomInbox.callsForNoReply(text) {
                 text = text.isEmpty ? RoomInbox.infoMarker : "\(RoomInbox.infoMarker) \(text)"
             }
             let c = try svc.config(name)
@@ -429,7 +429,7 @@ extension Services {
             let (scope, note) = BusDelivery.sendScope(p?["scope"]?.stringValue, cwd: session?.cwd ?? p?["cwd"]?.stringValue, thread: thread)
             let r = try svc.send(bus: name, to: to, text: text, scope: scope, thread: thread, file: file, session: session)
             // A reply in the thread: the sessions a message of it had left waiting for the user no longer do.
-            if let thread, !text.hasPrefix(RoomInbox.infoMarker),
+            if let thread, !RoomInbox.callsForNoReply(text),
                let n = try? d.db.write({ try HookState.settleReplies($0, room: "\(name) #\(thread)", now: nowMs()) }), n > 0 {
                 d.server.notifyChanged(["session_hooks"])
                 Services.live?.refreshSoon()

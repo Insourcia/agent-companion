@@ -129,6 +129,8 @@ struct AgentHooksTests {
         }
         // An [info] message alone owes nothing.
         #expect(try q.write { try HookState.oweReplies($0, inboxIDs: [info], now: 1000) }.isEmpty)
+        let cited = try q.write { try RoomInbox.post($0, room: room, session: "s1", author: "victor", text: "Re #663a9a84 [info] merged", source: "bus") }
+        #expect(try q.write { try HookState.oweReplies($0, inboxIDs: [cited], now: 1000) }.isEmpty)
         #expect(try q.write { try HookState.oweReplies($0, inboxIDs: [info, real], now: 1000) } == ["s1"])
         var st = try #require(try q.read { try HookState.fetchOne($0, key: "s1") })
         #expect(st.owedFrom == "victor" && st.owedRoom == room)
@@ -420,6 +422,9 @@ struct AgentHooksTests {
         info.source = "bus"
         // [info] messages alone wake no one: they wait for the next turn.
         #expect(RoomInbox.wakeContext([info]) == nil)
+        var cited = info
+        cited.text = "Re #663a9a84 [info] run fini, rien à faire"
+        #expect(RoomInbox.wakeContext([cited]) == nil, "the marker after a citation, as sent up to 0.5.83")
         #expect(RoomInbox.context([info]) != nil, "le tour suivant les remet quand même")
         var ask = pending(2, "espace-acme #ab12", "bob", "Tu peux relancer ?")
         ask.source = "bus"

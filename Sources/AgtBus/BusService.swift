@@ -241,9 +241,9 @@ public final class BusService: @unchecked Sendable {
     }
 
     /// Once per bus and per rule: threads from before `bus_threads.awaiting`, or before its last rule change (messages
-    /// a session picked up no longer wait, 2026-12-16), get their count of messages waiting for a reply.
+    /// that call for no reply no longer wait, 2026-12-29), get their count of messages waiting for a reply.
     private func recountAwaitingOnce(_ c: BusConfig) {
-        let key = "bus.awaiting.2.\(c.name)"
+        let key = "bus.awaiting.3.\(c.name)"
         guard ((try? db.read { try Bool.fetchOne($0, sql: "SELECT 1 FROM settings WHERE key=?", arguments: [key]) }) ?? nil) != true else { return }
         do {
             let n = try db.write { db -> Int in

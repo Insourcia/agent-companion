@@ -254,7 +254,7 @@ extension HookState {
             WHERE source='bus' AND id IN (\(ids.map { _ in "?" }.joined(separator: ","))) ORDER BY created_at, id
             """, arguments: StatementArguments(ids))
         var latest: [String: Row] = [:]
-        for r in rows where !(r["text"] as String).hasPrefix(RoomInbox.infoMarker) { latest[r["session_id"]] = r }
+        for r in rows where !RoomInbox.callsForNoReply(r["text"]) { latest[r["session_id"]] = r }
         for (sid, r) in latest {
             try db.execute(sql: "UPDATE session_hooks SET owed_from=?, owed_room=?, owed_at=?, updated_at=? WHERE session_id=?",
                            arguments: [r["author"] as String, r["room_id"] as String, now, now, sid])

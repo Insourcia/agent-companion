@@ -44,12 +44,23 @@ public enum BusThreads {
         return thread.count > 8 && thread == own(tag: tag, remote: remote) ? tag : nil
     }
 
+    /// Whether this Mac asked something in a thread and the correspondent wrote nothing in it, as an SQL condition on a
+    /// `bus_threads` row. A thread that only holds messages calling for no reply is not waiting for one.
+    public static func unansweredSQL(_ t: String) -> String {
+        let messages = "SELECT 1 FROM bus_messages m WHERE m.bus_id=\(t).bus_id AND m.thread=\(t).thread"
+        return """
+            (\(t).remote <> 'all' AND EXISTS(\(messages) AND NOT \(RoomInbox.callsForNoReplySQL("m.text")))
+             AND NOT EXISTS(\(messages) AND (m.sender = \(t).remote OR m.sender LIKE \(t).remote || '@%' OR m.sender LIKE \(t).remote || '#%')))
+            """
+    }
+
     /// The bus format carries no thread: the receiving Mac files a message in the thread of the session that sent it.
     /// A reply in a thread another session opened (the peer's, or another session of this Mac) therefore lands, on the
     /// other side, in the sending session's thread, whatever its subject (seen on 2026-11-29: a reply in the
     /// Crawler thread filed with the wake tests on the other Mac). This text opens with `Re #<tag of the session that
     /// opened the thread>`, which the receiving Mac reads to file it in that thread, and which every version already
-    /// reads to hand the message to that session.
+    /// reads to hand the message to that session. A message that calls for no reply keeps its marker first
+    /// (`[info] Re #<tag> …`): versions up to 0.5.83 look for it there and nowhere else.
     public static func citingThread(_ text: String, thread: String?, to: String, sessionTag: String?) -> String {
         guard let thread, !thread.isEmpty, to != "all" else { return text }
         let anchor: String
@@ -57,6 +68,7 @@ public enum BusThreads {
         else if thread.range(of: "^[0-9a-f]{8}$", options: .regularExpression) != nil { anchor = thread }
         else { return text }
         guard anchor != sessionTag, !text.prefix(300).contains("#\(anchor)") else { return text }
-        return "Re #\(anchor) " + text
+        let marker = RoomInbox.infoMarker
+        return text.hasPrefix(marker) ? "\(marker) Re #\(anchor)" + text.dropFirst(marker.count) : "Re #\(anchor) " + text
     }
 }

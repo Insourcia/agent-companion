@@ -20,7 +20,10 @@ struct BusThreadRow: Identifiable, Hashable {
     /// Date of the last message when the thread was closed without replying.
     var dismissedUpto: Int64?
 
-    /// Label of the session on this machine that opened the thread, until the peer has replied to it.
+    /// This Mac asked something in the thread and the peer wrote nothing yet (`BusThreads.unansweredSQL`).
+    var unanswered = false
+
+    /// Label of the session on this machine that opened the thread.
     var openedBy: String? { BusThreads.ownTag(thread, remote: remote) }
 }
 
@@ -335,6 +338,7 @@ struct BusView: View {
             let rows: [Row] = (try? await db.read { db in
                 try Row.fetchAll(db, sql: """
                     SELECT bus_id, thread, subject, remote, kind, claimed_by, updated_at, unread, awaiting, dismissed_upto,
+                      \(BusThreads.unansweredSQL("t")) AS unanswered,
                       (SELECT count(*) FROM bus_messages m WHERE m.bus_id=t.bus_id AND m.thread=t.thread) AS n
                     FROM bus_threads t WHERE bus_id=? ORDER BY updated_at DESC LIMIT 500
                     """, arguments: [bus])
@@ -342,7 +346,7 @@ struct BusView: View {
             threads = rows.map { r in
                 BusThreadRow(bus: r["bus_id"], thread: r["thread"], subject: r["subject"] ?? "", remote: r["remote"] ?? "", kind: r["kind"] ?? "",
                              claimedBy: r["claimed_by"], updatedAt: r["updated_at"] ?? 0, unread: r["unread"] ?? 0, count: r["n"] ?? 0,
-                             awaiting: r["awaiting"] ?? 0, dismissedUpto: r["dismissed_upto"])
+                             awaiting: r["awaiting"] ?? 0, dismissedUpto: r["dismissed_upto"], unanswered: r["unanswered"] ?? false)
             }
             model.reloadBusAwaiting()
         }
@@ -353,34 +357,22 @@ struct BusThreadCell: View {
     @Environment(\.theme) private var theme
     let t: BusThreadRow
 
-    var kindSymbol: String {
-        switch t.kind {
-        case "fichier": return "doc"
-        case "info": return "megaphone"
-        default: return t.claimedBy != nil ? "person.crop.circle.badge.checkmark" : "questionmark.bubble"
-        }
-    }
-    var kindLabel: String {
-        switch t.kind {
-        case "fichier": return L("file")
-        case "info": return L("info")
-        default: return t.claimedBy != nil ? L("claimed request") : L("request")
-        }
-    }
+    var isFile: Bool { t.kind == "fichier" }
 
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
-            // The dot and the bold say a reply is due. Unread messages carry no mark: sessions read them, not the user.
-            Image(systemName: "circle.fill").font(.system(size: 7)).padding(.top, 5)
-                .foregroundStyle(t.awaiting > 0 ? theme.accent : .clear).accessibilityHidden(true)
-            Image(systemName: kindSymbol).foregroundStyle(theme.muted).frame(width: 18).accessibilityHidden(true)
+            // The bubble and the bold say a reply is due, and nothing else carries a mark: a question mark on every
+            // request looked like a message waiting, long after it was settled (2026-12-29).
+            Image(systemName: t.awaiting > 0 ? "bubble.left.fill" : "doc")
+                .foregroundStyle(t.awaiting > 0 ? theme.accent : isFile ? theme.muted : .clear)
+                .frame(width: 18).accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 HStack {
                     Text(t.remote).font(Typo.body.weight(t.awaiting > 0 ? .bold : .regular)).foregroundStyle(theme.text)
-                    if let tag = t.openedBy {
+                    if t.unanswered, let tag = t.openedBy {
                         Text("#\(tag) · no reply").font(Typo.monoSmall).foregroundStyle(theme.muted)
                     } else {
-                        Text("#\(t.thread)").font(Typo.monoSmall).foregroundStyle(theme.muted)
+                        Text("#\(t.openedBy ?? t.thread)").font(Typo.monoSmall).foregroundStyle(theme.muted)
                     }
                     Spacer()
                     // Relative times ("just now", "12 min ago") are redrawn every minute: drawn once, a thread kept
@@ -391,19 +383,17 @@ struct BusThreadCell: View {
                 }
                 Text(t.subject).font(Typo.secondary.weight(t.awaiting > 0 ? .semibold : .regular)).foregroundStyle(theme.text).lineLimit(2)
                 HStack(spacing: 6) {
-                    Text(L(format: "%@ · %lld message%@", kindLabel, t.count, t.count > 1 ? "s" : ""))
+                    Text((isFile ? L("file") + " · " : "") + L(format: "%lld message%@", t.count, t.count > 1 ? "s" : ""))
                         .foregroundStyle(theme.muted)
                     // Same mark as the menu bar bubble: it stays until a session picks the message up, or a reply.
-                    if t.awaiting > 0 {
-                        Label("Waiting for your reply", systemImage: "bubble.left.fill").foregroundStyle(theme.accent)
-                    }
+                    if t.awaiting > 0 { Text("Waiting for your reply").foregroundStyle(theme.accent) }
                 }
                 .font(Typo.secondary)
             }
         }
         .padding(.vertical, 3)
         .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(t.awaiting > 0 ? L("waiting for your reply, ") : "")\(kindLabel), \(t.remote), \(t.subject)")
+        .accessibilityLabel("\(t.awaiting > 0 ? L("waiting for your reply, ") : "")\(isFile ? L("file") + ", " : "")\(t.remote), \(t.subject)")
     }
 }
 
@@ -429,11 +419,12 @@ struct BusThreadDetail: View {
             HStack(alignment: .top) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(thread.subject).font(Typo.viewTitle).foregroundStyle(theme.text).lineLimit(2).textSelection(.enabled)
-                    if let tag = thread.openedBy {
+                    if thread.unanswered, let tag = thread.openedBy {
                         Text("Written by your session \(tag) to \(thread.remote) · no reply yet")
                             .font(Typo.secondary).foregroundStyle(theme.muted)
                     } else {
-                        Text(L(format: "Thread #%@ · with %@", thread.thread, thread.remote) + (thread.claimedBy.map { id in L(format: " · claimed by %@", holderName(id)) } ?? ""))
+                        Text((thread.openedBy.map { L(format: "Opened by your session %@ · with %@", $0, thread.remote) }
+                              ?? L(format: "Thread #%@ · with %@", thread.thread, thread.remote)) + (thread.claimedBy.map { id in L(format: " · claimed by %@", holderName(id)) } ?? ""))
                             .font(Typo.secondary).foregroundStyle(theme.muted)
                     }
                     replyState

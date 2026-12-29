@@ -53,6 +53,7 @@ public enum BusAutoReply {
     public static func refusal(kind: String, text: String, recipient: String, me: String) -> String? {
         if recipient != me { return L("broadcast message, not addressed to this machine") }
         if kind != "demande" { return L(format: "message of type %@", kind) }
+        if RoomInbox.callsForNoReply(text) { return L("message that calls for no reply") }
         if isAutomatic(text) { return L("auto-reply: auto-replies are never answered automatically") }
         if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return L("empty message") }
         return nil

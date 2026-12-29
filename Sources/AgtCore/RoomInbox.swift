@@ -120,6 +120,18 @@ public enum RoomInbox {
     /// is delivered on the next turn and never wakes a session. In the body, like the old bus.
     public static let infoMarker = "[info]"
 
+    /// Whether a message calls for no reply: the marker opens it, or follows the citation of the thread it replies in.
+    /// Up to 0.5.83 a reply sent with `--info` in another session's thread went out as `Re #xxxxxxxx [info] …`
+    /// (`BusThreads.citingThread`): the marker was no longer first, and the message woke the session on the other Mac.
+    public static func callsForNoReply(_ text: String) -> Bool {
+        text.range(of: #"^(Re #[0-9a-f]{8} )?\[info\]"#, options: .regularExpression) != nil
+    }
+
+    /// `callsForNoReply` on a column, as an SQL condition.
+    public static func callsForNoReplySQL(_ column: String) -> String {
+        "(\(column) GLOB '[[]info]*' OR \(column) GLOB 'Re #\(String(repeating: "[0-9a-f]", count: 8)) [[]info]*')"
+    }
+
     /// Safeguard for a wake-up by the watcher (`agco hook rewake`): the turn that follows was not requested by
     /// the user. Taken from the old bus (`agent-bus-drain.sh`), because a reply sent under the user's identity
     /// cannot be told apart from their own.
@@ -154,7 +166,7 @@ public enum RoomInbox {
         // Same for the open items: alone, and first, the user asked for them.
         let items = pending.filter { $0.source == openItemsSource }
         if atRest, !working, let last = items.last { return (arrivalLine(last.createdAt, from: [last]) + "\n" + last.text, items.map(\.id)) }
-        guard pending.contains(where: { !$0.text.hasPrefix(infoMarker) && $0.source != openItemsSource }), let ctx = context(pending) else { return nil }
+        guard pending.contains(where: { !callsForNoReply($0.text) && $0.source != openItemsSource }), let ctx = context(pending) else { return nil }
         let first = pending.filter { ctx.ids.contains($0.id) }.map(\.createdAt).min() ?? nowMs()
         return (arrivalLine(first, from: pending.filter { ctx.ids.contains($0.id) }) + "\n" + wakeNotice + "\n\n" + ctx.text, ctx.ids)
     }
