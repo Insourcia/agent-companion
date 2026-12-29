@@ -151,9 +151,11 @@ enum ToolbeltPage {
       background:var(--hover); color:var(--fg); outline:none; }
     #q:focus { border-color:var(--blue); }
     #list { flex:1 1 0; min-height:min(140px, 35%); overflow-y:auto; padding:6px 6px 8px; }
-    /* Items left to do in the current tab: at most the lower half, the list of sessions keeps its place above. */
-    #todo { flex:0 1 auto; min-height:28px; max-height:46%; display:flex; flex-direction:column; padding:0 6px 6px; border-top:1px solid var(--line); }
+    /* Items left to do in the current tab: the same height whatever their number, so that the sessions above do not move
+       from one tab to the next. Four items and a half: the cut one shows that the list scrolls. */
+    #todo { flex:0 1 auto; height:194px; min-height:28px; max-height:46%; display:flex; flex-direction:column; padding:0 6px 6px; border-top:1px solid var(--line); }
     #todo[hidden] { display:none; }
+    #todo.folded { height:auto; }
     #todo .head { flex:none; display:flex; align-items:center; gap:6px; margin-top:5px; }
     #todo h2 { flex:1; min-width:0; margin:0; white-space:nowrap; }
     #todo .head button:not(.dismiss) { color:var(--fg); }
@@ -434,7 +436,9 @@ enum ToolbeltPage {
       const key = JSON.stringify([focused, items, s && [s.work, s.status, s.waiting], todoFolded, todoFailure, [...unfolded]]);
       if (key === todoKey) return;
       todoKey = key;
-      document.getElementById('todo').hidden = !items.length;
+      const block = document.getElementById('todo');
+      block.hidden = !items.length;
+      block.classList.toggle('folded', todoFolded);
       const h = document.getElementById('todoh');
       h.textContent = S.todo + ' (' + left + ')';
       h.classList.toggle('closed', todoFolded);
@@ -539,6 +543,7 @@ enum ToolbeltPage {
       }
       touched.clear(); unfolded.clear(); todoFailure = '';
       renderTodo();
+      document.getElementById('todolist').scrollTop = 0;
     }
     // The session on screen is not "to read", from the moment its tab shows. The daemon records it a second later: the
     // mark comes back on a tab that was only crossed.
