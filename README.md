@@ -2,7 +2,7 @@
   <img src="Resources/icon/AppIcon.svg" width="128" height="128" alt="Agent Companion icon: a lit lantern on a night-blue background">
   <h1>Agent Companion</h1>
   <p><strong>A Mac companion app for running many Claude Code sessions at once.</strong></p>
-  <p>Find any session, see which ones need you, put idle ones to sleep and wake them where they left off, and start new work on the account with the most headroom.</p>
+  <p>Find any session, see which ones need you, put idle ones to sleep, and wake them where they left off.</p>
 
   ![macOS 14+](https://img.shields.io/badge/macOS-14%2B-0a0a0c?style=flat-square)
   ![Swift 6](https://img.shields.io/badge/Swift-6-f05138?style=flat-square)
@@ -27,11 +27,11 @@ Pull requests are welcome, in English or in French: [CONTRIBUTING.md](CONTRIBUTI
 ## Why
 
 - **Find the session you need.** One live list for every profile (`~/.claude`, `~/.claude-*`), with full-text search across prompts, answers and tool calls. You can also describe a session in your own words and let the model find it.
-- **Use several Claude accounts without logging in and out.** One folder per account, a shared configuration, and a `claude` shell function that picks the account of each new session: by folder (everything under `~/Work` on the work account), by hand with `claude --account <name>`, or the one with the most headroom.
+- **Use several Claude accounts without logging in and out.** One folder per account, a shared configuration, and a `claude` shell function that picks the account of each new session: by folder (everything under `~/Work` on the work account) or by hand with `claude --account <name>`.
 - **See which sessions need you.** Sessions waiting for a reply or a permission come first, and a session that says it is working while nothing comes out is flagged after 15 minutes.
 - **Finish what a session left open.** Each session keeps a list of what is left to do. Click "Work through these", or type `/open-items` in the session, and it checks each item, does what it can and comes back with its questions.
 - **Get your memory back.** A sleeping session frees its `claude` process, its MCP servers and its shells. Waking it resumes at the same point, in a new tab or in the terminal you are in. Dev servers and watchers left running by closed sessions are listed, and stopped when you click.
-- **Plan around your limits.** The 5-hour window and the weekly window for each account, a projection up to the reset, and a hint to switch to the account with the most headroom.
+- **Plan around your limits.** The 5-hour window and the weekly window for each account, with a projection up to the reset.
 - **Stay in control.** Your transcripts and the index stay on your Mac. [What the app does without being asked](#what-the-app-does-without-being-asked) lists what is on from the start, and how to turn it off.
 
 <p align="center">
