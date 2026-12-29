@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleIdentifier</key><string>app.agentcompanion</string>
+  <key>CFBundleName</key><string>Agent Companion</string>
+  <key>CFBundleDisplayName</key><string>Agent Companion</string>
+  <key>CFBundleDevelopmentRegion</key><string>en</string>
+  <key>CFBundleLocalizations</key><array><string>en</string><string>fr</string></array>
+  <key>CFBundleAllowMixedLocalizations</key><false/>
+  <key>CFBundleExecutable</key><string>AgentCompanion</string>
+  <key>CFBundleIconFile</key><string>AppIcon</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>__VERSION__</string>
+  <key>CFBundleVersion</key><string>__BUILD__</string>
+  <key>LSMinimumSystemVersion</key><string>14.0</string>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>NSPrincipalClass</key><string>NSApplication</string>
+  <key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
+  <key>CFBundleURLTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleURLName</key><string>Team invitation</string>
+      <key>CFBundleURLSchemes</key><array><string>agentcompanion</string></array>
+    </dict>
+  </array>
+  <key>NSAppleEventsUsageDescription</key>
+  <string>Agent Companion drives iTerm2 to go to a session's tab, open one to resume it and restore your tabs after a restart.</string>
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>Agent Companion looks for your team's Macs on the local network to reach them directly, without a relay.</string>
+  <key>NSBonjourServices</key>
+  <array><string>_agco-node._udp</string></array>
+</dict>
+</plist>

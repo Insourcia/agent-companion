@@ -1,0 +1,3 @@
+/* English interface, the development language: this folder declares the localization so that macOS translates
+   system labels. The English texts are those of Info.plist. */
+"CFBundleDisplayName" = "Agent Companion";

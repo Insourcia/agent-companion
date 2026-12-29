@@ -1,0 +1,82 @@
+# Espace d'équipe Agent Companion : NATS en mode opérateur + service de comptes.
+# Réglages dans .env (voir .env.exemple et README.md). Aucun secret dans ce fichier.
+name: agco-espace
+
+services:
+  # Crée une fois la racine de confiance (opérateur, comptes système et
+  # d'authentification) et la configuration de nats-server. Relancé à chaque
+  # démarrage, il ne touche à rien si la racine existe.
+  init:
+    build: ../server/agco-comptes
+    image: agco-comptes:local
+    command: ["init"]
+    user: "0:0"
+    environment:
+      DONNEES: /data
+      NATS_CONF: /conf/nats.conf
+      NATS_STOCKAGE: /data
+    volumes:
+      - comptes:/data
+      - conf:/conf
+    entrypoint: ["sh", "-c", "agco-comptes init && chown -R 10001:10001 /data && chmod 0644 /conf/nats.conf"]
+
+  nats:
+    image: nats:2.15.3-alpine
+    command: ["-c", "/conf/nats.conf"]
+    depends_on:
+      init:
+        condition: service_completed_successfully
+    ports:
+      # Port NATS, en clair : pour la machine locale (essais). Les apps le refusent ailleurs.
+      - "${ECOUTE_IP:-127.0.0.1}:${PORT_NATS:-4232}:4222"
+      # Port WebSocket, sans TLS : pour le proxy qui termine TLS devant lui. Les apps le joignent en wss://.
+      - "${ECOUTE_IP_API:-${ECOUTE_IP:-127.0.0.1}}:${PORT_NATS_WS:-4233}:4223"
+    volumes:
+      - conf:/conf:ro
+      - nats:/data
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O- http://127.0.0.1:8222/healthz | grep -q ok"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+    deploy:
+      resources:
+        limits:
+          cpus: "1"
+          memory: 512M
+    restart: unless-stopped
+
+  comptes:
+    image: agco-comptes:local
+    command: ["serve"]
+    depends_on:
+      nats:
+        condition: service_healthy
+    env_file: .env
+    environment:
+      DONNEES: /data
+      NATS_URL: nats://nats:4222
+      ECOUTE: ":8080"
+      MISES_A_JOUR: /mises-a-jour
+    ports:
+      - "${ECOUTE_IP_API:-${ECOUTE_IP:-127.0.0.1}}:${PORT_API:-8090}:8080"
+    volumes:
+      - comptes:/data
+      # Flux et paquets des mises à jour de l'app, déposés par scripts/publier-mise-a-jour.sh.
+      - ./mises-a-jour:/mises-a-jour:ro
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O- http://127.0.0.1:8080/healthz | grep -q true"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+    deploy:
+      resources:
+        limits:
+          cpus: "1"
+          memory: 256M
+    restart: unless-stopped
+
+volumes:
+  comptes:
+  conf:
+  nats:

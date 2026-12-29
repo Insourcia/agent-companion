@@ -1,0 +1,38 @@
+import AgtQuota
+import Testing
+
+/// Order of the two menu bar values (`menubar.quotas` setting), taken from Agent Burn Custom.
+@Suite struct MenuBarSelectionTests {
+    let available: [Int64] = [1, 2, 3]
+    func auto() -> [Int64] { [1, 3] }
+
+    @Test func theSavedOrderIsTheDisplayOrder() {
+        // The saved order wins over the tab order (1, 2, 3).
+        #expect(MenuBarSelection.displayed(available: available, saved: "3,1", automatic: auto) == [3, 1])
+        #expect(MenuBarSelection.displayed(available: available, saved: "2", automatic: auto) == [2])
+        #expect(MenuBarSelection.displayed(available: available, saved: "", automatic: auto) == [1, 3])
+        #expect(MenuBarSelection.displayed(available: available, saved: MenuBarSelection.iconOnly, automatic: auto) == [])
+        // A profile that disappeared is skipped; if none is left, automatic mode takes over again.
+        #expect(MenuBarSelection.displayed(available: available, saved: "9,2", automatic: auto) == [2])
+        #expect(MenuBarSelection.displayed(available: available, saved: "9", automatic: auto) == [1, 3])
+        // Duplicates and extras from a hand-written setting.
+        #expect(MenuBarSelection.displayed(available: available, saved: "3, 3,2,1", automatic: auto) == [3, 2])
+    }
+
+    @Test func aCheckedProfileGoesToTheBottomAndTheOthersKeepTheirRow() {
+        #expect(MenuBarSelection.toggled(1, on: true, displayed: [3], saved: "3") == "3,1")
+        #expect(MenuBarSelection.toggled(3, on: false, displayed: [3, 1], saved: "3,1") == "1")
+        #expect(MenuBarSelection.toggled(1, on: false, displayed: [1], saved: "1") == MenuBarSelection.iconOnly)
+        // From automatic mode, the choice becomes explicit and keeps the displayed rows.
+        #expect(MenuBarSelection.toggled(3, on: false, displayed: [1, 3], saved: "") == "1")
+        #expect(MenuBarSelection.toggled(2, on: true, displayed: [], saved: MenuBarSelection.iconOnly) == "2")
+    }
+
+    @Test func swappingExchangesTheTwoRows() {
+        #expect(MenuBarSelection.swapped(displayed: [1, 3]) == "3,1")
+        #expect(MenuBarSelection.swapped(displayed: [2]) == nil)
+        #expect(MenuBarSelection.swapped(displayed: []) == nil)
+        let swapped = MenuBarSelection.swapped(displayed: MenuBarSelection.displayed(available: available, saved: "", automatic: auto))
+        #expect(swapped.map { MenuBarSelection.displayed(available: available, saved: $0, automatic: auto) } == [3, 1])
+    }
+}

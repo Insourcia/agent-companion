@@ -1,0 +1,60 @@
+name: Bug report
+description: Something does not work as described
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Found a security vulnerability? Please do not report it here. Use the Security tab of the repository, then "Report a vulnerability" (see SECURITY.md).
+  - type: input
+    id: version
+    attributes:
+      label: Agent Companion version
+      description: Settings › Daemon, or `agco daemon status`
+    validations:
+      required: true
+  - type: input
+    id: macos
+    attributes:
+      label: macOS version and Mac
+      placeholder: macOS 15.6, MacBook Pro M3
+    validations:
+      required: true
+  - type: dropdown
+    id: terminal
+    attributes:
+      label: Terminal
+      options:
+        - iTerm2
+        - Terminal
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what you got.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. …
+        2. …
+  - type: textarea
+    id: diagnostic
+    attributes:
+      label: Diagnostic
+      description: >
+        Settings › Daemon › "Export a diagnostic…" (or `agco daemon diagnostic`) writes a text file with no
+        transcript, token or email address. Read it first, then attach it or paste the relevant part.
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Before you submit
+      options:
+        - label: I read what I attached, and it contains no transcript, token or private path.
+          required: true

@@ -1,0 +1,4 @@
+/* French interface: this folder declares the localization so that macOS translates system labels. */
+"CFBundleDisplayName" = "Agent Companion";
+"NSAppleEventsUsageDescription" = "Agent Companion pilote iTerm2 pour aller à l'onglet d'une session, en ouvrir un pour la reprendre et restaurer vos onglets après un redémarrage.";
+"NSLocalNetworkUsageDescription" = "Agent Companion cherche les Mac de votre équipe sur le réseau local pour les joindre en direct, sans passer par un relais.";

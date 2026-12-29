@@ -1,0 +1,94 @@
+{
+  "adresses" : {
+    "c_camille" : "camille.d@exemple.fr",
+    "c_nina" : "nina@exemple.fr",
+    "c_victor" : "victor@exemple.fr"
+  },
+  "cas_adresses" : [
+    {
+      "admise" : true,
+      "adresse" : "camille.d@exemple.fr"
+    },
+    {
+      "admise" : false,
+      "adresse" : "Camille@exemple.fr"
+    },
+    {
+      "admise" : false,
+      "adresse" : "camille @exemple.fr"
+    },
+    {
+      "admise" : false,
+      "adresse" : "élodie@exemple.fr"
+    },
+    {
+      "admise" : false,
+      "adresse" : "a|b@exemple.fr"
+    },
+    {
+      "admise" : false,
+      "adresse" : "a\"b@exemple.fr"
+    },
+    {
+      "admise" : false,
+      "adresse" : "a\\b@exemple.fr"
+    },
+    {
+      "admise" : false,
+      "adresse" : "sans-arobase"
+    },
+    {
+      "admise" : false,
+      "adresse" : "a@"
+    },
+    {
+      "admise" : false,
+      "adresse" : "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa@b.fr"
+    }
+  ],
+  "creation" : "da37c6912f284c46c60eac6ac8105b05c940a40f16e713c2b3f37c6de1cd6f22",
+  "engagements" : {
+    "1" : "fcf702dc5c4c3c32dcee48670670567510b3ba82fe81a74efe74195639064970",
+    "2" : "cf714c7a0d08b611d0e6678b3a970fff286029921b9ba43330c84ca2909f7bce"
+  },
+  "equipe" : "e_vecteurs",
+  "registre" : [
+    {
+      "appareil" : "a_admin",
+      "empreinte" : "da37c6912f284c46c60eac6ac8105b05c940a40f16e713c2b3f37c6de1cd6f22",
+      "entree" : "eyJhZG1pbnMiOlsiY19jYW1pbGxlIl0sImFkcmVzc2VzIjp7ImNfY2FtaWxsZSI6ImNhbWlsbGUuZEBleGVtcGxlLmZyIn0sImFwcGFyZWlscyI6W3siY2xlX2FjY29yZCI6IkJOUHNiSzhQS3p0WkRlRFVxN0ZOdzJ6KzcwMnlCRjYxVkxGRWFLNiswR0xrNHdPSFJVdVh5TWozTGZuWS9HUWFiQklsSzNZVUMybTl5ZW4wcWZ0MzJUMD0iLCJjbGVfc2lnbmF0dXJlIjoiQkQ1Zk5FalhSTHZwQkdZK0YzVUpmRDlNbnBFYU1MQXQ5SE5oYmoxclV3MFVad2IxQkZvQmFSOHlTTTBBM2pHdnZqUmpSaHhSRHR3amQwWDRZSXl6VDN3PSIsImNvbXB0ZSI6ImNfY2FtaWxsZSIsImlkIjoiYV9hZG1pbiJ9XSwiYXV0ZXVyIjoiYV9hZG1pbiIsImNsZV9zZWNvdXJzIjoiQkZybitJN3dmdXQ1STQ3NFRiNCtySUF6VzdkTmgzcTJMbHEzaXlRL1RHcUh5ekpMN1V5NWU3cTFCZzZCQkJBRmtRRW42T0Y2cVcyNmpDRzJkRWxWNDRNPSIsImRhdGUiOjE3OTU3MzM2ODcyMjksImVuZ2FnZW1lbnQiOiJmY2Y3MDJkYzVjNGMzYzMyZGNlZTQ4NjcwNjcwNTY3NTEwYjNiYTgyZmU4MWE3NGVmZTc0MTk1NjM5MDY0OTcwIiwiZW52ZWxvcHBlX3NlY291cnMiOiJCQ0dXZnF4UUp6STlvL25kSE9FYkl6Q3NUTXNDc2dCbFQwbUFUbWU5cU5wSTlrdjdlKzloNXVydkV4MGF1MStMYWpGM2VXUmZXMVQ2c0NsZkNnWUZYRkVzb0QxZkZNZGg5VmdKa2Eza0dEQVQrWUlxSjNwQ2dwa3JCSFFEd3RZVURHbVR5dzJ4bC9iTkNZKzJIMFFIMnljPSIsImVwb3F1ZSI6MSwiZXF1aXBlIjoiZV92ZWN0ZXVycyIsInByZWNlZGVudCI6IiIsInNlcSI6MSwidHlwZSI6ImNyZWF0aW9uIiwidiI6Mn0=",
+      "precedent" : "",
+      "seq" : 1,
+      "signature" : "b+kBYVZBu3JwGpwJaYOywuAfc0lA/QOKV440ayqrJkHxkPKCZcOnFvpR2Q1boC889CdKxdqb8yT/PUPEADx72w=="
+    },
+    {
+      "appareil" : "a_admin",
+      "empreinte" : "89a793cf68f184a849e6edd7854df43aa465ce79d68ddf2deedf46d5b8d75927",
+      "entree" : "eyJhZHJlc3NlcyI6eyJjX3ZpY3RvciI6InZpY3RvckBleGVtcGxlLmZyIn0sImFwcGFyZWlscyI6W3siY2xlX2FjY29yZCI6IkJNY2pSSnhCR3VYdE12bjRtaVlBa0N4REtMRThFaGZLbS9EYXlyYnpBeXVNVEtqZ3VwZVdHMUlGTEFNdjQvOVBvSHdVR1d3TW5QT1dZNzNFQTR6b0dOST0iLCJjbGVfc2lnbmF0dXJlIjoiQkpIMUEyMFZzUjh3TGVKSmJMT09hRitCWHVScFdjVXMrOEpaU3QzcEpkL0xPc2FzK2Y3Y0c1SUJXeEcrZFJwZ05oR0dCcnZRQlplL3U3TTBWWno5TmhRPSIsImNvbXB0ZSI6ImNfdmljdG9yIiwiaWQiOiJhX3ZpY3RvciJ9XSwiYXV0ZXVyIjoiYV9hZG1pbiIsImRhdGUiOjE3OTU3MzM2ODcyMzMsImVxdWlwZSI6ImVfdmVjdGV1cnMiLCJwcmVjZWRlbnQiOiJkYTM3YzY5MTJmMjg0YzQ2YzYwZWFjNmFjODEwNWIwNWM5NDBhNDBmMTZlNzEzYzJiM2YzN2M2ZGUxY2Q2ZjIyIiwic2VxIjoyLCJ0eXBlIjoiYWpvdXQiLCJ2IjoyfQ==",
+      "precedent" : "da37c6912f284c46c60eac6ac8105b05c940a40f16e713c2b3f37c6de1cd6f22",
+      "seq" : 2,
+      "signature" : "xbuSfelLf4vfZz7Q4DwLdxZQpAY8J9b2TSDqOIRmccnPVQans3XF5LRXodbUftXpXsUqp2tCY6l7Mu5Etai8nA=="
+    },
+    {
+      "appareil" : "a_admin",
+      "empreinte" : "754ebc7389efc1d4d4bb080d35c008bb04a9392c9533616f308d8215d848aa34",
+      "entree" : "eyJhZHJlc3NlcyI6eyJjX25pbmEiOiJuaW5hQGV4ZW1wbGUuZnIifSwiYXBwYXJlaWxzIjpbeyJjbGVfYWNjb3JkIjoiQkdIOG9XRHRwZGlvTDIwZXp6ZlNxd2Y1dzIvRlU2QTVwK0xSdm9nMWdBbWFPVDlQemhQWjN1eDlsMXhMSXlKSEhDYUFlcS9oQk55WG9Jc3BuT21SN3JvPSIsImNsZV9zaWduYXR1cmUiOiJCT1NKZ1dzbU1lNGk0Y0VNdmxlZUpnenFxQlBjOWZmM2lqQjBMZ1BrcWFvU1JvYTBZQ3UvRnlHTHhadU03YWErR29OWVdqVElUeFhBV0hRMTNGQTN1Q0k9IiwiY29tcHRlIjoiY19uaW5hIiwiaWQiOiJhX25pbmEifV0sImF1dGV1ciI6ImFfYWRtaW4iLCJkYXRlIjoxNzk1NzMzNjg3MjM1LCJlcXVpcGUiOiJlX3ZlY3RldXJzIiwicHJlY2VkZW50IjoiODlhNzkzY2Y2OGYxODRhODQ5ZTZlZGQ3ODU0ZGY0M2FhNDY1Y2U3OWQ2OGRkZjJkZWVkZjQ2ZDViOGQ3NTkyNyIsInNlcSI6MywidHlwZSI6ImFqb3V0IiwidiI6Mn0=",
+      "precedent" : "89a793cf68f184a849e6edd7854df43aa465ce79d68ddf2deedf46d5b8d75927",
+      "seq" : 3,
+      "signature" : "5txNAovyiFHtaueLKdAhLqv99ZJIuzNF7mc21x4e6Yu/QTS4W1xUmGsxbsuN+Ev/p7PazGl02G6nErcPdMno2A=="
+    },
+    {
+      "appareil" : "a_admin",
+      "empreinte" : "45a021a31daf621b7b183a21dcb12c96678eb683e495b5a03181b009c58bd7ba",
+      "entree" : "eyJhdXRldXIiOiJhX2FkbWluIiwiY2hhaW5lIjoiQ1R1cmJqTElYOG9oOWRjb2ptYnROellGWEFPMWtqMGZDSk90dEJnYU8xcU5pZVBiT2VuT2t0Y0J0R3VlKzRaaE42bUk1cDd0SXNJSGw0c2QiLCJjb21wdGVzX3JldGlyZXMiOlsiY192aWN0b3IiXSwiZGF0ZSI6MTc5NTczMzY4NzIzOSwiZW5nYWdlbWVudCI6ImNmNzE0YzdhMGQwOGI2MTFkMGU2Njc4YjNhOTcwZmZmMjg2MDI5OTIxYjliYTQzMzMwYzg0Y2EyOTA5ZjdiY2UiLCJlbnZlbG9wcGVfc2Vjb3VycyI6IkJHZTFpR0xzV0EyUFIvZ2Q2S3FyUlo4RnlFcG9tcndhT1duYVNhYmdteXdaRElrV3FUTXV0ZlNOL2wxczMrWXFMSlpmQXE2bWttaFNlaXZPR2Q1Z2NIOVQ0TnBGSVpaeDViQ1BSQkJPTUlTZWtVakFvSFM0dG5VOEhORXJBbXE3TjdKRFFWcVJNL3lKelg4ZnVrRmxYbzg9IiwiZXBvcXVlIjoyLCJlcXVpcGUiOiJlX3ZlY3RldXJzIiwicHJlY2VkZW50IjoiNzU0ZWJjNzM4OWVmYzFkNGQ0YmIwODBkMzVjMDA4YmIwNGE5MzkyYzk1MzM2MTZmMzA4ZDgyMTVkODQ4YWEzNCIsInNlcSI6NCwidHlwZSI6InJldHJhaXQiLCJ2IjoyfQ==",
+      "precedent" : "754ebc7389efc1d4d4bb080d35c008bb04a9392c9533616f308d8215d848aa34",
+      "seq" : 4,
+      "signature" : "OuJIt5DCB1Dl+5KZQ0r88DW7KDTygTSnKSw5bsbjNrCScKHmSXy5E5eygpUyjYzDrmgQJRrQegx5m4MiBZzu/g=="
+    }
+  ],
+  "retire_le" : 1795733687239,
+  "tete" : {
+    "empreinte" : "45a021a31daf621b7b183a21dcb12c96678eb683e495b5a03181b009c58bd7ba",
+    "seq" : 4
+  }
+}
