@@ -139,7 +139,7 @@
 <header class="hero wrap">
   <img class="lantern" src="assets/icon.svg" alt="Agent Companion icon: a lit lantern on a night-blue background">
   <h1>Run many Claude Code sessions <em>without losing track.</em></h1>
-  <p class="lede">Agent Companion follows every session of every Claude account on your Mac. Find any session, see which ones wait for you or have stalled, put idle ones to sleep and wake them where they left off, and start new work on the account with the most headroom.</p>
+  <p class="lede">Agent Companion follows every session of every Claude account on your Mac. Find any session, see which ones wait for you or have stalled, put idle ones to sleep, and wake them where they left off.</p>
   <div class="cta">
     <a class="btn primary" href="/download">Download for macOS</a>
     <a class="btn ghost" href="https://github.com/renaudjx/agent-companion">View on GitHub</a>
@@ -182,14 +182,23 @@
 
   <div class="feature">
     <div class="copytext">
+      <h3>Finish what a session left open</h3>
+      <p>Turn on background logs and each session keeps a list of what is left to do. Click "Work through these", or type <code>/open-items</code> in the session. The session checks each item, does what it can and comes back with its questions.</p>
+      <p>In iTerm2, a side panel shows that list for the current tab, along with the sessions waiting for you, a search and your usage limits.</p>
+    </div>
+    <div class="shot narrow"><img src="assets/panel.png" width="900" height="2112" loading="lazy" alt="The side panel in iTerm2: sessions waiting for you, other open and sleeping sessions, what is left to do in the current tab, and usage limits"></div>
+  </div>
+
+  <div class="feature flip">
+    <div class="copytext">
       <h3>Work across several accounts</h3>
-      <p>One folder per Claude account, a shared configuration, and a <code>claude</code> shell function that starts each session on the right account: by folder, by hand, or the one with the most headroom.</p>
+      <p>One folder per Claude account, a shared configuration, and a <code>claude</code> shell function that starts each session on the right account, by folder or by hand.</p>
       <p>The 5-hour and weekly windows of each account, with a projection up to the reset.</p>
     </div>
     <div class="shot"><img src="assets/quotas.png" width="1600" height="1501" loading="lazy" alt="The Quotas view: the 5-hour and weekly windows with their projections, a tip, and activity per day"></div>
   </div>
 
-  <div class="feature flip">
+  <div class="feature">
     <div class="copytext">
       <h3>Get your memory back</h3>
       <p>An idle session keeps its <code>claude</code> process, its MCP servers and its shells running. Put it to sleep and all of that is freed. Wake it later and it resumes at the same point, in a new tab or in the terminal you're in.</p>

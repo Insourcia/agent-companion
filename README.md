@@ -150,7 +150,7 @@ Performance opens with what the app did over the last seven days: sessions put t
 
 ### Usage limits
 
-The 5-hour window and the weekly window for each account, with a projection up to the reset and a hint to switch to the account with the most headroom.
+The 5-hour window and the weekly window for each account, with a projection up to the reset.
 
 ### Several Claude accounts
 
