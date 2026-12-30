@@ -175,9 +175,12 @@ enum ToolbeltPage {
     #quotas { flex:none; padding:0 6px 8px; border-top:1px solid var(--line); overflow-y:auto; }
     #quotas:empty { display:none; }
     /* The borders above "To do here" and the quotas can be dragged. Taking no room, each lies over the line below it. */
-    .grip { flex:none; position:relative; z-index:1; height:0; outline:none; touch-action:none; }
+    .grip { flex:none; position:relative; z-index:1; height:0; outline:none; touch-action:none; cursor:row-resize; }
     .grip[hidden] { display:none; }
-    .grip::before { content:''; position:absolute; inset:-4px 0 auto; height:9px; cursor:row-resize; }
+    /* The part that catches the pointer. WebKit reads the cursor of the element, never the one of its ::before. */
+    .grip::before { content:''; position:absolute; inset:-4px 0 auto; height:9px; }
+    /* While dragging, the pointer can leave the border: it keeps the resize cursor over the rows and the buttons. */
+    html.sizing, html.sizing * { cursor:row-resize !important; }
     .grip::after { content:''; position:absolute; inset:-1px 0 auto; height:3px; background:var(--blue); opacity:0; transition:opacity .12s; pointer-events:none; }
     .grip:hover::after, .grip:focus-visible::after, .grip.moving::after { opacity:1; }
     .empty, .err { color:var(--dim); padding:4px; }
@@ -524,9 +527,10 @@ enum ToolbeltPage {
         grip.setPointerCapture(e.pointerId);
         move = dragFrom(which); y = e.clientY;
         grip.classList.add('moving');
+        document.documentElement.classList.add('sizing');
       });
       grip.addEventListener('pointermove', e => { if (move) move(y - e.clientY); });
-      grip.addEventListener('lostpointercapture', () => { if (move) saveSizes(); move = null; grip.classList.remove('moving'); });
+      grip.addEventListener('lostpointercapture', () => { if (move) saveSizes(); move = null; grip.classList.remove('moving'); document.documentElement.classList.remove('sizing'); });
       grip.addEventListener('dblclick', () => { sizes = {}; setSizes(); saveSizes(); });
       grip.addEventListener('keydown', e => {
         const up = { ArrowUp: 16, ArrowDown: -16 }[e.key];
