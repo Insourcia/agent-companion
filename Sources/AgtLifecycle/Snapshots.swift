@@ -100,7 +100,7 @@ public final class Snapshots: @unchecked Sendable {
 
     /// Builds the snapshot from the script output and the live sessions (joined by tty).
     public static func layout(from out: String, live: [LiveSession], boot: Int, now: Int) -> Layout {
-        let byTTY = Dictionary(live.compactMap { l in l.tty.map { ($0, l) } }, uniquingKeysWith: { a, b in
+        let byTTY = Dictionary(live.compactMap { l in l.shownTTY.map { ($0, l) } }, uniquingKeysWith: { a, b in
             (a.entry.updatedAt ?? 0) >= (b.entry.updatedAt ?? 0) ? a : b
         })
         var panes: [Pane] = []

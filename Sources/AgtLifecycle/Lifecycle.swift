@@ -235,7 +235,7 @@ public final class Lifecycle: @unchecked Sendable {
         // Fast path: the session's iTerm2 tab is in the last tab read and iTerm2's API is connected. One message,
         // no `osascript`, no scan of every tab and no rescan of the processes first. Anything else (tab opened since
         // the last read, session unknown to iTerm2, API off) takes the AppleScript path below.
-        if let activate = activateITermSession, let tty = live.live(sessionID: id)?.tty ?? live.openCode(sessionID: id)?.process.tty,
+        if let activate = activateITermSession, let tty = live.live(sessionID: id)?.shownTTY ?? live.openCode(sessionID: id)?.process.tty,
            let tab = live.tabs().first(where: { $0.tty == tty && $0.kind == .iterm }), activate(tab.id) {
             return OpenResult(action: "focus", command: nil,
                               outcome: ScriptOutcome(ran: true, output: "ok", handoff: nil, bundleID: TerminalKind.iterm.bundleID))
@@ -244,7 +244,7 @@ public final class Lifecycle: @unchecked Sendable {
         if let l = live.live(sessionID: id) {
             // The terminal is asked first, not the cached tab list: that list can lag behind a tab opened since
             // its last read (seen on 2026-12-14).
-            if let tty = l.tty {
+            if let tty = l.shownTTY {
                 for k in kindHosting(tty: tty) {
                     let o = try perform(k.focus(tty: tty), on: k, ask: ask, localOK: localOK)
                     if !o.ran || o.output != "absent" { return OpenResult(action: "focus", command: nil, outcome: o) }
@@ -262,6 +262,10 @@ public final class Lifecycle: @unchecked Sendable {
             }
             // A second opencode on the same session would write over the first one.
             throw AgtError.refused(L(format: "live session (pid %@) that no terminal tab shows", "\(p.pid)"))
+        }
+        // Its process still runs, showing its background session: resuming it would start a second one on its transcript.
+        if let shown = live.backgroundSession(displayedBy: id) {
+            return try open(shown, ask: ask, localOK: localOK, reopenLost: reopenLost)
         }
         return try resumeInNewTab(id, configDir: configDir, ask: ask, localOK: localOK, asIs: asIs)
     }

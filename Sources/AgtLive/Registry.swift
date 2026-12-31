@@ -24,6 +24,13 @@ public struct RegistryEntry: Codable, Sendable, Hashable {
     public var entrypoint: String?
     /// Remote session a `claude remote-control` process serves.
     public var bridgeSessionId: String?
+    /// Background session this process displays instead of its own (left arrow on an empty prompt, `/bg`): its own
+    /// conversation is stopped at that point, and its `status` no longer moves.
+    public var parkedJobId: String?
+    /// Id of a background session among Claude Code's jobs: the first 8 characters of its session id.
+    public var jobId: String?
+    /// Process Claude Code starts ahead of time for the next background session: it has no conversation yet.
+    public var spare: Bool?
 
     /// A process `claude remote-control` started for a remote session: it has no terminal tab of its own.
     public var isRemoteBridge: Bool { entrypoint == "sdk-cli" && bridgeSessionId != nil }
@@ -32,7 +39,8 @@ public struct RegistryEntry: Codable, Sendable, Hashable {
     public var isHeadless: Bool { entrypoint == "sdk-cli" }
 
     enum K: String, CodingKey {
-        case pid, sessionId, cwd, procStart, status, name, version, kind, updatedAt, statusUpdatedAt, waitingFor, messagingSocketPath, entrypoint, bridgeSessionId
+        case pid, sessionId, cwd, procStart, status, name, version, kind, updatedAt, statusUpdatedAt, waitingFor, messagingSocketPath, entrypoint, bridgeSessionId,
+             parkedJobId, jobId, spare
     }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: K.self)
@@ -50,6 +58,9 @@ public struct RegistryEntry: Codable, Sendable, Hashable {
         messagingSocketPath = try? c.decodeIfPresent(String.self, forKey: .messagingSocketPath)
         entrypoint = try? c.decodeIfPresent(String.self, forKey: .entrypoint)
         bridgeSessionId = try? c.decodeIfPresent(String.self, forKey: .bridgeSessionId)
+        parkedJobId = try? c.decodeIfPresent(String.self, forKey: .parkedJobId)
+        jobId = try? c.decodeIfPresent(String.self, forKey: .jobId)
+        spare = try? c.decodeIfPresent(Bool.self, forKey: .spare)
     }
 
     /// Rereads the registry entry for this PID.
@@ -77,6 +88,18 @@ public struct LiveSession: Sendable, Hashable {
     public var children: [pid_t]
     /// What Claude Code's hooks have learned about the session (`agco hook`), if they are installed.
     public var hook: HookState? = nil
+    /// Terminal session that displays this background session, folded into it (`ParkedSessions`).
+    public var viewer: Viewer? = nil
+
+    public struct Viewer: Sendable, Hashable {
+        public var sessionID: String
+        /// nil when the session has since been resumed in a tab of its own.
+        public var tty: String?
+    }
+
+    /// Terminal where the user sees the session. `tty` stays the one of its own process: stopping or restarting
+    /// a background session must type nothing in the terminal that displays it, where another process runs.
+    public var shownTTY: String? { viewer?.tty ?? tty }
 }
 
 public enum Registry {

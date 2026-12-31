@@ -7,6 +7,9 @@ import IOKit.pwr_mgt
 /// run is not frozen halfway because nobody touched the keyboard. Only idle sleep: closing the lid or choosing Sleep
 /// still sleeps, and the display can still turn off. Released 2 minutes after the last working session stops, so
 /// the short gaps between two tool calls do not toggle it.
+///
+/// Off by default: Claude Code already runs `caffeinate -i` during each turn of an interactive session (measured on
+/// 2.1.358). The setting stays for what it may not cover, such as an older version.
 final class AwakeKeeper: @unchecked Sendable {
     static let enabledKey = "awake.while_working"
     static let grace: TimeInterval = 120
@@ -41,7 +44,7 @@ final class AwakeKeeper: @unchecked Sendable {
 extension Services {
     static let awake = AwakeKeeper()
 
-    static func awakeEnabled(_ d: Daemon) -> Bool { d.setting(AwakeKeeper.enabledKey, as: Bool.self) ?? true }
+    static func awakeEnabled(_ d: Daemon) -> Bool { d.setting(AwakeKeeper.enabledKey, as: Bool.self) ?? false }
 
     static func registerAwakeMethods(_ d: Daemon) {
         d.server.register("awake.status") { _ in

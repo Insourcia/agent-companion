@@ -4187,7 +4187,7 @@
 "Kept awake: 1 session is working" = "Gardé éveillé : 1 session travaille";
 "Kept awake: %lld sessions are working" = "Gardé éveillé : %lld sessions travaillent";
 "No session is working: the Mac sleeps as usual" = "Aucune session ne travaille : le Mac se met en veille comme d'habitude";
-"Idle sleep only: closing the lid or choosing Sleep still puts the Mac to sleep, and the display still turns off. Released 2 minutes after the last session stops working." = "Seulement la mise en veille par inactivité : fermer l'écran ou choisir Suspendre met toujours le Mac en veille, et l'écran s'éteint quand même. Relâché 2 minutes après que la dernière session a fini de travailler.";
+"Claude Code already keeps the Mac awake during its turns, so this is rarely needed. Idle sleep only: closing the lid or choosing Sleep still puts the Mac to sleep, and the display still turns off. Released 2 minutes after the last session stops working." = "Claude Code garde déjà le Mac éveillé pendant ses tours, ce réglage sert donc rarement. Seulement la mise en veille par inactivité : fermer l'écran ou choisir Suspendre met toujours le Mac en veille, et l'écran s'éteint quand même. Relâché 2 minutes après que la dernière session a fini de travailler.";
 
 /* Shared checkouts */
 "Two sessions are editing %@" = "Deux sessions modifient %@";

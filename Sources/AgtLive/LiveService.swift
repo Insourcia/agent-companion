@@ -224,6 +224,11 @@ public final class LiveService: @unchecked Sendable {
         snapshot().first { $0.entry.sessionId == sessionID }
     }
 
+    /// Background session displayed by the terminal of `sessionID`, when that session was sent to the background.
+    public func backgroundSession(displayedBy sessionID: String) -> String? {
+        snapshot().first { $0.viewer?.sessionID == sessionID }?.entry.sessionId
+    }
+
     /// Applies to live sessions what the hooks know about them: a wait reported by a hook (Notification,
     /// PreToolUse of a question) goes into the status as long as the registry has not changed after it.
     static func overlayHooks(_ live: inout [LiveSession], _ states: [String: HookState]) {
@@ -267,7 +272,7 @@ public final class LiveService: @unchecked Sendable {
     public func session(inTerminal id: String) -> String? {
         lock.lock(); defer { lock.unlock() }
         guard let tty = currentTabs.first(where: { $0.id == id })?.tty else { return nil }
-        return current.first { $0.tty == tty }?.entry.sessionId ?? openCode.first { $0.process.tty == tty }?.session.id
+        return current.first { $0.shownTTY == tty }?.entry.sessionId ?? openCode.first { $0.process.tty == tty }?.session.id
     }
 
     /// Records the visit, only if a finished turn was waiting for it.
@@ -287,7 +292,7 @@ public final class LiveService: @unchecked Sendable {
     /// tab came to the front. Nothing is read while no session is unread.
     func trackFocus(_ live: [LiveSession]) {
         guard tick % 2 == 0 else { return }
-        let unread = live.filter { $0.hook?.unread == true && $0.tty != nil }
+        let unread = live.filter { $0.hook?.unread == true && $0.shownTTY != nil }
         guard !unread.isEmpty else { return }
         lock.lock()
         let busy = focusInFlight
@@ -296,7 +301,7 @@ public final class LiveService: @unchecked Sendable {
         guard !busy else { return }
         tabsQueue.async { [self] in
             defer { lock.withLock { focusInFlight = false } }
-            guard let tty = frontTTY(), let s = unread.first(where: { $0.tty == tty }) else { return }
+            guard let tty = frontTTY(), let s = unread.first(where: { $0.shownTTY == tty }) else { return }
             markRead(s.entry.sessionId)
         }
     }
@@ -337,6 +342,9 @@ public final class LiveService: @unchecked Sendable {
         let orphans = live.filter { tabClosed.contains(Self.processKey($0)) }
         if !orphans.isEmpty { live.removeAll { tabClosed.contains(Self.processKey($0)) } }
         windows.removeAll { tabClosed.contains(Self.processKey($0.process)) }
+        // After the closed tabs: once its terminal is closed, a background session goes on with no viewer.
+        let folded = ParkedSessions.fold(live)
+        live = folded.live
         let tabs = self.tabs()
         let byTTY = Dictionary(tabs.compactMap { t in t.tty.map { ($0, t) } }, uniquingKeysWith: { a, _ in a })
         lock.lock()
@@ -360,7 +368,7 @@ public final class LiveService: @unchecked Sendable {
         lock.unlock()
         // Profile discovery through CLAUDE_CONFIG_DIR, about every minute.
         if tick % 12 == 1 { onConfigDirsSeen?(Registry.configDirsInUse()) }
-        let sig = live.map { "\($0.entry.pid):\($0.entry.sessionId):\($0.entry.status ?? ""):\($0.entry.waitingFor ?? ""):\($0.memory / 50_000_000):\($0.tty.flatMap { byTTY[$0]?.id } ?? "")" }
+        let sig = live.map { "\($0.entry.pid):\($0.entry.sessionId):\($0.entry.status ?? ""):\($0.entry.waitingFor ?? ""):\($0.memory / 50_000_000):\($0.shownTTY.flatMap { byTTY[$0]?.id } ?? "")" }
             .sorted().joined(separator: "|")
             + windows.map { "|\($0.process.pid):\($0.session.id):\($0.status?.value ?? ""):\(byTTY[$0.process.tty]?.id ?? "")" }.joined()
         var woke: [String] = [], released = 0
@@ -371,13 +379,13 @@ public final class LiveService: @unchecked Sendable {
                 // Copies made by "Demander à cette session…" (`claude -p` for the length of a question): neither live nor listed.
                 let forks = Set(try String.fetchAll(db, sql: "SELECT fork_id FROM ask_forks"))
                 for s in live where !forks.contains(s.entry.sessionId) {
-                    let tab = s.tty.flatMap { byTTY[$0] }
+                    let tab = s.shownTTY.flatMap { byTTY[$0] }
                     try db.execute(sql: """
                         INSERT OR REPLACE INTO live_processes(pid, proc_start, session_id, profile_id, status, name, tty, cwd, version,
                           iterm_session_id, iterm_window, iterm_tab, rss_bytes, children_rss_bytes, cpu_time_ms, seen_at, waiting_for, status_since)
                         VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                         """, arguments: [s.entry.pid, s.startSec, s.entry.sessionId, s.profileID, s.entry.status, s.entry.name,
-                                         s.tty, s.entry.cwd.map(normalizeCwd), s.entry.version, tab?.id, tab?.window, tab?.tab,
+                                         s.shownTTY, s.entry.cwd.map(normalizeCwd), s.entry.version, tab?.id, tab?.window, tab?.tab,
                                          s.memory, s.childrenMemory, s.cpuMs, now,
                                          s.entry.status == "waiting" ? (s.entry.waitingFor ?? "input needed") : nil,
                                          s.entry.statusUpdatedAt])
@@ -439,7 +447,7 @@ public final class LiveService: @unchecked Sendable {
         if now - perf.lastAt >= PerfSampler.interval {
             let forks = Set((try? db.read { try String.fetchAll($0, sql: "SELECT fork_id FROM ask_forks") }) ?? [])
             // No event: the Performance view rereads its measurements on its own, without reloading the whole app.
-            perf.sample(live + orphans, skip: forks, db: db, now: now)
+            perf.sample(live + orphans + folded.hidden, skip: forks, db: db, now: now)
         }
         if sig != lastSignature || !woke.isEmpty {
             lastSignature = sig

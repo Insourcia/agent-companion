@@ -1640,11 +1640,11 @@ struct DaemonSettings: View {
     }
 }
 
-/// The other sleep: the Mac's. The daemon keeps it from idle-sleeping while a session works (`AwakeKeeper`).
+/// The other sleep: the Mac's. The daemon can keep it from idle-sleeping while a session works (`AwakeKeeper`).
 struct KeepAwakeSection: View {
     @EnvironmentObject var model: AppModel
     @Environment(\.theme) private var theme
-    @State private var enabled = true
+    @State private var enabled = false
     @State private var held = false
     @State private var working = 0
 
@@ -1667,7 +1667,7 @@ struct KeepAwakeSection: View {
                 }
             }
         } header: {
-            SectionHeading("This Mac", "Idle sleep only: closing the lid or choosing Sleep still puts the Mac to sleep, and the display still turns off. Released 2 minutes after the last session stops working.")
+            SectionHeading("This Mac", "Claude Code already keeps the Mac awake during its turns, so this is rarely needed. Idle sleep only: closing the lid or choosing Sleep still puts the Mac to sleep, and the display still turns off. Released 2 minutes after the last session stops working.")
         }
         .onAppear { refresh() }
     }
@@ -1675,7 +1675,7 @@ struct KeepAwakeSection: View {
     private func refresh() {
         Task {
             guard let r = try? await model.client.call("awake.status") else { return }
-            enabled = r["enabled"]?.boolValue ?? true
+            enabled = r["enabled"]?.boolValue ?? false
             held = r["held"]?.boolValue ?? false
             working = Int(r["working"]?.intValue ?? 0)
         }

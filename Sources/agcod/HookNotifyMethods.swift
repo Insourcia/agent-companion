@@ -11,7 +11,7 @@ extension Services {
         let enabled = { (c: HookNotice.Category) in d.setting(c.settingKey, as: Bool.self) ?? c.defaultOn }
         // Category regardless of the foreground: the script reading it only runs if it is enabled.
         guard HookNotice.decide(outcome, enabled: enabled, tabFrontmost: false) != nil else { return }
-        let tty = Services.live?.live(sessionID: e.sessionID)?.tty
+        let tty = Services.live?.live(sessionID: e.sessionID)?.shownTTY
         let front = tty == nil ? nil : Services.live?.frontTTY()
         let frontmost = tty != nil && tty == front
         if frontmost, case .turnEnded = outcome {

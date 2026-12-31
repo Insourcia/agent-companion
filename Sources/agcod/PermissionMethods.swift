@@ -107,7 +107,7 @@ extension Services {
     /// question waiting" setting, and nothing while the session's tab is in front (its dialog is right there).
     static func notifyPermission(_ d: Daemon, _ a: PermissionAsk) {
         guard d.setting(HookNotice.Category.permission.settingKey, as: Bool.self) ?? HookNotice.Category.permission.defaultOn else { return }
-        let tty = Services.live?.live(sessionID: a.sessionID)?.tty
+        let tty = Services.live?.live(sessionID: a.sessionID)?.shownTTY
         if tty != nil, tty == Services.live?.frontTTY() { return }
         guard d.server.hasSubscribers else { return }
         let name = (try? d.db.read { try Queries.summary($0, id: a.sessionID)?.title }) ?? nil
