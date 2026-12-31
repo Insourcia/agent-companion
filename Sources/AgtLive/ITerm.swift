@@ -8,7 +8,7 @@ import Foundation
 public enum TerminalKind: String, Codable, Sendable, CaseIterable {
     case iterm, terminal
 
-    public var bundleID: String { self == .iterm ? "com.googlecode.iterm2" : "com.apple.Terminal" }
+    public var bundleID: String { self == .iterm ? TerminalApps.iterm : TerminalApps.terminal }
     public var name: String { self == .iterm ? "iTerm2" : "Terminal" }
     public var isInstalled: Bool { NSWorkspace.shared.urlForApplication(withBundleIdentifier: bundleID) != nil }
 
@@ -370,6 +370,82 @@ public enum Scripts {
           return "absent"
         end tell
         """
+    }
+
+    /// Returns "changed" unless `text` ends the last line of the screen held in the variable `c`. The lines below the
+    /// prompt come back from iTerm as a single space, not empty.
+    public static func checkTyped(_ text: String) -> String {
+        """
+        set ls to paragraphs of c
+        set lastLine to ""
+        ignoring white space
+          repeat with i from (count of ls) to 1 by -1
+            if (item i of ls) is not "" then
+              set lastLine to item i of ls
+              exit repeat
+            end if
+          end repeat
+        end ignoring
+        -- Two spaces: the end of the line, or a right-hand prompt after the command.
+        if (lastLine & "  ") does not contain \(q(text + "  ")) then return "changed"
+        """
+    }
+
+    /// Presses Enter in the tty's tab when `text`, typed there earlier by `typeAtPrompt`, is still alone on the last line:
+    /// "ok", otherwise "changed" (the tab was used since), "pas a l'invite" or "absent". Nothing comes to the front.
+    public static func submitTyped(tty: String, text: String) -> String {
+        """
+        tell application "iTerm2"
+          repeat with w in windows
+            repeat with t in tabs of w
+              repeat with s in sessions of t
+                if tty of s is \(q(tty)) then
+                  if not (is at shell prompt of s) then return "pas a l'invite"
+                  -- Copied first: iTerm refuses `paragraphs of (contents of s)` (-1700).
+                  set c to contents of s
+                  \(checkTyped(text))
+                  tell s to write text ""
+                  return "ok"
+                end if
+              end repeat
+            end repeat
+          end repeat
+          return "absent"
+        end tell
+        """
+    }
+
+    /// Runs `body` on the iTerm session `s` whose tty is `tty`, without bringing it to the front.
+    private static func inTab(tty: String, _ body: String) -> String {
+        """
+        tell application "iTerm2"
+          repeat with w in windows
+            repeat with t in tabs of w
+              repeat with s in sessions of t
+                if tty of s is \(q(tty)) then
+                  \(body)
+                end if
+              end repeat
+            end repeat
+          end repeat
+          return "absent"
+        end tell
+        """
+    }
+
+    /// Visible text of the tty's tab, or "absent".
+    public static func screen(tty: String) -> String { inTab(tty: tty, "return contents of s") }
+
+    /// Types `keys` in the tty's tab, whatever runs there, without adding a Return. Control characters go by code.
+    public static func type(tty: String, keys: String) -> String {
+        var parts: [String] = [], plain = ""
+        for u in keys.unicodeScalars {
+            if u.value >= 32 && u.value != 127 { plain.unicodeScalars.append(u); continue }
+            if !plain.isEmpty { parts.append(q(plain)); plain = "" }
+            parts.append("(character id \(u.value))")
+        }
+        if !plain.isEmpty { parts.append(q(plain)) }
+        return inTab(tty: tty, "tell s to write text (\(parts.joined(separator: " & "))) newline no\n          return \"ok\"")
     }
 
     /// Opens a tab (in the current window, or a new window) and runs or types a command in it.

@@ -259,6 +259,7 @@ enum SceneSnapshots {
                     : sub[0] == "salle-collegues" ? NSSize(width: 560, height: 640) : sub[0] == "preter" ? NSSize(width: 560, height: 560)
                     : sub[0] == "salles-invitations" ? NSSize(width: 760, height: 300) : sub[0] == "salle-accepter" ? NSSize(width: 520, height: 420)
                     : sub[0] == "demander" ? NSSize(width: 600, height: 620)
+                    : sub[0] == "effort" || sub[0] == "deplacer" ? NSSize(width: 600, height: 640)
                     : sub[0] == "recherche-modele" ? NSSize(width: 980, height: 900)
                     : sub[0] == "envoyer" ? NSSize(width: 600, height: 760) : sub[0] == "recevoir" ? NSSize(width: 560, height: 560)
                     : sub[0] == "barre" ? NSSize(width: 360, height: 220)
@@ -289,6 +290,12 @@ enum SceneSnapshots {
                     currentUUID: "b", currentEmail: "perso@exemple.fr", otherUUID: "a", otherEmail: "pro@entreprise.fr", otherLastSeen: 0)))
                 case "assistant": root = AnyView(OnboardingSheet(step: OnboardingSheet.Step(rawValue: Int(sub.count > 1 ? sub[1] : "0") ?? 0) ?? .welcome))
                 case "quotas": root = AnyView(PaneBackground { QuotasView() })
+                // `vue:effort` and `vue:deplacer`: the window that moves the sessions of the first profile or changes their effort.
+                case "effort", "deplacer":
+                    root = AnyView(PaneBackground { VStack {
+                        if let c = model.quotaCards.first { ProfileSwitchSheet(from: c, mode: sub[0] == "effort" ? .effort : .move) }
+                        Spacer(minLength: 0)
+                    } })
                 case "performance": root = AnyView(PaneBackground { PerformanceView() })
                 // "This week" card alone, and the image it shares (also written as the exported PNG).
                 case "recap": root = AnyView(PaneBackground { VStack { WeeklyRecapCard(); Spacer(minLength: 0) }.padding(18) })

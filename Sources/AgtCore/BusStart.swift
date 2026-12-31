@@ -71,8 +71,9 @@ public enum BusStart {
     }
 
     /// Command typed into the new tab. "--": a prompt may start with a dash.
-    public static func launchCommand(cwd: String, configDir: String, session: String, promptFile: String) -> String {
-        "cd \(shellQuoted(cwd)) && \(ProfileLaunch.prefix(configDir: configDir)) --session-id \(session) -- \"$(cat \(shellQuoted(promptFile)))\""
+    public static func launchCommand(cwd: String, configDir: String, session: String, promptFile: String,
+                                     model: String? = nil, effort: String? = nil) -> String {
+        "cd \(shellQuoted(cwd)) && \(ProfileLaunch.prefix(configDir: configDir)) --session-id \(session)\(CurrentSetup.suffix(model: model, effort: effort)) -- \"$(cat \(shellQuoted(promptFile)))\""
     }
 }
 

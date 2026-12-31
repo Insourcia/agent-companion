@@ -18,6 +18,7 @@ From its context menu or its detail:
   running, `claude remote-control`), the session is stopped and resumed in a new tab, at the end of its turn if it is
   working; a notification says when it is done. “Resume in a new tab” resumes a stopped one;
   “Copy resume command” copies the command instead. The terminal used is set in Settings › “Terminal”.
+- An opencode session open in a terminal is listed as live, and “Go to tab” reaches it. It has no “Sleep”: close it in its tab.
 - “Sleep” and “Wake” (below). “Pin”: never put this session to sleep automatically; “Unpin” undoes it.
 - “Ask this session…”: asks it a question without waking it up or disturbing it.
 - “Send to a colleague…”: sends the session to a member of a team on a server, who can resume it on their Mac.
@@ -44,9 +45,25 @@ Settings › “Hibernation” › “Automatic sleep”:
 - “When to put to sleep”: “Based on memory”, or “After a fixed delay” without activity.
 - “Tighten the rules when memory runs low”.
 
-Never put to sleep automatically: pinned or busy sessions, and those with a running command or a scheduled wakeup.
+Never put to sleep automatically: pinned or busy sessions, those with a running command, and those with a scheduled
+wake-up that sleep would cancel (a recurring `CronCreate`, a `/loop`) or that is less than an hour away.
 `agco hibernate` shows what a pass would do now; `agco hibernate --run` runs it. `agco recap` sums up the week:
 sessions put to sleep, memory freed.
+
+### Scheduled wake-ups
+
+A session with a one-time wake-up (`CronCreate`, `recurring: false`) can sleep until then: Agent Companion reopens it
+two minutes before the time, in its own tab when it is still there, and Claude Code runs the wake-up. Lists and the
+session's sheet show the time; “Cancel wake-up” leaves the session asleep. `agco sleep` prints the time too.
+
+A session whose tab the user closes (⌘W) with such a wake-up to come is kept the same way and reopened in a new tab. A
+notification says so, with a button to leave it closed; Settings › Hibernation turns this off. It needs Agent Companion
+running when the tab is closed: a Mac shut down with the session open is not covered. On `/exit`, Claude Code asks what to
+do with the wake-up: `Move to background and exit` runs it in the background, `Exit and stop tasks` cancels it.
+
+If the time has passed (Mac asleep, terminal closed), the session is reopened and gets the prompt with how late it is.
+More than 6 hours late, the prompt is not run: a notification says so. A `/loop` without a fixed interval and a recurring
+`CronCreate` are not covered: keep those sessions open.
 
 ## After a restart of the Mac
 

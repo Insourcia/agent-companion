@@ -21,6 +21,8 @@ public final class Lifecycle: @unchecked Sendable {
     public var onChange: ([String]) -> Void = { _ in }
     /// User notification (title, text, session): relayed to the app, otherwise shown through AppleScript.
     public var onNotify: (String, String, String?) -> Void = { _, _, _ in }
+    /// Brings the copy of a session in a profile up to date (`Transfer.bring`), before `conform` resumes it there.
+    public var bringCopy: ((String, String) throws -> Void)?
 
     /// Delays: SIGTERM, SIGKILL, grace period for children. An idle Claude Code exits within a second of SIGTERM;
     /// when it does not, it did not either after 30 s (9 manual sleeps out of 27 until 2026-12-11, all ended by
@@ -51,14 +53,40 @@ public final class Lifecycle: @unchecked Sendable {
         public var pinned: Bool
         /// Model asked for by a restart that is still waiting in the tab (`storedModel`).
         public var model: String?
+        /// Set by `conform` only: a session that resumes as it was takes the default of its profile.
+        public var effort: String?
         public var resumeCommand: String {
-            Lifecycle.resume(Queries.resumeCommand(sessionID: id, configDir: configDir, cwd: cwd), model: model)
+            Lifecycle.resume(Queries.resumeCommand(sessionID: id, configDir: configDir, cwd: cwd), model: model, effort: effort)
         }
     }
 
     /// Resume command that starts on `model`, when one was asked for.
-    static func resume(_ command: String, model: String?) -> String {
-        model.map { command + " --model " + shellQuoted($0) } ?? command
+    public static func resume(_ command: String, model: String?, effort: String? = nil) -> String {
+        command + CurrentSetup.suffix(model: model, effort: effort)
+    }
+
+    /// The target as the current setup wants it (`CurrentSetup`): account, model, effort. `accountChosen`: the user named
+    /// the account, only the rest follows. `asIs`: nothing follows. The account's copy is brought up to date first; when it
+    /// cannot be, the session resumes where it was rather than not at all.
+    public func conform(_ t: Target, accountChosen: Bool = false, asIs: Bool = false) -> Target {
+        guard !asIs, let plan = (try? db.read({ try ResumeSetup.plan($0, sessionID: t.id, from: t.profileID) })) ?? nil else { return t }
+        var out = t
+        if let a = plan.account, !accountChosen {
+            do {
+                guard let bringCopy else { throw AgtError.refused("no copy handler") }
+                try bringCopy(t.id, a.configDir)
+                let moved = try target(t.id, configDir: a.configDir)
+                try checkResumable(moved)
+                out = moved
+            } catch {
+                AgtLog.shared.info("resume \(t.id.prefix(8)): stays on \(t.profileLabel), its copy on \(a.label) failed: \(error)")
+                onNotify(L(format: "Session resumed on %@", t.profileLabel), L(format: "%@: it could not be copied to %@ (%@).", t.title, a.label, "\(error)"), t.id)
+            }
+        }
+        // A model asked for by a restart still waiting in the tab wins over the general choice.
+        out.model = t.model ?? plan.model
+        out.effort = plan.effort
+        return out
     }
 
     /// Model at the end of a stored resume command. Every wake-up regenerates its command: this is what it takes
@@ -111,6 +139,12 @@ public final class Lifecycle: @unchecked Sendable {
             }
             throw AgtError.refused(L(format: "session %@ has no known transcript", id))
         }
+    }
+
+    /// Transcript a running session writes to: the one of its own profile, even when it is too recent to be indexed or
+    /// has a copy in another profile.
+    public func transcript(of l: LiveSession) -> String? {
+        Self.transcriptOnDisk(l.entry.sessionId, configDir: l.configDir) ?? (try? target(l.entry.sessionId))?.transcript
     }
 
     /// `<configDir>/projects/<folder>/<id>.jsonl`, the folder being encoded by Claude Code: searched, not re-encoded.
@@ -187,18 +221,21 @@ public final class Lifecycle: @unchecked Sendable {
         public var action: String
         public var command: String?
         public var outcome: ScriptOutcome
+        /// Account the current setup resumed it on, when it was on another one.
+        public var movedTo: String?
     }
 
+    /// `asIs`: resumed with its own account, model and effort, whatever the current setup.
     /// `configDir`: profile to resume in, instead of the stored command of the asleep state or the default rule.
     /// Ignored for a running session (it is focused where it runs). `reopenLost`: a running session that no tab
     /// shows is stopped and resumed in a new tab (`reopenElsewhere`); only for a user's request ("Go to tab",
     /// `agco open`), never for the daemon's own wake-ups, which must not stop a session nobody asked about.
     public func open(_ id: String, configDir: String? = nil, ask: Bool = false, localOK: Bool = false,
-                     reopenLost: Bool = false) throws -> OpenResult {
+                     reopenLost: Bool = false, asIs: Bool = false) throws -> OpenResult {
         // Fast path: the session's iTerm2 tab is in the last tab read and iTerm2's API is connected. One message,
         // no `osascript`, no scan of every tab and no rescan of the processes first. Anything else (tab opened since
         // the last read, session unknown to iTerm2, API off) takes the AppleScript path below.
-        if let activate = activateITermSession, let tty = live.live(sessionID: id)?.tty,
+        if let activate = activateITermSession, let tty = live.live(sessionID: id)?.tty ?? live.openCode(sessionID: id)?.process.tty,
            let tab = live.tabs().first(where: { $0.tty == tty && $0.kind == .iterm }), activate(tab.id) {
             return OpenResult(action: "focus", command: nil,
                               outcome: ScriptOutcome(ran: true, output: "ok", handoff: nil, bundleID: TerminalKind.iterm.bundleID))
@@ -218,7 +255,15 @@ public final class Lifecycle: @unchecked Sendable {
             }
             return try reopenElsewhere(l, ask: ask, localOK: localOK)
         }
-        return try resumeInNewTab(id, configDir: configDir, ask: ask, localOK: localOK)
+        if let p = live.openCode(sessionID: id)?.process {
+            for k in kindHosting(tty: p.tty) {
+                let o = try perform(k.focus(tty: p.tty), on: k, ask: ask, localOK: localOK)
+                if !o.ran || o.output != "absent" { return OpenResult(action: "focus", command: nil, outcome: o) }
+            }
+            // A second opencode on the same session would write over the first one.
+            throw AgtError.refused(L(format: "live session (pid %@) that no terminal tab shows", "\(p.pid)"))
+        }
+        return try resumeInNewTab(id, configDir: configDir, ask: ask, localOK: localOK, asIs: asIs)
     }
 
     /// Statuses where a session can be stopped without cutting a turn short: at its prompt, waiting for an answer
@@ -251,6 +296,8 @@ public final class Lifecycle: @unchecked Sendable {
     /// Stops the session (its resume command recorded as for a sleep), then resumes it in a new tab.
     func haltThenResume(_ l: LiveSession, ask: Bool, localOK: Bool) throws -> OpenResult {
         let id = l.entry.sessionId
+        let first = relocating.begin(id)
+        defer { if first { relocating.end(id) } }
         if let g = stopping.join(id) {
             g.wait()
         } else {
@@ -322,19 +369,22 @@ public final class Lifecycle: @unchecked Sendable {
 
     /// Resumes a session that is not running in a new tab. The command is regenerated from the target profile so every
     /// launch uses the Keychain-aware launcher (`configDir`: profile forced).
-    func resumeInNewTab(_ id: String, configDir: String?, ask: Bool, localOK: Bool) throws -> OpenResult {
-        let t = try target(id, configDir: configDir)
+    func resumeInNewTab(_ id: String, configDir: String?, ask: Bool, localOK: Bool, asIs: Bool = false) throws -> OpenResult {
+        let own = try target(id, configDir: configDir)
         let asleepIn = try db.read { db in try String.fetchOne(db, sql: "SELECT cwd FROM sleep_states WHERE session_id=?", arguments: [id]) }
-        // Always regenerate the command: older sleeping commands do not know about Keychain-backed borrowed tokens.
-        let cmd = Self.resume(Queries.resumeCommand(sessionID: id, configDir: t.configDir, cwd: asleepIn ?? t.cwd), model: t.model)
-        try checkResumable(t)
+        try checkResumable(own)
         guard opening.begin(id) else {
             throw AgtError.refused(L("this session is already being opened: it is on its way to a tab"))
         }
         defer { opening.end(id) }
+        endTabless(id)
+        let t = conform(own, accountChosen: configDir != nil, asIs: asIs)
+        let movedTo = t.profileID == own.profileID ? nil : t.profileLabel
+        // Always regenerate the command: older sleeping commands do not know about Keychain-backed borrowed tokens.
+        let cmd = Self.resume(Queries.resumeCommand(sessionID: id, configDir: t.configDir, cwd: asleepIn ?? t.cwd), model: t.model, effort: t.effort)
         do {
             let o = try newTab(command: cmd, ask: ask, localOK: localOK)
-            return OpenResult(action: "nouvel_onglet", command: cmd, outcome: o)
+            return OpenResult(action: "nouvel_onglet", command: cmd, outcome: o, movedTo: movedTo)
         } catch let e as AgtError where e.isTimeout {
             // The terminal replied too late, but the tab often opens anyway (24/11: wake reported as
             // impossible, session started a minute later). Wait for it to run before concluding.
@@ -343,8 +393,20 @@ public final class Lifecycle: @unchecked Sendable {
             }
             AgtLog.shared.info("ouverture de \(id) : onglet ouvert après le délai du terminal")
             return OpenResult(action: "nouvel_onglet", command: cmd,
-                              outcome: ScriptOutcome(ran: true, output: "en_retard", handoff: nil, bundleID: preferred().bundleID))
+                              outcome: ScriptOutcome(ran: true, output: "en_retard", handoff: nil, bundleID: preferred().bundleID), movedTo: movedTo)
         }
+    }
+
+    /// Stops what still runs of a session whose tab was closed: iTerm keeps the process for Undo Close, and with a second
+    /// one on the same session both would run its scheduled wake-up. False while it works: it is left to finish.
+    @discardableResult
+    public func endTabless(_ id: String) -> Bool {
+        guard let l = live.tabless(sessionID: id), Processes.info(pid: l.entry.pid)?.startSec == l.startSec else { return true }
+        guard let e = RegistryEntry.reload(configDir: l.configDir, pid: l.entry.pid), e.sessionId == id, Self.canStopNow(e) else { return false }
+        let me = getpid()
+        let r = terminate(l, tree: Processes.descendants(of: l.entry.pid, in: Processes.all()).filter { $0.pid != me })
+        AgtLog.shared.info(String(format: "open %@: its tab was closed, process stopped in %.1f s", String(id.prefix(8)), r.exited))
+        return true
     }
 
     /// Wait for the session after a terminal that was too slow.
@@ -366,8 +428,16 @@ public final class Lifecycle: @unchecked Sendable {
         private var ids: Set<String> = []
         func begin(_ id: String) -> Bool { lock.withLock { ids.insert(id).inserted } }
         func end(_ id: String) { lock.withLock { _ = ids.remove(id) } }
+        func contains(_ id: String) -> Bool { lock.withLock { ids.contains(id) } }
     }
     let opening = Opening()
+
+    /// Being stopped, or on its way to a tab, for a request in progress. A session stopped to be resumed elsewhere counts as
+    /// asleep meanwhile: reopening it for its wake-up too would run it twice (seen on 2026-12-31).
+    public func isMoving(_ id: String) -> Bool { stopping.contains(id) || relocating.contains(id) || opening.contains(id) }
+
+    /// Sessions stopped then resumed in one go (`haltThenResume`), from the stop to their new tab.
+    let relocating = Opening()
 
     func checkResumable(_ t: Target) throws {
         var isDir: ObjCBool = false
@@ -380,33 +450,101 @@ public final class Lifecycle: @unchecked Sendable {
     }
 
     /// `wake`: `open` on the stored command, then removal of the sleeping state.
-    public func wake(_ id: String, configDir: String? = nil, ask: Bool = false, localOK: Bool = false) throws -> OpenResult {
+    public func wake(_ id: String, configDir: String? = nil, ask: Bool = false, localOK: Bool = false, asIs: Bool = false) throws -> OpenResult {
         let asleep = try db.read { db in try Bool.fetchOne(db, sql: "SELECT 1 FROM sleep_states WHERE session_id=?", arguments: [id]) } ?? false
-        let r = try open(id, configDir: configDir, ask: ask, localOK: localOK)
+        let r = try open(id, configDir: configDir, ask: ask, localOK: localOK, asIs: asIs)
         if asleep || r.action == "nouvel_onglet" { clearSleep([id]) }
         return r
     }
 
+    /// Can a tab be opened without asking for anything (terminal running, automation allowed)?
+    var canOpenTabs: Bool { driver(preferred()).permission(ask: false) == .granted }
+
+    /// Reopens a sleeping session for its scheduled wake-up. In the tab it was put to sleep in when the command typed
+    /// there is untouched: no second tab, and nothing comes to the front. Otherwise in a new tab.
+    /// Returns true when it went back to its own tab.
+    public func wakeForSchedule(_ id: String) throws -> Bool {
+        try checkResumable(try target(id))
+        let tty = try db.read { db in try String.fetchOne(db, sql: "SELECT tty FROM sleep_states WHERE session_id=?", arguments: [id]) }
+        let here = Self.wakeHereCommand(id, fallback: "")
+        if let tty, !here.isEmpty, iterm.isRunning {
+            var why: String
+            do {
+                why = try iterm.runAllowed(Scripts.submitTyped(tty: tty, text: here), ask: false)
+                if why == "ok" {
+                    // `agco wake --here` asks the daemon, which forgets the sleeping state (`wakeHere`), then becomes Claude Code.
+                    for _ in 0..<40 {
+                        if !isAsleep(id) { return true }
+                        Thread.sleep(forTimeInterval: 0.5)
+                    }
+                    why = "its tab did not resume it"
+                }
+            } catch { why = "\(error)" }
+            AgtLog.shared.info("scheduled wake-up \(id.prefix(8)): not in its own tab (\(why)), opening another one")
+        }
+        _ = try wake(id)
+        return false
+    }
+
     /// In-place resume: the caller (`agco wake --here`, typed in the sleeping session's tab) runs
     /// `claude --resume` in its own terminal. The daemon checks and forgets the sleeping state.
-    public func wakeHere(_ id: String) throws -> Target {
+    public func wakeHere(_ id: String, asIs: Bool = false) throws -> Target {
         _ = live.refreshNow()
         if let l = live.live(sessionID: id) { throw AgtError.refused(L(format: "session already live (pid %@): agco open to go to it", "\(l.entry.pid)")) }
-        let t = try target(id)
-        try checkResumable(t)
+        let own = try target(id)
+        try checkResumable(own)
+        let t = conform(own, asIs: asIs)
         clearSleep([id])
         return t
     }
 
+    /// Records as asleep a session its user has just closed while Claude Code had a one-shot wake-up left to run for it, so
+    /// that it is reopened in time. Nil when there is nothing to keep, or when it was put to sleep or reopened meanwhile.
+    /// Nothing is stopped (Undo Close still works) nor typed in its tab, which may already serve for something else.
+    public func keepWakeup(ofClosed l: LiveSession, now: Int64 = nowMs()) throws -> (title: String, at: Int64)? {
+        let id = l.entry.sessionId
+        guard let path = transcript(of: l), let at = ScheduledWakeups.next(transcript: path, now: now) else { return nil }
+        let t = try target(id, configDir: l.configDir)
+        let cwd = l.entry.cwd ?? t.cwd
+        let resume = Queries.resumeCommand(sessionID: id, configDir: l.configDir, cwd: cwd)
+        let kept = try db.write { db -> Bool in
+            try db.execute(sql: """
+                INSERT INTO sleep_states(session_id, slept_at, resume_command, cwd, profile_id, note, reason, freed_bytes, tty, name)
+                VALUES(?,?,?,?,?,NULL,?,NULL,NULL,?) ON CONFLICT(session_id) DO NOTHING
+                """, arguments: [id, now, resume, cwd, l.profileID, SleepReason.manual.rawValue, l.entry.name])
+            guard db.changesCount > 0 else { return false }
+            try ScheduledWake.set(db, .init(session: id, at: at, createdAt: now, closed: true))
+            return true
+        }
+        guard kept else { return nil }
+        onChange(["sleep_states"])
+        return (t.title, at)
+    }
+
+    /// When sessions were last sent back to a tab: Claude Code takes a few seconds to start, and until then they look closed.
+    private var reopenedAt: [String: Int64] = [:]
+    private let reopenedLock = NSLock()
+
+    /// Sent back to a tab less than two minutes ago?
+    public func justReopened(_ id: String, now: Int64 = nowMs()) -> Bool {
+        reopenedLock.withLock { now - (reopenedAt[id] ?? 0) < 120_000 }
+    }
+
     /// Forgets the sleeping state; a session that was asleep counts as woken up in the history.
     public func clearSleep(_ ids: [String]) {
+        let now = nowMs()
+        reopenedLock.withLock {
+            reopenedAt = reopenedAt.filter { now - $0.value < 120_000 }
+            for id in ids { reopenedAt[id] = now }
+        }
         let ttys = (try? db.read { db in
             try ids.compactMap { try String.fetchOne(db, sql: "SELECT tty FROM sleep_states WHERE session_id=?", arguments: [$0]) }
         }) ?? []
         _ = try? db.write { db in
             for id in ids {
                 try db.execute(sql: "DELETE FROM sleep_states WHERE session_id=?", arguments: [id])
-                if db.changesCount > 0 { try SleepHistory.record(db, sessionID: id, event: .wake) }
+                // Closed by the user and kept for a wake-up: that was no sleep to count.
+                if db.changesCount > 0, try !ScheduledWake.isClosed(db, session: id) { try SleepHistory.record(db, sessionID: id, event: .wake) }
             }
         }
         for id in ids { legacy.removeSleeping(id) }
@@ -444,6 +582,8 @@ public final class Lifecycle: @unchecked Sendable {
         public var skipped: [(String, String)] = []
         public var scheduled: [String] = []
         public var handoffs: [String] = []
+        /// Sessions that will be reopened on their own for a scheduled wake-up, and its time.
+        public var wakeAt: [String: Int64] = [:]
 
         public init() {}
     }
@@ -467,6 +607,7 @@ public final class Lifecycle: @unchecked Sendable {
             }
         }
         func end(_ id: String) { lock.withLock { groups.removeValue(forKey: id) }?.leave() }
+        func contains(_ id: String) -> Bool { lock.withLock { groups[id] != nil } }
     }
     let stopping = Stopping()
 
@@ -483,6 +624,10 @@ public final class Lifecycle: @unchecked Sendable {
         var r = SleepResult()
         var toStop: [LiveSession] = []
         for id in ids {
+            if live.openCode(sessionID: id) != nil {
+                r.skipped.append((id, L("opencode session: close it in its tab")))
+                continue
+            }
             guard let l = live.live(sessionID: id) else {
                 let asleep = (try? db.read { db in try Bool.fetchOne(db, sql: "SELECT 1 FROM sleep_states WHERE session_id=?", arguments: [id]) }) ?? nil
                 r.skipped.append((id, asleep == true ? L("already asleep") : L("not live")))
@@ -529,6 +674,7 @@ public final class Lifecycle: @unchecked Sendable {
             switch o {
             case .halted(let h):
                 r.slept.append(id); r.freedBytes += h.freed
+                if let at = h.wakeAt { r.wakeAt[id] = at }
                 if let handoff = finishTab(h, localOK: localOK) { r.handoffs.append(handoff) }
             case .joined:
                 // Put to sleep by the request already in progress, which counted the memory.
@@ -612,6 +758,8 @@ public final class Lifecycle: @unchecked Sendable {
         var freed: Int64
         var tab: ITerm.Tab?
         var resume: String
+        /// Next scheduled wake-up, for which the daemon reopens the session.
+        var wakeAt: Int64?
     }
 
     /// Our own watch (`agco hook rewake`): it only waits for its Claude Code, and would notice it is gone after
@@ -650,7 +798,10 @@ public final class Lifecycle: @unchecked Sendable {
         let now = nowMs()
         // Record BEFORE the signal: the logger's SessionEnd hook reads it to set "sleeping".
         let resume = Queries.resumeCommand(sessionID: t.id, configDir: l.configDir, cwd: l.entry.cwd ?? t.cwd)
+        let wakeAt = transcript(of: l).flatMap { ScheduledWakeups.next(transcript: $0, now: now) }
         try db.write { db in
+            if let wakeAt { try ScheduledWake.set(db, .init(session: t.id, at: wakeAt, createdAt: now)) }
+            else { try ScheduledWake.remove(db, session: t.id) }
             try db.execute(sql: """
                 INSERT OR REPLACE INTO sleep_states(session_id, slept_at, resume_command, cwd, profile_id, note, reason, freed_bytes, tty, name)
                 VALUES(?,?,?,?,?,?,?,?,?,?)
@@ -664,6 +815,17 @@ public final class Lifecycle: @unchecked Sendable {
             freed_mb: Int(freed / 1_048_576), tty: l.tty,
             tab: tab.map { .init(window_slot: nil, tab: $0.tab, pane: nil, iterm_session: $0.id) }))
 
+        let (left, exited) = terminate(l, tree: tree)
+        AgtLog.shared.info(String(format: "sleep %@ : endormie (%@), %lld Mo, %d enfants (%d arrêtés par le démon), arrêt en %.1f s, %.1f s en tout",
+                                  String(t.id.prefix(8)), reason.rawValue, freed / 1_048_576, tree.count, left, exited,
+                                  Date().timeIntervalSince(started)))
+        return Halted(target: t, live: l, freed: freed, tab: tab, resume: resume, wakeAt: wakeAt)
+    }
+
+    /// Stops a session's process, then the children it left. Returns how many of those the daemon stopped itself, and how
+    /// long Claude Code took to exit.
+    func terminate(_ l: LiveSession, tree: [Processes.Info]) -> (left: Int, exited: TimeInterval) {
+        let pid = l.entry.pid, id = l.entry.sessionId
         let signalled = Date()
         if !Processes.terminate(pid, startSec: l.startSec, signal: SIGTERM, wait: stopTimeout) {
             // What is still running under it, to find out why it does not exit (program names only).
@@ -673,7 +835,7 @@ public final class Lifecycle: @unchecked Sendable {
             }
             Processes.terminate(pid, startSec: l.startSec, signal: SIGKILL, wait: killTimeout)
             if let tty = l.tty { Self.sane(tty) }
-            AgtLog.shared.info("sleep \(t.id.prefix(8)) : SIGKILL après \(Int(stopTimeout)) s (encore en cours : \(still.isEmpty ? "rien" : still.prefix(8).joined(separator: ", ")))")
+            AgtLog.shared.info("sleep \(id.prefix(8)) : SIGKILL après \(Int(stopTimeout)) s (encore en cours : \(still.isEmpty ? "rien" : still.prefix(8).joined(separator: ", ")))")
         }
         let exited = Date().timeIntervalSince(signalled)
         // Children (MCP servers, LSP, shells) usually end with Claude Code: wait for them only as long as they run.
@@ -688,10 +850,7 @@ public final class Lifecycle: @unchecked Sendable {
             Self.waitGone(left, timeout: 2)
             for c in left where alive(c) { kill(c.pid, SIGKILL) }
         }
-        AgtLog.shared.info(String(format: "sleep %@ : endormie (%@), %lld Mo, %d enfants (%d arrêtés par le démon), arrêt en %.1f s, %.1f s en tout",
-                                  String(t.id.prefix(8)), reason.rawValue, freed / 1_048_576, tree.count, left.count, exited,
-                                  Date().timeIntervalSince(started)))
-        return Halted(target: t, live: l, freed: freed, tab: tab, resume: resume)
+        return (left.count, exited)
     }
 
     /// Tab of a session just stopped: title and message, then the resume command typed without Enter if the tab is
@@ -703,12 +862,12 @@ public final class Lifecycle: @unchecked Sendable {
             // Short command: `agco wake <id> --here` resumes in this tab; `resume` stays in the database (sleep_states).
             let here = Self.wakeHereCommand(t.id, fallback: resume)
             if (tab?.kind ?? .iterm) == .iterm && iterm.isRunning {
-                Self.announce(tty: tty, title: t.title)
+                Self.announce(tty: tty, title: t.title, wakeAt: h.wakeAt)
                 let script = Scripts.typeAtPrompt(tty: tty, text: here)
                 if let o = try? perform(script, ask: false, localOK: localOK), !o.ran { handoff = o.handoff }
             } else {
                 // Terminal cannot type at the prompt without accessibility: the command is displayed.
-                Self.announce(tty: tty, title: t.title, command: here)
+                Self.announce(tty: tty, title: t.title, command: here, wakeAt: h.wakeAt)
             }
         }
         return handoff
@@ -735,13 +894,14 @@ public final class Lifecycle: @unchecked Sendable {
     }
 
     /// Writes directly to the terminal: tab title (OSC 1) and an explanation line.
-    static func announce(tty: String, title: String, command: String? = nil) {
+    static func announce(tty: String, title: String, command: String? = nil, wakeAt: Int64? = nil) {
         let fd = Darwin.open(tty, O_WRONLY | O_NOCTTY | O_NONBLOCK)
         guard fd >= 0 else { return }
         defer { close(fd) }
         let clean = title.replacingOccurrences(of: "\u{7}", with: "").replacingOccurrences(of: "\u{1b}", with: "")
         let hint = command.map { L(format: "To resume it here: %@", $0) } ?? L("Press Enter to resume it here.")
-        let s = "\u{1b}]1;💤 \(clean)\u{7}\r\n💤 \(L(format: "Session asleep: %@", clean))\r\n   \(hint)\r\n"
+        let wake = wakeAt.map { "   ⏰ " + L(format: "Agent Companion reopens it for its wake-up scheduled at %@.", ScheduledWake.time($0)) + "\r\n" } ?? ""
+        let s = "\u{1b}]1;💤 \(clean)\u{7}\r\n💤 \(L(format: "Session asleep: %@", clean))\r\n\(wake)   \(hint)\r\n"
             + programStatus(idle: L("Put to sleep by Agent Companion") + " · " + (command ?? "agco wake"))
         _ = s.withCString { write(fd, $0, strlen($0)) }
     }

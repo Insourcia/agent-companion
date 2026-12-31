@@ -191,18 +191,31 @@ struct LimitBanner: View {
             .padding(.leading, 26)
             Text(nearDetail(n, working: working)).font(Typo.secondary).foregroundStyle(theme.muted).monospacedDigit()
                 .fixedSize(horizontal: false, vertical: true).padding(.leading, 26)
-            if let m = n.moveTo {
-                HStack(spacing: 10) {
-                    Button { relocate(m.configDir) } label: {
-                        Label(L(format: "Move to %@", m.label), systemImage: "arrow.left.arrow.right")
+            let card = model.quotaCards.first { $0.label == n.profile }
+            if n.moveTo != nil || card != nil {
+                FlowLayout(spacing: 10, lineSpacing: 6) {
+                    if let m = n.moveTo {
+                        Button { relocate(m.configDir) } label: {
+                            Label(L(format: "Move to %@", m.label), systemImage: "arrow.left.arrow.right")
+                        }
+                        .themedButton(primary: !working)
+                        .fixedSize()
+                        .disabled(busy || working || !model.daemonConnected)
+                        .help(L(format: "%@ has %lld%% left. The session is put to sleep, copied to that account, then resumed in a new tab.", m.label, Int64(m.headroom)))
                     }
-                    .themedButton(primary: !working)
-                    .fixedSize()
-                    .disabled(busy || working || !model.daemonConnected)
-                    .help(L(format: "%@ has %lld%% left. The session is put to sleep, copied to that account, then resumed in a new tab.", m.label, Int64(m.headroom)))
-                    Text(working ? L("Possible once its turn ends") : L(format: "%lld%% left there", Int64(m.headroom)))
-                        .font(Typo.secondary).foregroundStyle(theme.muted).monospacedDigit()
-                    Spacer(minLength: 0)
+                    // Possible in the middle of a turn, unlike the move, and for every session of the account.
+                    if let card {
+                        Button { model.switchRequest = .init(card: card, mode: .effort) } label: {
+                            Label("Lower the effort…", systemImage: "slider.horizontal.3")
+                        }
+                        .themedButton(primary: working || n.moveTo == nil)
+                        .fixedSize()
+                        .help("Change the effort of the open sessions of this profile, to spare its quota.")
+                    }
+                    if let m = n.moveTo {
+                        Text(working ? L("Move possible once its turn ends") : L(format: "%lld%% left there", Int64(m.headroom)))
+                            .font(Typo.secondary).foregroundStyle(theme.muted).monospacedDigit()
+                    }
                 }
                 .padding(.leading, 26)
             }

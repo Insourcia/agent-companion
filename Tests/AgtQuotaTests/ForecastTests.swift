@@ -38,12 +38,49 @@ import Testing
         #expect(v?.headline.hasPrefix("The session runs out around") == true)
         #expect(v?.detail.hasPrefix("Slow down to 10%/h") == true, "10 % restants pour 1 h")
 
-        let calm = QuotaVerdicts.verdict(session: nil, weekly: week(used: 10, elapsed: 0.5), now: now)
+        let quiet = week(used: 10, elapsed: 0.5)
+        let calm = QuotaVerdicts.verdict(session: nil, weekly: quiet, now: quiet.observedAt)
         #expect(calm == QuotaVerdict(level: .ok, headline: "On track.", detail: "At this pace, the limit lasts until it resets."))
 
         let empty = QuotaVerdicts.verdict(session: nil, weekly: week(used: 100, elapsed: 0.9), now: now)
         #expect(empty?.headline == "Weekly limit reached.")
         #expect(QuotaVerdicts.verdict(session: nil, weekly: nil, now: now) == nil)
+    }
+
+    /// A colleague's card said "On track" from a reading 34 h old, with 59.5% left, while 9.8% was left.
+    @Test func anOldReadingGetsItsDateAndTheReasonInsteadOfAVerdict() {
+        let f = week(used: 40, elapsed: 0.5)
+        let verdict = { (f: QuotaForecast, after: TimeInterval, reason: String?) in
+            QuotaVerdicts.verdict(session: nil, weekly: f, now: f.observedAt.addingTimeInterval(after), reason: reason)
+        }
+        #expect(verdict(f, 3_600, "token expired")?.level == .ok, "one hour old: still a verdict, without the reason")
+        #expect(verdict(f, 3_600, "token expired")?.detail.contains("oken expired") == false)
+
+        let old = verdict(f, 34 * 3_600, "token expired")
+        let read = QuotaText.readDate(f.observedAt, now: f.observedAt.addingTimeInterval(34 * 3_600))
+        #expect(old == QuotaVerdict(level: .old, headline: "Old reading.",
+                                    detail: "Last read \(read), the quota may have been used since. Token expired."))
+        #expect(verdict(f, 34 * 3_600, nil)?.detail == "Last read \(read), the quota may have been used since.")
+        #expect(verdict(week(used: 80, elapsed: 0.5), 7_200, nil)?.level == .old, "nor a run-out projected from an old reading")
+        #expect(verdict(f, 4 * 86_400, nil)?.detail.hasSuffix("before the reset.") == true)
+    }
+
+    @Test func aLimitUsedUpStaysSoOnAnOldReadingUntilItsReset() {
+        let f = week(used: 100, elapsed: 0.5)
+        let at = { (s: TimeInterval) in QuotaVerdicts.verdict(session: nil, weekly: f, now: f.observedAt.addingTimeInterval(s)) }
+        #expect(at(34 * 3_600)?.headline == "Weekly limit reached.")
+        #expect(at(4 * 86_400)?.level == .old, "after the reset, the old reading says nothing more")
+
+        // The session was on course to run out: that no longer counts, the week used up does.
+        let now = f.observedAt.addingTimeInterval(7_200)
+        let session = QuotaForecast(window: "five_hour", used: 80, observedAt: f.observedAt, reset: now.addingTimeInterval(3_600))
+        #expect(QuotaVerdicts.verdict(session: session, weekly: f, now: now)?.headline == "Weekly limit reached.")
+    }
+
+    @Test func aReadingFromAnotherDayShowsItsDay() {
+        let d = Date(timeIntervalSince1970: 1_800_000_000)
+        #expect(QuotaText.readDate(d, now: d.addingTimeInterval(60)) == QuotaText.format(d, "HH:mm"))
+        #expect(QuotaText.readDate(d, now: d.addingTimeInterval(2 * 86_400)) == QuotaText.format(d, "EEE d HH:mm"))
     }
 
     @Test func curveKeepsTheCurrentCycleAnchoredAtTheWindowStart() {

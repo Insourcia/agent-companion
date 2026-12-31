@@ -12,13 +12,18 @@ nonisolated(unsafe) var signalSources: [DispatchSourceSignal] = []
 enum Services {
     nonisolated(unsafe) static var ingest: IngestService!
 
+    /// A fixed set of profiles (`AGT_PROFILES`, tests and benchmark) leaves opencode out, as does `AGT_OPENCODE=0`.
+    /// `AGT_OPENCODE=1` keeps it with a fixed set.
+    static var readsOpenCode: Bool {
+        let env = ProcessInfo.processInfo.environment
+        return env["AGT_OPENCODE"].map { $0 != "0" } ?? (env["AGT_PROFILES"] == nil)
+    }
+
     static func start(_ d: Daemon) {
         let source = ClaudeCodeSource()
         let ingester = Ingester(db: d.db, source: source, paths: d.paths)
         ingester.onChange = { d.server.notifyChanged($0) }
-        // A fixed set of profiles (`AGT_PROFILES`, tests and benchmark) leaves opencode out, as does `AGT_OPENCODE=0`.
-        let env = ProcessInfo.processInfo.environment
-        let openCode = env["AGT_PROFILES"] == nil && env["AGT_OPENCODE"] != "0" ? OpenCodeIngester(ingester: ingester) : nil
+        let openCode = readsOpenCode ? OpenCodeIngester(ingester: ingester) : nil
         let svc = IngestService(ingester: ingester, openCode: openCode)
         ingest = svc
         d.ingestStatus = { svc.currentStatus() }

@@ -98,15 +98,18 @@ struct TeamQuotasCard: View {
                 Text("No reading on their Mac yet.").font(Typo.secondary).foregroundStyle(theme.muted)
             }
             ForEach(p.accounts) { a in
+                // Their Mac may keep sending a reading it can no longer renew: its date says so, and the pace is dropped.
+                let old = Int64(now.timeIntervalSince1970 * 1000) - a.read_at > Self.staleMs
                 VStack(alignment: .leading, spacing: 6) {
-                    Text([a.label, a.plan.map { "Claude \($0)" }].compactMap { $0 }.joined(separator: " · "))
+                    Text([a.label, a.plan.map { "Claude \($0)" },
+                          old ? L(format: "read %@", QuotaText.readDate(Date(ms: a.read_at), now: now)) : nil].compactMap { $0 }.joined(separator: " · "))
                         .font(Typo.secondary).foregroundStyle(theme.muted)
                     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 28, alignment: .top), count: min(2, max(1, a.windows.count))),
                               alignment: .leading, spacing: 8) {
                         ForEach(a.windows, id: \.window) { w in
                             HStack(spacing: 10) {
                                 MeterRow(title: QuotaCardData.windowLabel(w.window), used: Double(w.used), tint: theme.accent)
-                                if let d = Self.pace(w, readAt: a.read_at) { PaceBadge(delta: d) }
+                                if !old, let d = Self.pace(w, readAt: a.read_at) { PaceBadge(delta: d) }
                             }
                         }
                     }

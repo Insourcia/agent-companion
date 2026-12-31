@@ -455,6 +455,24 @@ struct AgentHooksTests {
         #expect(RoomInbox.context([resume])?.ids == [1])
     }
 
+    /// A missed wake-up is work the session gave itself: alone, without the safeguard, and only at rest. A turn typed by
+    /// the user reports it and leaves the choice to them.
+    @Test func aMissedWakeupIsHandedOverAloneAndOnlyAtRest() throws {
+        var missed = pending(1, RoomInbox.wakeupSource, "Agent Companion", "Scheduled for 12:47 (9 min late):\ncheck the pipeline")
+        missed.source = RoomInbox.wakeupSource
+        var ask = pending(2, "espace-acme #ab12", "bob", "Can you rerun it?")
+        ask.source = "bus"
+        let (text, ids) = try #require(RoomInbox.wakeContext([ask, missed]))
+        #expect(ids == [1])
+        #expect(text.hasPrefix("⏰ ") && text.contains("SCHEDULED WAKE-UP") && text.contains("check the pipeline") && !text.contains("CHANGE NOTHING"))
+        #expect(RoomInbox.wakeContext([missed], working: true) == nil && RoomInbox.wakeContext([missed], atRest: false) == nil)
+        #expect(RoomInbox.wakeContext([missed, ask], working: true)?.ids == [2])
+        let typed = try #require(RoomInbox.context([missed, ask]))
+        #expect(typed.ids == [1, 2] && typed.text.hasPrefix(RoomInbox.wakeupNote))
+        #expect(typed.text.contains("check the pipeline") && typed.text.contains("Can you rerun it?"))
+        #expect(RoomInbox.context([missed])?.ids == [1])
+    }
+
     @Test func roomInboxIsDeliveredOnce() throws {
         let q = try DatabaseQueue()
         try AgtSchema.migrator.migrate(q)

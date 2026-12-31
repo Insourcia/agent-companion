@@ -34,6 +34,18 @@ struct QuotaCardData: Identifiable, Hashable {
     var weekUsed24h: Double = 0
     /// Deadline of the free limit reset the user noted for this profile (`LimitResetReminder`).
     var limitResetExpiresAt: Int64? = nil
+    /// Opening of the 5-hour window as soon as it is free (`WindowOpener`); nil for an account without that window.
+    var openWindow: OpenWindow? = nil
+
+    struct OpenWindow: Hashable {
+        var enabled: Bool; var counter: String?; var error: String?
+        init?(_ o: JSONValue?) {
+            guard let o else { return nil }
+            enabled = o["enabled"]?.boolValue == true
+            counter = WindowOpener.Summary(opened: Int(o["opened"]?.intValue ?? 0), used: Int(o["used"]?.intValue ?? 0), gainedMs: o["gained_ms"]?.intValue ?? 0).text
+            error = o["error"]?.stringValue
+        }
+    }
 
     /// "compte x@y · même compte que claude-1", for the card and the tab.
     var accountLine: String? {
@@ -79,9 +91,15 @@ struct QuotaCardData: Identifiable, Hashable {
     /// Colour of the percentage next to a profile: the card's verdict, so the badge never says red while the
     /// card says "On track". Grey when the last reading is over an hour old.
     func tone(_ theme: Theme, now: Date = Date()) -> Color {
-        if readAt.map({ nowMs() - $0 > 3_600_000 }) ?? true { return theme.muted }
-        let v = QuotaVerdicts.verdict(session: session(now: now), weekly: forecast("seven_day"), now: now)
-        return v.map { theme.tone($0.level) } ?? theme.ok
+        if let v = verdict(now: now) { return theme.tone(v.level) }
+        return isOld(now: now) ? theme.muted : theme.ok
+    }
+
+    /// Last reading over an hour old, or none.
+    func isOld(now: Date) -> Bool { readAt.map { now.timeIntervalSince(Date(ms: $0)) > QuotaForecast.oldAfter } ?? true }
+
+    func verdict(now: Date) -> QuotaVerdict? {
+        QuotaVerdicts.verdict(session: session(now: now), weekly: forecast("seven_day"), now: now, reason: error)
     }
 }
 
@@ -96,6 +114,7 @@ extension AppModel {
     }
 
     func refreshQuotas(force: Bool = false, profile: Int64? = nil) {
+        refreshSetup()
         Task {
             var params: [String: JSONValue] = [:]
             if let profile { params["profile"] = .int(profile) }
@@ -115,7 +134,8 @@ extension AppModel {
                               accountEmail: p["account_email"]?.stringValue,
                               sameAccountAs: (p["same_account_as"]?.arrayValue ?? []).compactMap(\.stringValue),
                               sharedFrom: p["shared_from"]?.stringValue, weekUsed24h: p["week_used_24h"]?.doubleValue ?? 0,
-                              limitResetExpiresAt: p["limit_reset_expires_at"]?.intValue)
+                              limitResetExpiresAt: p["limit_reset_expires_at"]?.intValue,
+                              openWindow: .init(p["open_window"]))
             }
         }
     }
@@ -148,6 +168,7 @@ struct QuotasView: View {
                     }
                     .padding(.top, 40)
                 }
+                if !model.quotaCards.isEmpty { CurrentSetupView() }
                 if model.quotaCards.count > 1 {
                     ProfileTabs(cards: model.quotaCards, readings: readings, selected: selected?.profileID) { selectedRaw = Int($0) }
                 }
@@ -157,7 +178,8 @@ struct QuotasView: View {
                         let history = readings[card.profileID] ?? [:]
                         VStack(alignment: .leading, spacing: 16) {
                             ProfileQuotaCard(card: card, readings: history, now: now, refreshing: refreshing, refresh: { refresh(card.profileID) },
-                                             onSwitch: model.quotaCards.contains { ProfileSwitchSheet.isTarget($0, for: card) } ? { model.switchFrom = card } : nil)
+                                             onSwitch: model.quotaCards.contains { ProfileSwitchSheet.isTarget($0, for: card) } ? { model.switchRequest = .init(card: card, mode: .move) } : nil,
+                                             onEffort: { model.switchRequest = .init(card: card, mode: .effort) })
                             let advice = adviceFor(card, now: now)
                             if !advice.isEmpty { AdviceCard(advice: advice) }
                         }
@@ -362,6 +384,34 @@ struct LimitResetRow: View {
     }
 }
 
+/// "Open the 5-hour window as soon as it is free", with what it has brought so far.
+struct OpenWindowRow: View {
+    @Environment(\.theme) private var theme
+    @EnvironmentObject var model: AppModel
+    let card: QuotaCardData
+    let state: QuotaCardData.OpenWindow
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Toggle(isOn: Binding(get: { state.enabled }, set: save)) {
+                Text("Open the 5-hour window as soon as it is free").font(Typo.secondary).foregroundStyle(theme.text)
+            }
+            .toggleStyle(.switch).controlSize(.mini)
+            .help("After each reset, sends one word to Haiku if you have sent nothing, day and night while the Mac is awake. It uses a little of the quota and leaves no session. Nothing is sent once 95% of the week is used.")
+            if state.enabled, let e = state.error {
+                Text("Last attempt failed: \(e)").foregroundStyle(theme.warn).font(.system(size: 11)).lineLimit(1).help(e)
+            } else if let c = state.counter {
+                Text(c).foregroundStyle(theme.muted).font(.system(size: 11)).monospacedDigit()
+                    .help("Gained: the time between the opening and your first message in that window, over the last 60 days.")
+            }
+        }
+    }
+
+    private func save(_ on: Bool) {
+        Task { _ = await model.act("quota.open_window", ["profile": .int(card.profileID), "enabled": .bool(on)]); model.refreshQuotas() }
+    }
+}
+
 // MARK: - Profile card (Split Deck)
 
 struct ProfileQuotaCard: View {
@@ -373,9 +423,11 @@ struct ProfileQuotaCard: View {
     let refresh: () -> Void
     /// "Move recent sessions…" in the header, when another account has room (`ProfileSwitchSheet`).
     var onSwitch: (() -> Void)? = nil
+    var onEffort: (() -> Void)? = nil
 
     var weekly: QuotaForecast? { card.forecast("seven_day") }
     var session: QuotaForecast? { card.session(now: now) }
+    var verdict: QuotaVerdict? { card.verdict(now: now) }
 
     func samples(_ f: QuotaForecast?) -> [QuotaSample] {
         guard let f else { return [] }
@@ -403,6 +455,11 @@ struct ProfileQuotaCard: View {
                     .themedButton(primary: card.advice != nil)
                     .help(card.advice ?? L("Move the sessions of this profile active recently to another account."))
                 }
+                if let onEffort {
+                    Button(action: onEffort) { Label("Effort…", systemImage: "slider.horizontal.3") }
+                        .themedButton()
+                        .help("Change the effort of the open sessions of this profile, to spare its quota.")
+                }
                 if let price = card.pricePerMonth {
                     Text("\(Format.dollars(price)) / month").font(Typo.secondary).foregroundStyle(theme.muted).monospacedDigit()
                 }
@@ -418,19 +475,20 @@ struct ProfileQuotaCard: View {
                 Text(card.sharedFrom.map { L(format: "%@ · reading taken from %@", line, $0) } ?? line)
                     .font(Typo.secondary).foregroundStyle(theme.muted).padding(.top, -10)
             }
-            if let v = QuotaVerdicts.verdict(session: session, weekly: weekly, now: now) { VerdictBanner(verdict: v) }
+            if let verdict { VerdictBanner(verdict: verdict) }
             LimitResetRow(card: card, now: now)
+            if let o = card.openWindow { OpenWindowRow(card: card, state: o) }
             if !card.windows.isEmpty {
                 HStack(alignment: .top, spacing: 14) {
                     if card.hasSessionLimit {
                         LimitPanel(title: L("5-hour session"), forecast: session, samples: samples(session), now: now, tint: theme.accent,
                                    used: card.win("five_hour")?.utilization,
-                                   resetsAt: card.win("five_hour")?.resetsAt.map { Date(ms: $0) })
+                                   resetsAt: card.win("five_hour")?.resetsAt.map { Date(ms: $0) }, cardIsOld: card.isOld(now: now))
                     }
                     // Alone (plans without a 5 h window), the week curve takes the full width: taller.
                     LimitPanel(title: L("Week"), forecast: weekly, samples: samples(weekly), earlier: earlier(weekly), now: now, tint: theme.accent,
                                used: card.win("seven_day")?.utilization, resetsAt: card.win("seven_day")?.resetsAt.map { Date(ms: $0) },
-                               chartHeight: card.hasSessionLimit ? 150 : 240)
+                               chartHeight: card.hasSessionLimit ? 150 : 240, cardIsOld: card.isOld(now: now))
                 }
             }
             if !card.scoped.isEmpty {
@@ -452,7 +510,7 @@ struct ProfileQuotaCard: View {
             } else if card.windows.isEmpty {
                 Text(card.error.map { "No reading: \($0)" } ?? "No reading yet. The daemon reads every 5 minutes.")
                     .font(Typo.secondary).foregroundStyle(theme.muted)
-            } else if let e = card.error {
+            } else if let e = card.error, verdict?.level != .old {
                 Label("Last reading kept: \(e)", systemImage: "exclamationmark.triangle").font(Typo.secondary).foregroundStyle(theme.warn)
             }
         }
@@ -468,7 +526,7 @@ struct ProfileQuotaCard: View {
         let ok = fresh && card.error == nil
         return HStack(spacing: 6) {
             Circle().fill(ok ? theme.ok : theme.warn).frame(width: 7, height: 7)
-            Text(QuotaText.format(Date(ms: at), "HH:mm")).font(Typo.secondary).foregroundStyle(theme.muted).monospacedDigit()
+            Text(QuotaText.readDate(Date(ms: at), now: now)).font(Typo.secondary).foregroundStyle(theme.muted).monospacedDigit()
         }
         .help(ok ? (card.source == "statusline" ? L("Read by the statusline, at each Claude Code reply") : L("Read directly, every 5 minutes"))
                  : card.error ?? L("Last known reading, update pending."))
@@ -483,12 +541,12 @@ struct VerdictBanner: View {
     var body: some View {
         let tone = theme.tone(verdict.level)
         HStack(spacing: 10) {
-            Image(systemName: verdict.level == .ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+            Image(systemName: verdict.symbol)
                 .font(.system(size: 14)).foregroundStyle(tone).accessibilityHidden(true)
-            (Text(verdict.headline).fontWeight(.semibold).foregroundStyle(verdict.level == .ok ? theme.text : tone)
+            (Text(verdict.headline).fontWeight(.semibold).foregroundStyle(verdict.plainHeadline ? theme.text : tone)
                 + Text(" " + verdict.detail).foregroundStyle(theme.muted))
                 .font(.system(size: 13)).monospacedDigit()
-                .lineLimit(2).fixedSize(horizontal: false, vertical: true)
+                .lineLimit(verdict.level == .old ? 4 : 2).fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 14).padding(.vertical, 11)
@@ -514,14 +572,19 @@ struct LimitPanel: View {
 
     var reset: Date? { forecast?.reset ?? resetsAt }
     var hasReset: Bool { reset.map { $0 <= now } ?? false }
+    /// nil when the window closed after an old reading: another one may have opened since.
     var remaining: Double? {
+        if old, hasReset { return nil }
         if let forecast { return forecast.remaining }
         if hasReset { return 100 }
         return used.map { max(0, min(100, 100 - $0)) }
     }
     var paceDelta: Double? { forecast?.paceDelta }
-    var behind: Bool { forecast?.runsOut ?? false }
-    var atRisk: Bool { forecast?.runsOut ?? false }
+    /// The card's reading, for a window without a forecast (closed since).
+    var cardIsOld = false
+    var old: Bool { forecast?.isOld(at: now) ?? cardIsOld }
+    var behind: Bool { !old && (forecast?.runsOut ?? false) }
+    var atRisk: Bool { behind }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -540,7 +603,7 @@ struct LimitPanel: View {
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
                         Text(remaining.map(QuotaText.percent) ?? "—")
                             .font(.system(size: 40, weight: .semibold, design: .rounded)).monospacedDigit()
-                            .foregroundStyle(behind ? theme.bad : theme.text)
+                            .foregroundStyle(old ? theme.muted : behind ? theme.bad : theme.text)
                             .contentTransition(.numericText())
                         Text("left").font(.system(size: 14)).foregroundStyle(theme.muted)
                     }
@@ -549,7 +612,7 @@ struct LimitPanel: View {
                     .accessibilityLabel(remaining.map { L(format: "%@: %lld percent left", title, Int($0.rounded())) }
                                         ?? L(format: "%@: no reading", title))
                     Spacer(minLength: 8)
-                    if let forecast { LimitBadge(forecast: forecast) }
+                    if let forecast, !old { LimitBadge(forecast: forecast) }
                 }
             }
             if let forecast {
@@ -566,7 +629,8 @@ struct LimitPanel: View {
                         }
                         .frame(height: 6)
                     }
-                    Text(hasReset || resetsAt == nil ? "Window closed: the next request opens a new one." : "The curve appears at the next reading.")
+                    Text(old && hasReset ? "This window closed after the last reading."
+                         : hasReset || resetsAt == nil ? "Window closed: the next request opens a new one." : "The curve appears at the next reading.")
                         .font(.system(size: 11)).foregroundStyle(theme.muted)
                     Spacer(minLength: 0)
                 }
@@ -635,10 +699,19 @@ struct LimitBadge: View {
 }
 
 extension Theme {
-    /// Colour of a verdict: green when the limits last, orange when it is tight, red when one runs out.
+    /// Colour of a verdict: green when the limits last, orange when it is tight, red when one runs out, grey when the
+    /// reading is too old to tell.
     func tone(_ level: QuotaVerdict.Level) -> Color {
-        switch level { case .ok: ok; case .tight: warn; case .risk: bad }
+        switch level { case .ok: ok; case .tight: warn; case .risk: bad; case .old: muted }
     }
+}
+
+extension QuotaVerdict {
+    var symbol: String {
+        switch level { case .ok: "checkmark.circle.fill"; case .tight, .risk: "exclamationmark.triangle.fill"; case .old: "clock.badge.exclamationmark" }
+    }
+    /// The headline takes the text colour rather than the verdict's.
+    var plainHeadline: Bool { level == .ok || level == .old }
 }
 
 struct PaceBadge: View {

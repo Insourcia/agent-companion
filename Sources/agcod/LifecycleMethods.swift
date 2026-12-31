@@ -19,6 +19,7 @@ extension Services {
         let iterm = ITerm()
         let live = LiveService(db: d.db)
         live.excludedCwd = d.paths.llmRunsDir.normalizedPath
+        live.openCodeDir = readsOpenCode ? OpenCode.dataDir() : nil
         live.purgeExcluded()
         let terminal = ITerm(kind: .terminal)
         live.iterm = iterm
@@ -76,7 +77,10 @@ extension Services {
         registerLifecycleMethods(d)
         registerSwitchMethods(d)
         registerRestartMethods(d)
+        registerEffortMethods(d)
+        registerSetupMethods(d)
         startLeftovers(d)
+        startScheduledWakes(d)
         registerRecapMethods(d)
     }
 
@@ -177,7 +181,7 @@ extension Services {
                 return try resumeIn(d, session: id, profile: to, ask: p?["ask"]?.boolValue ?? false, localOK: p?["local_ok"]?.boolValue ?? false)
             }
             let r = try lifecycle.open(id, ask: p?["ask"]?.boolValue ?? false, localOK: p?["local_ok"]?.boolValue ?? false,
-                                     reopenLost: true)
+                                     reopenLost: true, asIs: p?["as_is"]?.boolValue ?? false)
             // "Aller à l'onglet": the finished turn is seen (hooks' "unread" state).
             if r.outcome.ran {
                 _ = try? d.db.write { db in
@@ -187,6 +191,7 @@ extension Services {
             }
             var o = outcome(r.outcome); o["action"] = .string(r.action); o["session"] = .string(id)
             if let c = r.command { o["command"] = .string(c) }
+            if let to = r.movedTo { o["moved_to"] = .string(to) }
             return .object(o)
         }
         // Rooms: discussion between open sessions, led by a moderator session (Rooms).
@@ -254,22 +259,26 @@ extension Services {
             if let to = p?["profile"]?.stringValue {
                 return try resumeIn(d, session: id, profile: to, ask: p?["ask"]?.boolValue ?? false, localOK: p?["local_ok"]?.boolValue ?? false)
             }
-            let r = try lifecycle.wake(id, ask: p?["ask"]?.boolValue ?? false, localOK: p?["local_ok"]?.boolValue ?? false)
+            let r = try lifecycle.wake(id, ask: p?["ask"]?.boolValue ?? false, localOK: p?["local_ok"]?.boolValue ?? false,
+                                       asIs: p?["as_is"]?.boolValue ?? false)
             var o = outcome(r.outcome); o["action"] = .string(r.action); o["session"] = .string(id)
             if let c = r.command { o["command"] = .string(c) }
+            if let to = r.movedTo { o["moved_to"] = .string(to) }
             return .object(o)
         }
         s.register("sessions.wake_here") { p in
             let id = try d.resolveSession(try ids(p)[0])
-            let t = try lifecycle.wakeHere(id)
+            let t = try lifecycle.wakeHere(id, asIs: p?["as_is"]?.boolValue ?? false)
             var o: [String: JSONValue] = ["session": .string(id), "config_dir": .string(t.configDir), "command": .string(t.resumeCommand)]
             if let c = t.cwd { o["cwd"] = .string(c) }
             if let m = t.model { o["model"] = .string(m) }
+            if let e = t.effort { o["effort"] = .string(e) }
             return .object(o)
         }
         s.register("sessions.resume_command") { p in
             let id = try d.resolveSession(try ids(p)[0])
-            return ["session": .string(id), "command": .string(try lifecycle.target(id).resumeCommand)]
+            let cmd = try d.db.read { try Queries.detail($0, id: id)?.resumeCommand } ?? lifecycle.target(id).resumeCommand
+            return ["session": .string(id), "command": .string(cmd)]
         }
         // Hides a session's cache countdown in the app and the toolbelt, until its next request.
         s.register("caches.dismiss") { p in
@@ -283,6 +292,7 @@ extension Services {
             let r = lifecycle.sleep(list, note: p?["note"]?.stringValue, force: p?["force"]?.boolValue ?? false,
                                     waitIdle: p?["wait_idle"]?.boolValue ?? false, localOK: p?["local_ok"]?.boolValue ?? false)
             return ["slept": .array(r.slept.map { .string($0) }), "freed_bytes": .int(r.freedBytes),
+                    "wake_at": .object(r.wakeAt.mapValues { .int($0) }),
                     "scheduled": .array(r.scheduled.map { .string($0) }),
                     "skipped": .array(r.skipped.map { ["session": .string($0.0), "reason": .string($0.1)] }),
                     "applescripts": .array(r.handoffs.map { .string($0) })]
@@ -293,7 +303,8 @@ extension Services {
             return ["sessions": .array(list.map { .string($0) }), "pinned": .bool(p?["on"]?.boolValue ?? true)]
         }
         /// `on: false` puts them back in the lists. An open session is put to sleep first; one that cannot be (busy) is
-        /// left as it is and returned in `skipped`. A wake-up planned for the end of a limit is dropped with it.
+        /// left as it is and returned in `skipped`. Its planned wake-ups (end of
+        /// a limit, scheduled by Claude Code) are dropped with it: a session put aside does not come back on its own.
         s.register("sessions.archive") { p in
             let list = try ids(p).map { try d.resolveSession($0) }
             guard p?["on"]?.boolValue ?? true else {
@@ -305,7 +316,7 @@ extension Services {
             let r = open.isEmpty ? Lifecycle.SleepResult() : lifecycle.sleep(open, note: nil, localOK: p?["local_ok"]?.boolValue ?? false)
             let left = Set(r.skipped.map(\.0))
             let done = list.filter { !left.contains($0) }
-            for id in done { cancelWake(d, session: id) }
+            for id in done { cancelWake(d, session: id); dropScheduledWake(d, session: id) }
             try lifecycle.archive(done, on: true)
             return ["archived": .array(done.map { .string($0) }), "slept": .array(r.slept.map { .string($0) }),
                     "freed_bytes": .int(r.freedBytes),

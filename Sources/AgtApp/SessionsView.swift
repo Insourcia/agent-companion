@@ -393,6 +393,8 @@ struct SessionsList: View {
                 if let n = r.children?.count, n > 0 {
                     Text("(\(n))").font(Typo.mono).cellForeground(faint: true).help(n > 1 ? "\(n) subagents" : "1 subagent")
                 }
+                // Next to the title rather than under "Last activity", where two times side by side would be confused.
+                if let at = r.session.wakeAt { ScheduledWakeLabel(at: at) }
                 if r.session.pinned { Image(systemName: "pin.fill").font(.system(size: 9)).cellForeground().accessibilityLabel("pinned") }
                 // Claude Code hooks: finished turn not yet seen.
                 if r.session.isUnread {
@@ -416,6 +418,7 @@ struct SessionsList: View {
         if let p = s.project { parts.append(L(format: "project %@", (p as NSString).lastPathComponent)) }
         parts.append(L(format: "last activity %@", Format.ago(s.lastMessageAt)))
         if let ram = s.rssBytes, ram > 0 { parts.append(L(format: "memory %@", Format.bytes(ram))) }
+        if let at = s.wakeAt { parts.append(L(format: "wakes at %@", ScheduledWake.time(at))) }
         if s.pinned { parts.append(L("pinned")) }
         if s.isUnread { parts.append(L("unread")) }
         if let c = model.sharedCheckout(s.id) { parts.append(L(format: "same checkout as %@", c.otherNames(than: s.id, in: model))) }
@@ -515,10 +518,12 @@ struct SessionMenu: View {
             if s.state.isLive { Button("Go to tab") { model.open(s) } }
             if Waiting.isBusReply(s.waitingFor ?? "") { Button("No reply needed") { model.dismissReply(s) } }
             if s.state == .asleep { Button("Wake") { model.wake([s]) } }
+            if s.wakeAt != nil { Button("Cancel wake-up") { model.cancelScheduledWake(s.id) } }
             if s.state == .stopped { Button("Resume in a new tab") { model.open(s) } }
-            if s.state.isLive { Button("Sleep") { model.sleep([s]) } }
+            if s.canSleep { Button("Sleep") { model.sleep([s]) } }
             Button(s.pinned ? "Unpin" : "Pin") { model.setPinned([s], !s.pinned) }
             if s.state.isResumable { Button("Copy resume command") { model.copyResumeCommand(s) } }
+            if model.currentSetup.resumes, !OpenCode.isSessionID(s.id) { OwnSetupToggle(session: s) }
             Button("Ask this session…") { model.askSession(s) }.disabled(s.state == .readOnly)
             autoReplyMenu(s)
             if model.teamEnabled {
@@ -538,7 +543,7 @@ struct SessionMenu: View {
             archiveMenu(l)
             Button("Delete…", role: .destructive) { model.confirmDelete = [s.id] }.disabled(s.state.isLive)
         } else if !l.isEmpty {
-            Button("Sleep (\(l.filter { $0.state.isLive }.count))") { model.sleep(l) }
+            Button("Sleep (\(l.filter(\.canSleep).count))") { model.sleep(l.filter(\.canSleep)) }
             Button("Wake (\(l.filter { $0.state == .asleep }.count))") { model.wake(l) }
             Button("Pin") { model.setPinned(l, true) }
             Button("Unpin") { model.setPinned(l, false) }
@@ -558,7 +563,7 @@ struct SessionMenu: View {
     @ViewBuilder func archiveMenu(_ l: [SessionSummary]) -> some View {
         let inLists = l.filter { !$0.isArchived }, archived = l.filter(\.isArchived)
         if l.count == 1, let s = l.first {
-            if s.isArchived { Button("Unarchive") { model.setArchived([s], false) } } else {
+            if s.isArchived { Button("Unarchive") { model.setArchived([s], false) } } else if !s.state.isLive || s.canSleep {
                 Button(s.state.isLive ? "Sleep and archive" : "Archive") { model.setArchived([s], true) }
             }
         } else {

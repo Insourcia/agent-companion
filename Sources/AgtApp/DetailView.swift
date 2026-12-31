@@ -97,6 +97,7 @@ struct SessionCard: View {
                     header(s, d)
                     SessionActionBar(session: s, destStates: dest.states, detail: d)
                     LimitBanner(loader: limit, session: s)
+                    if let at = s.wakeAt { ScheduledWakeRow(session: s, at: at) }
                     if s.state.isLive, let c = model.sharedCheckout(s.id) { SharedCheckoutBanner(checkout: c, session: s.id) }
                     if s.state.isLive && s.isWaiting, let r = recap.recap { TurnRecapSection(recap: r) }
                     if let t = d.tasks { tasksSection(t) }
@@ -309,8 +310,10 @@ struct SessionActionBar: View {
                 Button { model.open(s) } label: { ActionLabel(title: "Go to tab", symbol: "arrow.up.forward.app", compact: primaryCompact) }
                     .themedButton(primary: true).keyboardShortcut(.defaultAction)
                 profileMenu(s, compact: compact)
-                Button { model.sleep([s]) } label: { ActionLabel(title: "Sleep", symbol: "moon.zzz", compact: compact) }
-                    .themedButton().disabled(s.pinned)
+                if s.canSleep {
+                    Button { model.sleep([s]) } label: { ActionLabel(title: "Sleep", symbol: "moon.zzz", compact: compact) }
+                        .themedButton().disabled(s.pinned)
+                }
                 pinButton(s, compact: compact)
             case .asleep:
                 Button { model.wake([s]) } label: { ActionLabel(title: "Wake", symbol: "sunrise", compact: primaryCompact) }
@@ -353,7 +356,7 @@ struct SessionActionBar: View {
                 if s.state.isLive { Button("Copy command") { model.copyResumeCommand(s) } }
                 Button("Copy ID") { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(s.id, forType: .string) }
                 Divider()
-                if s.state.isLive { Button("Sleep and archive") { model.setArchived([s], true) } }
+                if s.canSleep { Button("Sleep and archive") { model.setArchived([s], true) } }
                 Button(s.state == .readOnly ? "Remove from database…" : "Delete…", role: .destructive) { model.confirmDelete = [s.id] }
                     .disabled(s.state.isLive)
             } label: { ActionLabel(title: "More", symbol: "ellipsis.circle", compact: compact) }
@@ -365,7 +368,7 @@ struct SessionActionBar: View {
 
     @ViewBuilder
     func profileMenu(_ s: SessionSummary, compact: Bool) -> some View {
-        if model.multiProfile, let d = detail, d.summary.id == s.id {
+        if model.multiProfile, !s.isOpenCode, let d = detail, d.summary.id == s.id {
             ResumeProfileMenu(session: s, detail: d, compact: compact)
         }
     }
@@ -388,15 +391,25 @@ struct ResumeProfileMenu: View {
 
     var body: some View {
         let s = session
-        let current = detail.resumeProfile
+        let plan = detail.resumeSetup
+        let current = plan?.account ?? detail.resumeProfile
         Menu {
             if let c = current { Section(Self.reason(c)) {} }
+            if let plan, plan.model != nil || plan.effort != nil {
+                Section(L(format: "Starts with %@", model.setupText(account: nil, model: plan.model, effort: plan.effort))) {}
+            }
             Section(s.state.isLive ? L("Move and resume in") : L("Resume in")) {
                 ForEach(model.enabledProfiles.filter { !(s.state.isLive && $0.id == current?.profileID) }, id: \.id) { p in
                     Button { model.resume(s, in: p) } label: {
                         let title = itemTitle(p)
                         if !s.state.isLive && p.id == current?.profileID { Label(title, systemImage: "checkmark") } else { Text(title) }
                     }
+                }
+            }
+            if model.currentSetup.resumes, let plan {
+                Section {
+                    if plan.reason != .own { Button("Resume as it was") { model.resumeAsItWas(s) } }
+                    OwnSetupToggle(session: s)
                 }
             }
         } label: {
@@ -416,6 +429,7 @@ struct ResumeProfileMenu: View {
         case .running: L(format: "Running in %@", c.label)
         case .asleep: L(format: "Put to sleep in %@: resumes there", c.label)
         case .mostComplete: L(format: "Resumes in %@: most complete copy", c.label)
+        case .current: L(format: "Resumes in %@: the account you use right now", c.label)
         }
     }
 
@@ -440,6 +454,16 @@ struct ResumeProfileMenu: View {
         if let f = q.session(now: now) { out.append(L(format: "5 h %lld %% left", Int((100 - f.used).rounded()))) }
         if let w = q.forecast("seven_day"), w.reset > now { out.append(L(format: "week %lld %% left", Int((100 - w.used).rounded()))) }
         return out
+    }
+}
+
+/// The session keeps its own account, model and effort when it resumes, whatever the current setup.
+struct OwnSetupToggle: View {
+    @EnvironmentObject var model: AppModel
+    let session: SessionSummary
+    var body: some View {
+        Toggle("Always keep its own account and model", isOn: Binding(get: { model.ownSetupSessions.contains(session.id) },
+                                                                     set: { model.setOwnSetup(session, $0) }))
     }
 }
 

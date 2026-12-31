@@ -305,7 +305,11 @@ public final class Snapshots: @unchecked Sendable {
                 let cmd: String
                 if let t = try? lifecycle.target(c.session_id) {
                     let dir = c.config_dir ?? (c.profile.map { FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("." + $0).path } ?? t.configDir)
-                    cmd = Queries.resumeCommand(sessionID: c.session_id, configDir: dir, cwd: c.cwd ?? t.cwd)
+                    var own = (try? lifecycle.target(c.session_id, configDir: dir)) ?? t
+                    own.configDir = dir
+                    // A dry run shows the commands without copying anything.
+                    let r = lifecycle.conform(own, accountChosen: o.dryRun)
+                    cmd = Lifecycle.resume(Queries.resumeCommand(sessionID: c.session_id, configDir: r.configDir, cwd: c.cwd ?? t.cwd), model: r.model, effort: r.effort)
                 } else if let dir = c.config_dir {
                     cmd = Queries.resumeCommand(sessionID: c.session_id, configDir: dir, cwd: c.cwd)
                 } else {

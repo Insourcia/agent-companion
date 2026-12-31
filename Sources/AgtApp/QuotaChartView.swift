@@ -32,10 +32,16 @@ struct QuotaChartView: View {
     private var drawnEarlier: [QuotaSample] { QuotaCurve.smoothed(earlier) }
     private var earlyReset: Date? { forecast.cycleStart == nil ? nil : forecast.cycleOpen }
     private var segments: [QuotaCurve.DeltaSegment] { QuotaCurve.deltaSegments(drawn, forecast: forecast) }
-    private var showsForecast: Bool { forecast.projectedUse != nil }
+    /// The reading is over an hour old: the marker says so instead of "Now", and nothing is projected from it.
+    private var late: Bool { now.timeIntervalSince(forecast.observedAt) > QuotaForecast.oldAfter }
+    private var showsForecast: Bool { forecast.projectedUse != nil && !forecast.isOld(at: now) }
     private var runsOut: Bool { showsForecast && forecast.projectedEnd < forecast.reset }
     private var cursor: Date { selected ?? forecast.observedAt }
-    private var reading: QuotaCurve.Reading { QuotaCurve.reading(at: cursor, drawn, earlier: drawnEarlier, forecast: forecast) }
+    private var reading: QuotaCurve.Reading {
+        var r = QuotaCurve.reading(at: cursor, drawn, earlier: drawnEarlier, forecast: forecast)
+        if r.projected, forecast.isOld(at: now) { r.value = nil }
+        return r
+    }
 
     var body: some View {
         Chart {
@@ -95,7 +101,8 @@ struct QuotaChartView: View {
 
     private var accessibilityValue: String {
         var parts = [L(format: "%@ left", reading.value.map(QuotaText.percent) ?? "—")]
-        if let d = reading.paceDelta { parts.append(QuotaText.pace(d)) }
+        if late { parts.append(L(format: "read %@", QuotaText.readDate(forecast.observedAt, now: now))) }
+        if !forecast.isOld(at: now), let d = reading.paceDelta { parts.append(QuotaText.pace(d)) }
         if showsForecast {
             parts.append(runsOut ? L(format: "empty %@", QuotaText.runOut(forecast))
                                  : L(format: "about %@ at reset", QuotaText.percent(forecast.projectedRemaining)))
@@ -246,7 +253,7 @@ struct QuotaChartView: View {
                     .foregroundStyle(tint.opacity(0.5))
                     .lineStyle(StrokeStyle(lineWidth: 1))
                     .annotation(position: .top, spacing: 3, overflowResolution: .init(x: .fit(to: .chart), y: .disabled)) {
-                        Text("Now").font(.system(size: 10, weight: .semibold)).foregroundStyle(tint)
+                        Text(late ? "Last reading" : "Now").font(.system(size: 10, weight: .semibold)).foregroundStyle(tint)
                     }
             } else {
                 RuleMark(x: .value("Date", cursor)).foregroundStyle(tint.opacity(0.5)).lineStyle(StrokeStyle(lineWidth: 1))

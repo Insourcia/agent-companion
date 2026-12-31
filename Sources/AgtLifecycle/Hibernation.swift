@@ -223,6 +223,8 @@ public final class Hibernation: @unchecked Sendable {
         let table = Processes.all()
         let myID = ProcessInfo.processInfo.environment["CLAUDE_CODE_SESSION_ID"]
 
+        let canReopen = lifecycle.canOpenTabs
+
         struct Item { var l: LiveSession; var idle: Int64 }
         var items: [Item] = []
         for l in live {
@@ -257,8 +259,9 @@ public final class Hibernation: @unchecked Sendable {
             else if (rows[id]?["pinned"] as Int64? ?? 0) != 0 { reason = L("pinned") }
             else if rows[id]?["last_message_at"] as Int64? == nil { reason = L("no transcript") }
             else if hasRunningCommand(it.l, table: table) { reason = L("command running") }
-            else if !ScheduledWakeups.pending(db: lifecycle.db, session: id, profileID: it.l.profileID,
-                                                   processStart: Int64(it.l.startSec) * 1000, now: now).isEmpty {
+            else if ScheduledWakeups.keepAwake(ScheduledWakeups.pending(db: lifecycle.db, session: id, profileID: it.l.profileID,
+                                                                        processStart: Int64(it.l.startSec) * 1000, now: now),
+                                               now: now, canReopen: canReopen) {
                 reason = L("scheduled wake-up")
             }
             let title = (try? lifecycle.db.read { db in try Queries.summary(db, id: id)?.title }) ?? nil

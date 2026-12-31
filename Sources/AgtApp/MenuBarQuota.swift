@@ -43,13 +43,14 @@ enum MenuBarQuota {
     }
 
     static func reading(_ c: QuotaCardData, now: Date) -> Reading {
-        let stale = c.readAt.map { now.timeIntervalSince(Date(ms: $0)) > 3_600 } ?? true
+        let stale = c.isOld(now: now)
         guard let w = c.win("seven_day") else { return Reading(label: c.label, remaining: nil, level: nil, stale: stale) }
         // Week reset since the reading: everything is available, the pace starts again from zero.
         if let r = w.resetsAt, Date(ms: r) <= now { return Reading(label: c.label, remaining: 100, level: .ok, stale: stale) }
         let f = c.forecast("seven_day")
-        let verdict = QuotaVerdicts.verdict(session: c.session(now: now), weekly: f, now: now)
-        return Reading(label: c.label, remaining: f?.remaining ?? max(0, min(100, 100 - w.utilization)), level: verdict?.level, stale: stale)
+        // On an old reading, the only verdict left is a limit used up until a reset still to come.
+        let verdict = c.verdict(now: now)
+        return Reading(label: c.label, remaining: f?.remaining ?? max(0, min(100, 100 - w.utilization)), level: verdict?.level, stale: stale && verdict?.level != .risk)
     }
 
     static func accessibility(_ rs: [Reading], waiting: Int = 0, awaiting: Int = 0, countdown: CacheCountdown? = nil) -> String {
@@ -71,16 +72,39 @@ enum MenuBarQuota {
     }
 }
 
+/// Whether the terminal is the active application, kept up to date by macOS on each application change.
+@MainActor
+final class TerminalInFront: ObservableObject {
+    static let shared = TerminalInFront()
+    /// Hides the hand and the flame while the terminal is in front: its toolbelt panel already shows the waiting
+    /// sessions and the cache countdowns. Off by default, for those who do not have this panel open.
+    static let settingKey = "menubar.hideAlertsInTerminal"
+
+    @Published private(set) var value: Bool
+
+    private init() {
+        value = TerminalApps.contains(NSWorkspace.shared.frontmostApplication?.bundleIdentifier)
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] note in
+            let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            let inFront = TerminalApps.contains(app?.bundleIdentifier)
+            // Published only when it changes: each publication redraws the bar item.
+            MainActor.assumeIsolated { if let self, self.value != inFront { self.value = inFront } }
+        }
+    }
+}
+
 /// Menu bar icon label: the quotas, or the icon when there is nothing to show.
 struct MenuBarLabel: View {
     @ObservedObject var model: AppModel
     @ObservedObject private var countdownStore: CacheCountdownStore
+    @ObservedObject private var terminal = TerminalInFront.shared
 
     init(model: AppModel) {
         self.model = model
         countdownStore = model.cacheCountdown
     }
     @AppStorage(MenuBarQuota.settingKey) private var saved = ""
+    @AppStorage(TerminalInFront.settingKey) private var hideInTerminal = false
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
@@ -89,15 +113,16 @@ struct MenuBarLabel: View {
         let readings = MenuBarQuota.displayed(model.quotaCards, saved: saved).map { MenuBarQuota.reading($0, now: Date()) }
         // A session waiting for a permission or an answer shows up as an orange hand and their count,
         // before the quotas: it is the only signal in the bar that calls for an action.
-        let waiting = model.waitingSessions.count
+        let quiet = hideInTerminal && terminal.value
+        let waiting = quiet ? 0 : model.waitingSessions.count
         // A bus message waiting for a reply shows as a blue chat bubble after the hand, without a count. It stays after
         // the thread is read, until a reply or "Close without replying" (`AppModel.busAwaiting`): a reminder that a
-        // message is still to be dealt with.
+        // message is still to be dealt with. Never hidden: the terminal's panel does not show the bus.
         let awaiting = model.busAwaiting.count
         // The last minutes of an open session's prompt cache, waiting for a reply or done with its turn: a flame and
         // the time left, after the hand. A message before it runs out reads the context from the cache instead of
         // writing it all again.
-        let countdown = countdownStore.value
+        let countdown = quiet ? nil : countdownStore.value
         if readings.isEmpty && waiting == 0 && awaiting == 0 && countdown == nil {
             Image(nsImage: Self.lantern).accessibilityLabel("Agent Companion")
         } else {
@@ -200,11 +225,13 @@ struct MenuBarQuotaMenu: View {
     @EnvironmentObject var model: AppModel
     @AppStorage(MenuBarQuota.settingKey) private var saved = ""
     @AppStorage(CacheCountdown.settingKey) private var countdown = true
+    @AppStorage(TerminalInFront.settingKey) private var hideInTerminal = false
 
     var body: some View {
         let shown = MenuBarQuota.displayed(model.quotaCards, saved: saved).map(\.profileID)
         Menu("Menu bar") {
             Toggle("Prompt cache countdown", isOn: Binding(get: { countdown }, set: { countdown = $0; model.updateCacheCountdown() }))
+            Toggle("Hide session alerts while the terminal is in front", isOn: $hideInTerminal)
             Divider()
             Toggle("Automatic (one profile per account)", isOn: Binding(get: { saved.isEmpty }, set: { if $0 { saved = "" } }))
             Toggle("Icon only", isOn: Binding(get: { saved == MenuBarQuota.iconOnly }, set: { saved = $0 ? MenuBarQuota.iconOnly : "" }))

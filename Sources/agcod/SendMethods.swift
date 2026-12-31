@@ -255,7 +255,8 @@ extension Services {
             if let b = imported.backup { o["backup"] = .string(b) }
             if p?["open"]?.boolValue == true {
                 do {
-                    let out = try lifecycle.newTab(command: imported.resume_command, ask: false, localOK: p?["local_ok"]?.boolValue ?? false)
+                    let setup = try d.db.read { try CurrentSetup.load($0) }
+                    let out = try lifecycle.newTab(command: Lifecycle.resume(imported.resume_command, model: setup.model, effort: setup.effort), ask: false, localOK: p?["local_ok"]?.boolValue ?? false)
                     o.merge(outcome(out)) { a, _ in a }
                 } catch {
                     o["open_error"] = .string("\(error)")

@@ -2,12 +2,22 @@ import AgtCore
 import SwiftUI
 
 /// Moving the recent sessions of a profile short of quota to another (`sessions.switch_plan`, `sessions.switch`):
-/// the sessions are listed and checked, then moved one after the other; the outcome shows on each row.
+/// the sessions are listed and checked, then moved one after the other; the outcome shows on each row. The same window
+/// also changes the effort of the open ones (`EffortChangeView`), the other way to spare a quota.
 struct ProfileSwitchSheet: View {
     @Environment(\.theme) private var theme
     @Environment(\.dismiss) private var dismiss
     @EnvironmentObject var model: AppModel
     let from: QuotaCardData
+    @State var mode = Mode.move
+    @State private var locked = false
+
+    enum Mode: String { case move, effort }
+    struct Request: Identifiable {
+        var card: QuotaCardData
+        var mode: Mode
+        var id: String { "\(card.profileID).\(mode.rawValue)" }
+    }
 
     struct Item: Identifiable {
         var id: String
@@ -45,7 +55,25 @@ struct ProfileSwitchSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text(L(format: "Move recent sessions of %@", from.label)).font(.title3.weight(.semibold))
+            Text(mode == .move ? L(format: "Move recent sessions of %@", from.label) : L(format: "Effort of the open sessions of %@", from.label))
+                .font(.title3.weight(.semibold))
+            // Without another account to move to, only the effort is left.
+            if !targets.isEmpty {
+                Picker("", selection: $mode) {
+                    Text("Move to another account").tag(Mode.move)
+                    Text("Change the effort").tag(Mode.effort)
+                }
+                .pickerStyle(.segmented).labelsHidden()
+                .disabled(running || finished || locked)
+            }
+            if mode == .move { moveBody } else { EffortChangeView(from: from, locked: $locked) }
+        }
+        .padding(20)
+        .frame(width: 600)
+    }
+
+    private var moveBody: some View {
+        VStack(alignment: .leading, spacing: 14) {
             HStack(spacing: 16) {
                 Picker("To", selection: $target) {
                     ForEach(targets) { c in
@@ -91,8 +119,6 @@ struct ProfileSwitchSheet: View {
                 }
             }
         }
-        .padding(20)
-        .frame(width: 600)
         .onAppear { if target == nil { target = targets.first?.profileID }; Task { await load() } }
         .onChange(of: target) { _, _ in Task { await load() } }
         .onChange(of: hours) { _, _ in Task { await load() } }
@@ -101,7 +127,7 @@ struct ProfileSwitchSheet: View {
     private func row(_ i: Item) -> some View {
         HStack(alignment: .firstTextBaseline, spacing: 8) {
             if finished || running {
-                statusIcon(i.outcome)
+                SwitchOutcomeIcon(outcome: i.outcome, running: running)
             } else {
                 Toggle("", isOn: Binding(get: { chosen.contains(i.id) }, set: { on in
                     if on { chosen.insert(i.id) } else { chosen.remove(i.id) }
@@ -120,18 +146,6 @@ struct ProfileSwitchSheet: View {
     private func warning(_ s: String) -> some View {
         Label(s, systemImage: "exclamationmark.triangle").font(Typo.secondary).foregroundStyle(theme.warn)
             .fixedSize(horizontal: false, vertical: true)
-    }
-
-    /// While moving, a session not done yet spins, as in the single move; a moved one gets a green check.
-    @ViewBuilder private func statusIcon(_ outcome: String?) -> some View {
-        switch outcome {
-        case nil:
-            if running { ProgressView().controlSize(.small).frame(width: 16, height: 16) }
-            else { Image(systemName: "clock").foregroundStyle(.secondary) }
-        case "failed": Image(systemName: "xmark.circle.fill").foregroundStyle(theme.warn)
-        case "skipped": Image(systemName: "minus.circle").foregroundStyle(.secondary)
-        default: Image(systemName: "checkmark.circle.fill").foregroundStyle(theme.ok)
-        }
     }
 
     private func stateLabel(_ s: String) -> String {

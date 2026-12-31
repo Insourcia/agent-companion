@@ -192,7 +192,7 @@ private struct TerminalStep: View {
             Spacer()
             if running[chosen] == false {
                 Button("Open \(appName)") {
-                    let id = chosen == "iterm" ? "com.googlecode.iterm2" : "com.apple.Terminal"
+                    let id = chosen == "iterm" ? TerminalApps.iterm : TerminalApps.terminal
                     if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: id) {
                         NSWorkspace.shared.openApplication(at: url, configuration: .init()) { _, _ in
                             Task { @MainActor in try? await Task.sleep(for: .seconds(1)); await refresh(ask: false) }
@@ -272,7 +272,7 @@ private struct HibernationStep: View {
         .disabled(choice == nil)
         Paragraph(verbatim: caption)
         Divider()
-        Paragraph("Never put to sleep: the most recent sessions, those working or waiting for your answer, pinned ones, those running a command and those with a scheduled wake-up. Each session put to sleep is announced by a notification, with a Wake button. This choice can be changed in Settings › Hibernation.")
+        Paragraph("Never put to sleep: the most recent sessions, those working or waiting for your answer, pinned ones, those running a command and those with a wake-up due within the hour or that sleep would cancel. Each session put to sleep is announced by a notification, with a Wake button. This choice can be changed in Settings › Hibernation.")
             .task { await load() }
     }
 

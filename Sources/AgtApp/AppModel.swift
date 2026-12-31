@@ -137,6 +137,9 @@ final class AppModel: ObservableObject {
     @Published var teamDiscreet = Set<String>()
     // Quotas (milestone 6)
     @Published var quotaCards: [QuotaCardData] = []
+    /// Account, model and effort in use at the moment, and the sessions that keep their own.
+    @Published var currentSetup = CurrentSetup()
+    @Published var ownSetupSessions = Set<String>()
     /// Quotas colleagues share with this Mac's peer-to-peer teams (`peer.quotas`).
     @Published var teamQuotas: [TeamQuotaTeam] = []
     @Published var selection = Set<String>()
@@ -218,8 +221,8 @@ final class AppModel: ObservableObject {
     @Published var mergeStep: String?
     @Published var shownAnalysis: AnalysisInfo?
     @Published var exportTarget: ExportTarget?
-    /// Profile whose recent sessions are being moved to another account (`ProfileSwitchSheet`).
-    @Published var switchFrom: QuotaCardData?
+    /// Profile whose sessions are being moved to another account, or set to another effort (`ProfileSwitchSheet`).
+    @Published var switchRequest: ProfileSwitchSheet.Request?
     /// Shows the restart of open sessions (`RestartSessionsSheet`).
     @Published var showRestart = false
     /// Open sessions running an older Claude Code than the installed one (`sessions.restart_plan`).
@@ -339,7 +342,7 @@ final class AppModel: ObservableObject {
             reload()
             if e.tables?.contains("permission_asks") == true { refreshPermissionAsks() }
             if e.tables?.contains("profiles") == true || e.tables?.contains("sessions") == true { refreshStatus() }
-            if e.tables?.contains("settings") == true || e.tables?.contains("profiles") == true { refreshLLMStatus() }
+            if e.tables?.contains("settings") == true || e.tables?.contains("profiles") == true { refreshLLMStatus(); refreshSetup() }
             if e.tables?.contains("bus_threads") == true || e.tables?.contains("settings") == true { refreshBus() }
             if e.tables?.contains("quota_readings") == true || e.tables?.contains("profiles") == true { refreshQuotas() }
             if e.tables?.contains("shared_checkouts") == true { refreshSharedCheckouts() }
@@ -565,6 +568,7 @@ final class AppModel: ObservableObject {
                    r["ok"]?.boolValue != false {
                     Self.bringTerminalForward(r["terminal_bundle"]?.stringValue)
                 }
+                if let to = r["moved_to"]?.stringValue { undo = UndoBanner(text: L(format: "Resumed in %@, the account you use right now", to), sessions: []) }
             }
             return r
         } catch AgtClient.Failure.remote(let e) {
@@ -579,7 +583,7 @@ final class AppModel: ObservableObject {
     /// macOS 14 often ignores the `activate` of an AppleScript run by a background process (the daemon):
     /// the app, in the foreground, yields activation to the terminal (iTerm or Terminal).
     static func bringTerminalForward(_ bundleID: String?) {
-        guard let term = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID ?? "com.googlecode.iterm2").first,
+        guard let term = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID ?? TerminalApps.iterm).first,
               let url = term.bundleURL else { return }
         NSApp.yieldActivation(to: term)
         let cfg = NSWorkspace.OpenConfiguration()
@@ -643,6 +647,11 @@ final class AppModel: ObservableObject {
             // One sentence per count: French agreement does not translate into a suffix.
             var text = slept.count == 1 ? L(format: "1 session put to sleep, %@ freed", Format.bytes(freed))
                 : L(format: "%lld sessions put to sleep, %@ freed", slept.count, Format.bytes(freed))
+            let wakes = slept.compactMap { r["wake_at"]?[$0]?.intValue }.sorted()
+            if let at = wakes.first {
+                text += " · " + (wakes.count == 1 ? L(format: "reopens at %@ for its scheduled wake-up", ScheduledWake.time(at))
+                    : L(format: "%lld reopen for a scheduled wake-up, the first at %@", wakes.count, ScheduledWake.time(at)))
+            }
             if !pinned.isEmpty {
                 text += " · " + (pinned.count == 1 ? L("1 pinned left awake") : L(format: "%lld pinned left awake", pinned.count))
             }
@@ -700,6 +709,11 @@ final class AppModel: ObservableObject {
 
     func setPinned(_ list: [SessionSummary], _ on: Bool) {
         Task { await act("sessions.keep", ["ids": .array(list.map { .string($0.id) }), "on": .bool(on)]) }
+    }
+
+    /// Leaves a session asleep, or closed, at the time of its scheduled wake-up.
+    func cancelScheduledWake(_ id: String) {
+        Task { await act("sessions.scheduled_wake.cancel", ["id": .string(id)]) }
     }
 
     func copyResumeCommand(_ s: SessionSummary) {

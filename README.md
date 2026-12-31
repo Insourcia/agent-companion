@@ -122,7 +122,7 @@ A session that says it is working while nothing comes out is flagged "No output 
 
 The list filters are Live, Asleep, Stopped, Archived and All. Archiving a session takes it out of the lists without touching its transcript: search still finds it, and using it again brings it back. Deleting one moves its transcript to the Trash.
 
-opencode sessions are listed too, read-only: transcript, search, cost and resume command.
+opencode sessions are listed too, read-only: transcript, search, cost and resume command. One open in a terminal shows as live, working or idle, and a click goes to its tab. Agent Companion never puts it to sleep, moves it or restarts it.
 
 ### Open items
 
@@ -136,9 +136,13 @@ Stopping a session frees its memory. It later resumes at the same point, in a ne
 
 After a Claude Code update or a new model, "Restart open sessions…" (or `agco restart --outdated`) closes and resumes them in their tab, each at the end of its turn.
 
+"Right now, I use", at the top of Quotas and in the menu bar window (or `agco use --account <profile> --model opus --effort low`), sets the account, the model and the effort of new sessions and of the ones you resume. Left alone, a session comes back with the model and the account it had. One whose prompt cache is still warm keeps both, and "Always keep its own account and model" leaves a session out. It covers the sessions Agent Companion opens, not a `claude --resume` typed by hand.
+
+Short of quota, "Effort…" in Quotas (or `agco effort low --all`) lowers the effort of the open sessions in one go, without restarting them, and offers to put it back once the quota has reset. Only those sessions change, not your default. iTerm only.
+
 ### Side panel in iTerm2
 
-`agco toolbelt install`, or Settings › Terminal, adds a panel to iTerm2's toolbelt: the sessions that wait for you first, then the other open and sleeping ones, a search over every session that can be resumed, the time left on each prompt cache, what is left to do in the session of the current tab, and your usage limits. Drag the borders between its parts to resize them. The daemon serves it on `127.0.0.1` under a secret address: do not share what `agco toolbelt url` prints.
+`agco toolbelt install`, or Settings › Terminal, adds a panel to iTerm2's toolbelt: the sessions that wait for you first, then the other open and sleeping ones, a search over every session that can be resumed, the time left on each prompt cache, what is left to do in the session of the current tab, and your usage limits. Drag the borders between its parts to resize them. If you keep this panel open, the menu bar can stop repeating it: with Menu bar › Hide session alerts while the terminal is in front (⋯ menu of the small window), the waiting hand and the cache countdown show only while you are in another application. The daemon serves it on `127.0.0.1` under a secret address: do not share what `agco toolbelt url` prints.
 
 ### Leftover processes
 
@@ -211,11 +215,21 @@ Once enabled, hibernation follows the memory of your machine. Sessions may use a
 
 Every minute the app reads the free memory reported by macOS. As it drops, the idle delay shortens (down to 30 minutes), the memory budget and the number of protected sessions go down, and the checks get closer together (down to every 2 minutes).
 
-These sessions are never put to sleep: the most recent ones (5 when memory is calm), those working or waiting for your answer, pinned ones, those running a command, and those with a scheduled wake-up (`CronCreate`, `/loop`), which going to sleep would cancel. `agco keep <id>` protects one more session.
+These sessions are never put to sleep: the most recent ones (5 when memory is calm), those working or waiting for your answer, pinned ones, those running a command, and those with a scheduled wake-up that sleep would cancel (a recurring `CronCreate`, a `/loop`) or that is less than an hour away. `agco keep <id>` protects one more session.
 
 Settings › Hibernation sets the rule (a share of the RAM from 10 to 50 %, or a fixed delay in hours) and how strongly it reacts to memory pressure. The page shows the current pressure, and the Performance view keeps its history.
 
 Putting a session to sleep stops the session and everything it runs. A process it had already detached, such as a dev server started in the background, keeps running: Performance lists it among the session's [leftover processes](#leftover-processes).
+
+### Sessions waiting for a scheduled wake-up
+
+A session that scheduled a one-time wake-up (`CronCreate`: "check the pipeline at 12:47") does not have to stay open until then. Put it to sleep, and the list shows the time it wakes at. Agent Companion reopens it two minutes before, in the tab it was in, and Claude Code runs the wake-up itself. "Cancel wake-up" leaves the session asleep.
+
+Closing its tab (⌘W) works too: the session is kept for its wake-up and reopened in a new tab two minutes before. A notification tells you when you close it, with a "Cancel wake-up" button to leave it closed. Settings › Hibernation turns this off.
+
+With `/exit`, Claude Code asks first. "Move to background and exit" keeps the session running without a tab, and its wake-up runs there. "Exit and stop tasks" cancels the wake-up, and Agent Companion does not bring the session back.
+
+A sleeping or closed Mac reopens nothing. If the time has passed when it comes back, Agent Companion reopens the session and gives it the prompt, with how late it is. More than 6 hours late, it only tells you with a notification.
 
 ## Working with several Claude accounts
 
@@ -254,6 +268,8 @@ agco search --nl "the session where I was setting up Reaper"   # search by the m
 agco sleep <id>             # put a session to sleep
 agco wake <id> --here       # resume it in this terminal
 agco restart --outdated     # restart the open sessions that run an older Claude Code
+agco effort low --all       # lower the effort of the open sessions (--restore puts it back)
+agco use --model opus       # model of new and resumed sessions (also --account, --effort)
 agco archive <id>           # take it out of the lists, still searchable and resumable
 agco point <id> list        # what is left to do in a session
 agco leftovers              # what closed sessions left running, and the memory it holds
@@ -322,7 +338,7 @@ swift test                  # tests
 
 - No Developer ID signature and no notarization, hence the `xattr` step for a copy you download.
 - The installation has not yet been tested on a fresh macOS account. If something gets in the way, open an issue.
-- Made for Claude Code. opencode sessions are read-only: no live state, no sleep, no usage limits. iTerm2 and Terminal are the terminals it drives, and restoring tabs works with iTerm2 only.
+- Made for Claude Code. opencode sessions are read-only: no sleep, no usage limits. iTerm2 and Terminal are the terminals it drives, and restoring tabs works with iTerm2 only.
 - Reading usage limits relies on an Anthropic endpoint that is not documented. It may stop answering without notice.
 - The interface is in English and French. Some code comments are still in French: they are being translated to English.
 

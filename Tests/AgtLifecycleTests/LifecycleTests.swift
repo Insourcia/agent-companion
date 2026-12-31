@@ -221,6 +221,23 @@ let T1 = "aaaaaaaa-1111-4111-8111-111111111111"
         #expect(NSAppleScript(source: Snapshots.layoutScript)?.compileAndReturnError(&err) == true)
         #expect(NSAppleScript(source: Scripts.listSessions)?.compileAndReturnError(&err) == true)
         #expect(NSAppleScript(source: Scripts.typeAtPrompt(tty: "/dev/ttys1", text: "a\"b"))?.compileAndReturnError(&err) == true)
+        #expect(NSAppleScript(source: Scripts.submitTyped(tty: "/dev/ttys1", text: "a\"b"))?.compileAndReturnError(&err) == true)
+    }
+
+    /// The command typed in a sleeping session's tab is only submitted when it is still alone at the end of the screen.
+    @Test func typedCommandIsRecognizedOnTheScreen() {
+        func check(_ lines: [String]) -> String? {
+            var err: NSDictionary?
+            let screen = lines.map { Scripts.q($0) }.joined(separator: " & linefeed & ")
+            return NSAppleScript(source: "set c to \(screen)\n\(Scripts.checkTyped("agco wake 4087c34f --here"))\nreturn \"ok\"")?
+                .executeAndReturnError(&err).stringValue
+        }
+        // As iTerm2 gives it: the lines below the prompt hold one space, the last one is empty.
+        #expect(check(["Press Enter to resume it here. ", "agco wake 4087c34f --here ", " ", " ", ""]) == "ok")
+        #expect(check(["\u{276F} agco wake 4087c34f --here          20:56:09 ", " "]) == "ok")
+        #expect(check(["agco wake 4087c34f --here ", "\u{276F} ls ", " "]) == "changed")
+        #expect(check(["agco wake 4087c34f --here && ls ", " "]) == "changed")
+        #expect(check([" ", ""]) == "changed")
     }
 
     @Test func lstartIsUTC() {

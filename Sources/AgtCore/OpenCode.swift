@@ -25,3 +25,10 @@ public enum OpenCode {
         return cmd + "opencode -s \(shellQuoted(sessionID))"
     }
 }
+
+public extension SessionSummary {
+    /// An opencode session: listed and opened, never put to sleep nor moved.
+    var isOpenCode: Bool { OpenCode.isSessionID(id) }
+    /// Open, and one Agent Companion can put to sleep.
+    var canSleep: Bool { state.isLive && !isOpenCode }
+}

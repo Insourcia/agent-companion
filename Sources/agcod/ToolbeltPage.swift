@@ -12,6 +12,7 @@ enum ToolbeltPage {
             "awaiting": L("Waiting for you"),
             "others": L("Other open sessions"),
             "asleep": L("Asleep"),
+            "wakes": L("wakes at %@"),
             "none": L("No open session"),
             "wake": L("Wake"),
             "sleep": L("Sleep"),
@@ -49,6 +50,7 @@ enum ToolbeltPage {
             "behind": L("−%@ pts behind"),
             "onpace": L("On pace"),
             "left": L("%@ left"),
+            "read": L("read %@"),
             "freereset": L("Free reset, expires in %@"),
             "nomatch": L("No matching session"),
             "searching": L("Searching…"),
@@ -138,6 +140,7 @@ enum ToolbeltPage {
     .quota { padding:3px 4px; }
     .qline { display:flex; justify-content:space-between; gap:6px; font-size:11px; }
     .qline .lab { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+    .qline .left { color:var(--dim); font-variant-numeric:tabular-nums; }
     .gift { color:var(--orange); font-size:11px; padding:2px 4px; }
     .qline .val { color:var(--dim); font-variant-numeric:tabular-nums; white-space:nowrap; }
     .qline .val .ahead { color:var(--green); } .qline .val .behind { color:var(--orange); }
@@ -145,7 +148,7 @@ enum ToolbeltPage {
     /* The remainder sits on the right: the bar is used up from left to right as time goes. */
     .bar { display:flex; justify-content:flex-end; }
     .bar > i { display:block; height:100%; background:var(--blue); }
-    .bar > i.ok { background:var(--green); } .bar > i.tight { background:var(--orange); } .bar > i.risk { background:var(--red); }
+    .bar > i.ok { background:var(--green); } .bar > i.tight { background:var(--orange); } .bar > i.risk { background:var(--red); } .bar > i.old { background:var(--dim); }
     /* Sessions scroll; quotas stay pinned at the bottom of the column. */
     #search { flex:none; padding:6px 6px 0; }
     #q { width:100%; font:inherit; padding:3px 7px; border-radius:6px; border:1px solid var(--line);
@@ -222,6 +225,11 @@ enum ToolbeltPage {
       if (h < 48) return h + ' h ' + String(m % 60).padStart(2, '0');
       return fmt(S.days, Math.round(h / 24));
     }
+    // 1:42:07, for a countdown that moves every second.
+    function clock(ms) {
+      const s = Math.max(0, Math.ceil(ms / 1000)), two = n => String(n).padStart(2, '0');
+      return Math.floor(s / 3600) + ':' + two(Math.floor(s / 60) % 60) + ':' + two(s % 60);
+    }
     function ago(ms) {
       const m = Math.max(1, Math.floor(ms / 60000));
       return m < 60 ? fmt(S.minago, m) : m < 1440 ? fmt(S.hago, Math.floor(m / 60)) : fmt(S.dago, Math.floor(m / 1440));
@@ -281,6 +289,7 @@ enum ToolbeltPage {
         pill.append(c, x);
         parts.push(pill);
       }
+      if (k === 'asleep' && s.wake_at) parts.push(el('span', '', fmt(S.wakes, s.wake_at)));
       if (!parts.length || k === 'asleep') parts.unshift(el('span', '', s.project));
       // Older sessions share titles: their age tells them apart.
       if (query() && ['asleep', 'stopped', 'archived'].includes(k) && s.last_at) parts.push(el('span', '', ago(now - s.last_at)));
@@ -314,7 +323,7 @@ enum ToolbeltPage {
       } else {
         r.onclick = () => { if (kind(s) === 'unread') { opening = s.id; hold(s.id); } act('open', s.id); };
         r.title = S.goto + ' · ' + s.title;
-        if (k === 'idle' || k === 'unread') {
+        if ((k === 'idle' || k === 'unread') && !s.no_sleep) {
           const b = el('button', '', S.sleep); b.onclick = e => { e.stopPropagation(); act('sleep', s.id, b); }; r.append(b);
         }
       }
@@ -341,9 +350,17 @@ enum ToolbeltPage {
             const pts = Math.abs(w.pace);
             val.append(' · ', pts < 0.05 ? el('span', '', S.onpace)
               : el('span', w.pace > 0 ? 'ahead' : 'behind', fmt(w.pace > 0 ? S.ahead : S.behind, decimal(pts))));
-          } else if (w.resets_at) val.append(' · ' + fmt(S.resets, dur(w.resets_at - now)));
+          } else if (w.read) val.append(' · ' + fmt(S.read, w.read));
+          else if (w.resets_at) val.append(' · ' + fmt(S.resets, dur(w.resets_at - now)));
           if (w.resets_at) q.title = fmt(S.resets, dur(w.resets_at - now));
-          line.append(el('span', 'lab', p.label + ' · ' + (S[w.window] || w.window)), val);
+          const lab = el('span', 'lab', p.label + ' · ' + (S[w.window] || w.window));
+          // The 5 h window resets within the day: time left before it, to the second (`tick`).
+          if (w.window === 'five_hour' && w.resets_at > now) {
+            const c = el('span', 'left', ' · ' + clock(w.resets_at - now));
+            c.dataset.reset = w.resets_at;
+            lab.append(c);
+          }
+          line.append(lab, val);
           const bar = el('div', 'bar'), fill = el('i', w.level || (left <= 0 ? 'risk' : ''));
           fill.style.width = Math.max(0, Math.min(100, left)) + '%';
           bar.append(fill); q.append(line, bar); box.append(q);
@@ -584,6 +601,10 @@ enum ToolbeltPage {
         c.textContent = left > 0 ? fmt(c.dataset.compaction ? S.compacts : S.cache, dur(left)) : S.cold;
         c.className = left <= +c.dataset.window ? 'hot' : 'warm';
         c.parentElement.classList.toggle('hot', left <= +c.dataset.window);
+      }
+      for (const c of document.querySelectorAll('[data-reset]')) {
+        const left = +c.dataset.reset - now;
+        c.textContent = left > 0 ? ' · ' + clock(left) : '';
       }
     }
     // The panel takes the background of the current tab, and light or dark text to match it. Without it (iTerm's API

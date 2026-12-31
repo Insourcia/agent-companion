@@ -98,6 +98,8 @@ public struct SessionSummary: Codable, Sendable, Identifiable, Hashable {
     public var itermTab: Int?
     public var liveStatus: String?
     public var sleptAt: Int64?
+    /// Asleep, and reopened on its own for this scheduled wake-up (`ScheduledWake`).
+    public var wakeAt: Int64? = nil
     /// When it was closed (`SessionEnds`): nil while it runs, or when nobody knows.
     public var endedAt: Int64? = nil
     /// When the user archived it (`SessionArchive`): nil otherwise, and while it runs.
@@ -236,6 +238,8 @@ public struct SessionDetail: Codable, Sendable {
     public var tasks: TaskListSummary? = nil
     /// Profile a resume goes to by default, and why.
     public var resumeProfile: ResumeProfile? = nil
+    /// What the current setup changes when it resumes (`CurrentSetup`).
+    public var resumeSetup: ResumeSetup? = nil
     /// Last “Work through these” sent to the session.
     public var openItemsRequest: OpenItems.Request? = nil
 }
@@ -243,7 +247,7 @@ public struct SessionDetail: Codable, Sendable {
 /// Profile a session resumes in when none is chosen: the profile of its running process, else the one it was put
 /// to sleep in, else the profile of its most complete copy (on a tie, the copy written last: where it last ran).
 public struct ResumeProfile: Codable, Sendable, Hashable {
-    public enum Reason: String, Codable, Sendable { case running, asleep, mostComplete = "most_complete" }
+    public enum Reason: String, Codable, Sendable { case running, asleep, mostComplete = "most_complete", current }
     public var profileID: Int64
     public var configDir: String
     public var label: String
@@ -391,7 +395,8 @@ public enum Queries {
         if let since = f.since { sql += " AND s.last_message_at >= ?"; args.append(since) }
         if f.pinnedOnly { sql += " AND s.pinned=1" }
         sql += " GROUP BY s.id ORDER BY COALESCE(s.last_message_at, s.started_at) DESC"
-        var out = try Row.fetchAll(db, sql: sql, arguments: StatementArguments(args)!).map { summary($0) }
+        let wakes = try ScheduledWake.times(db)
+        var out = try Row.fetchAll(db, sql: sql, arguments: StatementArguments(args)!).map { withWake(summary($0), wakes) }
         if f.scope != .all { out = out.filter(f.scope.contains) }
         if let t = f.text?.lowercased(), !t.isEmpty {
             out = out.filter { $0.matches(t) }
@@ -401,7 +406,14 @@ public enum Queries {
     }
 
     public static func summary(_ db: Database, id: String) throws -> SessionSummary? {
-        try Row.fetchOne(db, sql: summarySelect + " WHERE s.id=? GROUP BY s.id", arguments: [id]).map { summary($0) }
+        try Row.fetchOne(db, sql: summarySelect + " WHERE s.id=? GROUP BY s.id", arguments: [id]).map { withWake(summary($0), try ScheduledWake.times(db)) }
+    }
+
+    static func withWake(_ s: SessionSummary, _ wakes: [String: Int64]) -> SessionSummary {
+        guard s.state == .asleep, let at = wakes[s.id] else { return s }
+        var s = s
+        s.wakeAt = at
+        return s
     }
 
     public enum Resolve: Error, CustomStringConvertible {
@@ -463,11 +475,12 @@ public enum Queries {
         // an old command stored in `sleep_states`.
         var resume: String? = sleep?["resume_command"]
         if s.state.isResumable, let t = target {
-            resume = resumeCommand(sessionID: id, configDir: t.configDir, cwd: s.cwd ?? s.project)
+            resume = try resumeCommand(db, sessionID: id, profile: t, cwd: s.cwd ?? s.project)
         }
         return SessionDetail(summary: s, copies: copies, subagents: subs, texts: texts, openPoints: points, files: files,
                              toolCallCount: tools, resumeCommand: resume, sleepNote: sleep?["note"], children: nil,
                              tasks: try tasks(db, session: id), resumeProfile: target,
+                             resumeSetup: s.state.isResumable ? try ResumeSetup.plan(db, sessionID: id, from: target?.profileID) : nil,
                              openItemsRequest: try OpenItems.lastRequest(db, session: id))
     }
 
@@ -492,7 +505,18 @@ public enum Queries {
         guard s.state.isResumable, let t = try resumeProfile(db, sessionID: s.id) else {
             return try String.fetchOne(db, sql: "SELECT resume_command FROM sleep_states WHERE session_id=?", arguments: [s.id])
         }
-        return resumeCommand(sessionID: s.id, configDir: t.configDir, cwd: s.cwd ?? s.project)
+        return try resumeCommand(db, sessionID: s.id, profile: t, cwd: s.cwd ?? s.project)
+    }
+
+    /// Command to paste, with the current setup. It cannot copy a transcript: it only goes to the chosen account when
+    /// that account already has an up-to-date copy.
+    static func resumeCommand(_ db: Database, sessionID id: String, profile: ResumeProfile, cwd: String?) throws -> String {
+        let plan = try ResumeSetup.plan(db, sessionID: id, from: profile.profileID)
+        var dir = profile.configDir
+        if let a = plan?.account, try Bool.fetchOne(db, sql: """
+            SELECT 1 FROM session_copies WHERE session_id=? AND profile_id=? AND is_subagent=0 AND state='identical' LIMIT 1
+            """, arguments: [id, a.profileID]) == true { dir = a.configDir }
+        return resumeCommand(sessionID: id, configDir: dir, cwd: cwd) + CurrentSetup.suffix(model: plan?.model, effort: plan?.effort)
     }
 
     /// See `ResumeProfile`. Nil when the session has no copy left and is neither running nor asleep.

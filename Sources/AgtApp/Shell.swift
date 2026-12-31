@@ -72,11 +72,13 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         let allow = UNNotificationAction(identifier: "perm.allow", title: L("Allow"), options: [])
         let deny = UNNotificationAction(identifier: "perm.deny", title: L("Deny"), options: [.destructive])
         let move = UNNotificationAction(identifier: "move", title: L("Move session"), options: [])
+        let stayClosed = UNNotificationAction(identifier: "wakeup.cancel", title: L("Cancel wake-up"), options: [])
         c.setNotificationCategories([UNNotificationCategory(identifier: "session", actions: [wake], intentIdentifiers: []),
                                      UNNotificationCategory(identifier: "bus", actions: [go], intentIdentifiers: []),
                                      UNNotificationCategory(identifier: "hook", actions: [tab], intentIdentifiers: []),
                                      UNNotificationCategory(identifier: "permission", actions: [allow, deny, tab], intentIdentifiers: []),
-                                     UNNotificationCategory(identifier: "move", actions: [move], intentIdentifiers: [])])
+                                     UNNotificationCategory(identifier: "move", actions: [move], intentIdentifiers: []),
+                                     UNNotificationCategory(identifier: "scheduled", actions: [stayClosed], intentIdentifiers: [])])
         c.requestAuthorization(options: [.alert, .sound]) { ok, err in
             if !ok { AgtLog.shared.info("notifications refusées\(err.map { " : \($0)" } ?? "")") }
             Task { @MainActor in Notifier.shared.authorized = ok }
@@ -128,12 +130,16 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         content.body = data?["body"]?.stringValue ?? ""
         if let url = data?["url"]?.stringValue {
             content.userInfo = ["url": url]
+        } else if data?["action"]?.stringValue == "effort", let p = data?["profile"]?.intValue {
+            content.userInfo = ["effort": p]
         } else if data?["action"]?.stringValue == "bus", let bus = data?["bus"]?.stringValue, let thread = data?["thread"]?.stringValue {
             content.userInfo = ["bus": bus, "thread": thread]
             content.categoryIdentifier = "bus"
         } else if let sid = data?["session"]?.stringValue {
             content.userInfo = ["session": sid]
             if data?["action"]?.stringValue == "wake" { content.categoryIdentifier = "session" }
+            // Session closed with a scheduled wake-up to come: its button leaves it closed.
+            if data?["action"]?.stringValue == "scheduled" { content.categoryIdentifier = "scheduled" }
             // A permission request held by `agco hook permission`: Allow and Deny answer it, a click brings up the tab.
             if data?["action"]?.stringValue == "permission", let ask = data?["ask"]?.stringValue {
                 content.userInfo = ["session": sid, "focus": true, "ask": ask]
@@ -180,6 +186,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         let sid = info["session"] as? String
         let bus = info["bus"] as? String, thread = info["thread"] as? String, to = info["to"] as? String
         let ask = info["ask"] as? String
+        let effort = info["effort"] as? Int64
         let url = (info["url"] as? String).flatMap(URL.init(string:))
         let action = (info["focus"] as? Bool) == true && response.actionIdentifier == UNNotificationDefaultActionIdentifier
             ? "focus" : response.actionIdentifier
@@ -187,6 +194,11 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
             defer { completionHandler() }
             if let url {
                 if action == UNNotificationDefaultActionIdentifier, url.scheme == "https" { NSWorkspace.shared.open(url) }
+            } else if let effort {
+                // "Put the effort back?": the window lists the lowered sessions.
+                guard action == UNNotificationDefaultActionIdentifier, let card = self.model?.quotaCards.first(where: { $0.profileID == effort }) else { return }
+                self.model?.switchRequest = .init(card: card, mode: .effort)
+                AppActivation.bringToFront()
             } else if let ask, action == "perm.allow" || action == "perm.deny" {
                 AgtLog.shared.info("réponse à la notification : permission \(action) \(ask.prefix(8))")
                 self.model?.decidePermission(id: ask, allow: action == "perm.allow")
@@ -209,8 +221,10 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     /// Response to a notification: "Réveiller", or click → the session's detail pane (P4).
     func respond(action: String, session sid: String) {
         guard let model else { return }
-        AgtLog.shared.info("réponse à la notification : \(action == "wake" ? "Réveiller" : action == "focus" ? "aller à l'onglet" : "ouvrir la fiche") \(sid)")
-        if action == "wake", let s = model.session(sid) {
+        AgtLog.shared.info("réponse à la notification : \(action == "wake" ? "Réveiller" : action == "wakeup.cancel" ? "annuler le réveil" : action == "focus" ? "aller à l'onglet" : "ouvrir la fiche") \(sid)")
+        if action == "wakeup.cancel" {
+            model.cancelScheduledWake(sid)
+        } else if action == "wake", let s = model.session(sid) {
             model.wake([s])
         } else if action == "focus", let s = model.session(sid), s.state.isLive {
             // Same path as the detail pane's "Aller à l'onglet".

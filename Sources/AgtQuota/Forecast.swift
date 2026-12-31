@@ -93,6 +93,13 @@ public struct QuotaForecast: Equatable, Sendable {
         let age = now.timeIntervalSince(observedAt)
         return age >= -60 && age <= 15 * 60 && now < reset
     }
+    /// Beyond this age a reading no longer says where the quota stands.
+    public static let oldAfter: TimeInterval = 3_600
+    /// The reading is over an hour old: the account may have been used since, from this Mac or another one, so neither
+    /// the pace nor the projection holds. A limit already used up is the exception: it stays so until its reset.
+    public func isOld(at now: Date) -> Bool {
+        now.timeIntervalSince(observedAt) > Self.oldAfter && !(remaining <= 0 && now < reset)
+    }
 
     /// What would remain at a steady pace: 100% at the opening of the cycle, 0% at the reset. Before an
     /// early reset, the steady pace of the nominal window.
@@ -297,7 +304,8 @@ public enum QuotaCurve {
 
 /// The sentence that says whether the limits hold until their reset.
 public struct QuotaVerdict: Equatable, Sendable {
-    public enum Level: Sendable { case ok, tight, risk }
+    /// `old`: the reading is too old for a verdict.
+    public enum Level: String, Sendable { case ok, tight, risk, old }
     public var level: Level
     public var headline: String
     public var detail: String
@@ -349,6 +357,11 @@ public enum QuotaText {
         return delta > 0 ? L(format: "+%@ pts ahead", m) : L(format: "−%@ pts behind", m)
     }
 
+    /// When a reading was taken: 14:30, or Wed 30, 01:54 if it was not today.
+    public static func readDate(_ d: Date, now: Date) -> String {
+        Calendar.current.isDate(d, inSameDayAs: now) ? format(d, "HH:mm") : format(d, "EEE d HH:mm")
+    }
+
     /// Friday 09:00, or 14:30 if it is today.
     public static func resetDate(_ d: Date, now: Date = Date()) -> String {
         Calendar.current.isDate(d, inSameDayAs: now) ? format(d, "HH:mm") : format(d, "EEEE d MMMM HH:mm")
@@ -356,18 +369,31 @@ public enum QuotaText {
 }
 
 public enum QuotaVerdicts {
-    /// The session comes first: it is the one that blocks earliest.
-    public static func verdict(session: QuotaForecast?, weekly: QuotaForecast?, now: Date) -> QuotaVerdict? {
+    /// The session comes first: it is the one that blocks earliest. An old reading gets no verdict, only its date and
+    /// `reason`, why no newer one came (the profile's reading error).
+    public static func verdict(session: QuotaForecast?, weekly: QuotaForecast?, now: Date, reason: String? = nil) -> QuotaVerdict? {
+        let old = [weekly, session].compactMap { $0 }.first { $0.isOld(at: now) }
+        let session = session.flatMap { $0.isOld(at: now) ? nil : $0 }
+        let weekly = weekly.flatMap { $0.isOld(at: now) ? nil : $0 }
         if let s = session, let v = runOut(s, emptiesAt: { L(format: "The session runs out around %@.", $0) },
                                            reached: L("Session used up."), now: now) { return v }
         if let w = weekly, let v = runOut(w, emptiesAt: { L(format: "The weekly limit runs out around %@.", $0) },
                                           reached: L("Weekly limit reached."), now: now) { return v }
         if let w = weekly, let v = tight(w, now: now) { return v }
+        if let old { return outdated(old, now: now, reason: reason) }
         guard session != nil || weekly != nil else { return nil }
         return QuotaVerdict(level: .ok, headline: L("On track."),
                             detail: session != nil && weekly != nil
                                 ? L("At this pace, both limits last until they reset.")
                                 : L("At this pace, the limit lasts until it resets."))
+    }
+
+    static func outdated(_ f: QuotaForecast, now: Date, reason: String?) -> QuotaVerdict {
+        let read = QuotaText.readDate(f.observedAt, now: now)
+        var detail = f.reset <= now ? L(format: "Last read %@, before the reset.", read)
+                                    : L(format: "Last read %@, the quota may have been used since.", read)
+        if let r = reason, let first = r.first { detail += " " + first.uppercased() + r.dropFirst() + "." }
+        return QuotaVerdict(level: .old, headline: L("Old reading."), detail: detail)
     }
 
     static func runOut(_ f: QuotaForecast, emptiesAt: (String) -> String, reached: String, now: Date) -> QuotaVerdict? {

@@ -34,10 +34,12 @@ public enum RoomInbox {
         // items wait for the end of the turn that starts.
         let pending = pending.filter { $0.source != headsUpSource && $0.source != openItemsSource }
         let limits = pending.filter { $0.source == limitSource }
-        let ctx = messages(pending.filter { $0.source != limitSource })
-        guard !limits.isEmpty else { return ctx }
-        // The user typed: they have taken over, the resume request is only news.
-        return ([limitResetNote, ctx?.text].compactMap { $0 }.joined(separator: "\n\n"), limits.map(\.id) + (ctx?.ids ?? []))
+        let missed = pending.filter { $0.source == wakeupSource }
+        let ctx = messages(pending.filter { $0.source != limitSource && $0.source != wakeupSource })
+        guard !limits.isEmpty || !missed.isEmpty else { return ctx }
+        // The user typed: they have taken over. The resume request is only news, a missed wake-up is theirs to decide.
+        let notes = (limits.isEmpty ? [] : [limitResetNote]) + (missed.isEmpty ? [] : [([wakeupNote] + missed.map(\.text)).joined(separator: "\n\n")])
+        return ((notes + [ctx?.text].compactMap { $0 }).joined(separator: "\n\n"), (limits + missed).map(\.id) + (ctx?.ids ?? []))
     }
 
     /// Source of the resume request queued when a usage limit resets (`LimitWake`). The daemon writes it
@@ -56,6 +58,19 @@ public enum RoomInbox {
     /// the auto-wake safeguard. Delivered by the watch only, to a session at rest: in the middle of a turn it would pull
     /// the session away from what it is doing.
     public static let openItemsSource = "open-items"
+
+    /// Source of the prompt of a scheduled wake-up that Claude Code could not run, the session being closed at its time
+    /// (`ScheduledWake`). Written by the session itself and handed over by the daemon: an instruction, without the
+    /// auto-wake safeguard. Delivered by the watch only to a session at rest.
+    public static let wakeupSource = "wakeup"
+
+    static var wakeupResume: String {
+        L("SCHEDULED WAKE-UP, handed over by Agent Companion: the session was not open at the time it had set, so Claude Code did not run its wake-up. First check that what it says still holds, given how late it is, then carry on with it. The user typed nothing and may not be reading: anything that needs their decision waits for them.")
+    }
+
+    static var wakeupNote: String {
+        L("Agent Companion: this session missed a wake-up it had scheduled, given below. The user has just written: their message comes first. Then tell them about the wake-up and ask whether to run it.")
+    }
 
     static var limitResetNote: String { L("Agent Companion: the usage limit that stopped this session has reset.") }
 
@@ -163,10 +178,17 @@ public enum RoomInbox {
         // it asks for. They wake the session again at the end of that turn.
         let limits = pending.filter { $0.source == limitSource }
         if let first = limits.map(\.createdAt).min() { return (arrivalLine(first, from: limits) + "\n" + limitResume, limits.map(\.id)) }
+        // Same for a missed wake-up, whose prompt is work too.
+        let missed = pending.filter { $0.source == wakeupSource }
+        if atRest, !working, let first = missed.map(\.createdAt).min() {
+            return (([arrivalLine(first, from: missed) + "\n" + wakeupResume] + missed.map(\.text)).joined(separator: "\n\n"), missed.map(\.id))
+        }
         // Same for the open items: alone, and first, the user asked for them.
         let items = pending.filter { $0.source == openItemsSource }
         if atRest, !working, let last = items.last { return (arrivalLine(last.createdAt, from: [last]) + "\n" + last.text, items.map(\.id)) }
-        guard pending.contains(where: { !callsForNoReply($0.text) && $0.source != openItemsSource }), let ctx = context(pending) else { return nil }
+        // A session at work gets its missed wake-ups at the end of its turn.
+        let rest = pending.filter { $0.source != wakeupSource }
+        guard rest.contains(where: { !callsForNoReply($0.text) && $0.source != openItemsSource }), let ctx = context(rest) else { return nil }
         let first = pending.filter { ctx.ids.contains($0.id) }.map(\.createdAt).min() ?? nowMs()
         return (arrivalLine(first, from: pending.filter { ctx.ids.contains($0.id) }) + "\n" + wakeNotice + "\n\n" + ctx.text, ctx.ids)
     }
@@ -186,6 +208,7 @@ public enum RoomInbox {
         func unique(_ xs: [String]) -> [String] { xs.reduce(into: []) { if !$0.contains($1) { $0.append($1) } } }
         var parts: [String] = []
         if items.contains(where: { $0.source == limitSource || $0.source == headsUpSource }) { parts.append("⚠️ " + L("Agent Companion notice")) }
+        if items.contains(where: { $0.source == wakeupSource }) { parts.append("⏰ " + L("Scheduled wake-up")) }
         if items.contains(where: { $0.source == openItemsSource }) { parts.append("☑️ " + L("Open items, asked from Agent Companion")) }
         let authors = unique(items.filter { $0.source == "bus" }.map(\.author))
         if !authors.isEmpty { parts.append("📬 " + L(format: "Message from %@", authors.joined(separator: ", "))) }

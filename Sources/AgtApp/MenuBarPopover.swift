@@ -52,6 +52,7 @@ struct MenuBarPopover: View {
                         .buttonStyle(.plain)
                     }
                     PopoverCacheRow(store: model.cacheCountdown)
+                    if !model.quotaCards.isEmpty { CurrentSetupView(compact: true) }
                     if model.quotaCards.count > 1 {
                         PopoverProfileTabs(cards: model.quotaCards, selected: selected?.profileID) { selectedRaw = Int($0) }
                     }
@@ -301,16 +302,16 @@ private struct PopoverQuotaCard: View {
                 if let at = card.readAt {
                     HStack(spacing: 5) {
                         Circle().fill(card.error == nil && nowMs() - at < 15 * 60_000 ? theme.ok : theme.warn).frame(width: 6, height: 6)
-                        Text(QuotaText.format(Date(ms: at), "HH:mm")).font(.system(size: 11)).foregroundStyle(theme.muted).monospacedDigit()
+                        Text(QuotaText.readDate(Date(ms: at), now: now)).font(.system(size: 11)).foregroundStyle(theme.muted).monospacedDigit()
                     }
                     .help(card.error ?? L("Time of the last reading"))
                 }
             }
-            if let v = QuotaVerdicts.verdict(session: session, weekly: weekly, now: now) {
+            if let v = card.verdict(now: now) {
                 HStack(alignment: .firstTextBaseline, spacing: 7) {
-                    Image(systemName: v.level == .ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
+                    Image(systemName: v.symbol)
                         .font(.system(size: 11)).foregroundStyle(theme.tone(v.level)).accessibilityHidden(true)
-                    (Text(v.headline).fontWeight(.semibold).foregroundStyle(v.level == .ok ? theme.text : theme.tone(v.level))
+                    (Text(v.headline).fontWeight(.semibold).foregroundStyle(v.plainHeadline ? theme.text : theme.tone(v.level))
                         + Text(" " + v.detail).foregroundStyle(theme.muted))
                         .font(.system(size: 12)).monospacedDigit().fixedSize(horizontal: false, vertical: true)
                 }
@@ -322,10 +323,10 @@ private struct PopoverQuotaCard: View {
                 HStack(spacing: 8) {
                     if card.hasSessionLimit {
                         PopoverLimit(title: "5 hours", forecast: session, used: card.win("five_hour")?.utilization,
-                                     resetsAt: card.win("five_hour")?.resetsAt.map { Date(ms: $0) }, now: now)
+                                     resetsAt: card.win("five_hour")?.resetsAt.map { Date(ms: $0) }, now: now, cardIsOld: card.isOld(now: now))
                     }
                     PopoverLimit(title: "Week", forecast: weekly, used: card.win("seven_day")?.utilization,
-                                 resetsAt: card.win("seven_day")?.resetsAt.map { Date(ms: $0) }, now: now)
+                                 resetsAt: card.win("seven_day")?.resetsAt.map { Date(ms: $0) }, now: now, cardIsOld: card.isOld(now: now))
                 }
                 if let weekly {
                     QuotaChartView(forecast: weekly, samples: samples(weekly), earlier: earlier(weekly), tint: theme.accent, now: now, height: 84, compact: true)
@@ -352,16 +353,22 @@ private struct PopoverLimit: View {
     let used: Double?
     let resetsAt: Date?
     let now: Date
+    /// The card's reading, for a window without a forecast (closed since).
+    let cardIsOld: Bool
 
     var reset: Date? { forecast?.reset ?? resetsAt }
+    var old: Bool { forecast?.isOld(at: now) ?? cardIsOld }
+    /// nil when the window closed after an old reading: another one may have opened since.
     var remaining: Double? {
+        let closed = reset.map { $0 <= now } ?? false
+        if old, closed { return nil }
         if let forecast { return forecast.remaining }
-        if reset.map({ $0 <= now }) ?? false { return 100 }
+        if closed { return 100 }
         return used.map { max(0, min(100, 100 - $0)) }
     }
 
     var body: some View {
-        let behind = forecast?.runsOut ?? false
+        let behind = !old && (forecast?.runsOut ?? false)
         VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 4) {
                 Text(title).font(.system(size: 10, weight: .semibold)).textCase(.uppercase).tracking(0.5).foregroundStyle(theme.muted)
@@ -376,12 +383,12 @@ private struct PopoverLimit: View {
             HStack(alignment: .firstTextBaseline, spacing: 4) {
                 Text(remaining.map(QuotaText.percent) ?? "—")
                     .font(.system(size: 24, weight: .semibold, design: .rounded)).monospacedDigit()
-                    .foregroundStyle(behind ? theme.bad : theme.text)
+                    .foregroundStyle(old ? theme.muted : behind ? theme.bad : theme.text)
                     .contentTransition(.numericText())
                 Text("left").font(.system(size: 11)).foregroundStyle(theme.muted)
             }
             .lineLimit(1).minimumScaleFactor(0.7)
-            if let forecast { LimitBadge(forecast: forecast) }
+            if let forecast, !old { LimitBadge(forecast: forecast) }
         }
         .padding(10)
         .frame(maxWidth: .infinity, alignment: .leading)

@@ -443,7 +443,6 @@ private struct DiagonalHalf: Shape {
 struct ProfilesSettings: View {
     @EnvironmentObject var model: AppModel
     @State private var labels: [Int64: String] = [:]
-    @State private var pinned: Int64? = nil
     @State private var shellInstalled = false
     @State private var message: SettingsMessage?
     @State private var direct = false
@@ -471,8 +470,7 @@ struct ProfilesSettings: View {
         shellInstalled = ShellHook.installed(rc: rc)
         shellConflict = ShellHook.conflict(rc: rc)
         shellOutdated = ShellHook.outdated(rc: rc)
-        let v = (try? model.openDB()?.read { try String.fetchOne($0, sql: "SELECT value FROM settings WHERE key='profiles.pinned'") }) ?? nil
-        pinned = v.flatMap { Int64($0) }
+        model.refreshSetup()
         rules = FolderRules.decode((try? model.openDB()?.read {
             try String.fetchOne($0, sql: "SELECT value FROM settings WHERE key=?", arguments: [FolderRules.key])
         }) ?? nil)
@@ -498,13 +496,27 @@ struct ProfilesSettings: View {
 
     /// Multi-account spec: profile for new sessions and the shell's claude function.
     private var newSessions: some View {
-        Section("New sessions") {
-            Picker("Profile used", selection: Binding(get: { pinned ?? -1 }, set: { v in
-                pinned = v < 0 ? nil : v
-                Task { await model.act("profiles.pin", v < 0 ? [:] : ["id": .int(v)], onRefused: { message = .failure($0) }) }
+        Section("Right now, I use") {
+            Picker("Profile used", selection: Binding(get: { model.currentSetup.account ?? -1 }, set: { v in
+                change(["account": v < 0 ? .null : .int(v)])
             })) {
                 Text("Automatic: folder rule, otherwise the most headroom").tag(Int64(-1))
                 ForEach(claudeProfiles.filter(\.enabled), id: \.id) { p in Text(p.displayLabel).tag(p.id) }
+            }
+            Picker("Model", selection: Binding(get: { model.currentSetup.model ?? "" }, set: { change(["model": $0.isEmpty ? .null : .string($0)]) })) {
+                Text("Unchanged: the session's own, or the account's default").tag("")
+                ForEach(modelChoices, id: \.self) { Text(CurrentSetupView.modelName($0)).tag($0) }
+            }
+            Picker("Effort", selection: Binding(get: { model.currentSetup.effort ?? "" }, set: { change(["effort": $0.isEmpty ? .null : .string($0)]) })) {
+                Text("The account's default").tag("")
+                ForEach(EffortLevel.order, id: \.self) { Text($0).tag($0) }
+            }
+            Toggle(isOn: Binding(get: { model.currentSetup.resumes }, set: { change(["resumes": .bool($0)]) })) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Also for resumed sessions")
+                    Text("A session is copied to this account if needed. One used within the last hour keeps its account and its model, because its cache is still warm. Applies to sessions opened by Agent Companion.")
+                        .font(Typo.secondary).foregroundStyle(.secondary)
+                }
             }
             HStack {
                 VStack(alignment: .leading, spacing: 2) {
@@ -544,6 +556,13 @@ struct ProfilesSettings: View {
             }
         }
     }
+
+    /// A full model name set with `agco use` stays in the list.
+    private var modelChoices: [String] {
+        CurrentSetup.models + (model.currentSetup.model.map { CurrentSetup.models.contains($0) ? [] : [$0] } ?? [])
+    }
+
+    private func change(_ c: [String: JSONValue]) { model.setSetup(c, onRefused: { message = .failure($0) }) }
 
     private var followedProfiles: [ProfileRow] { claudeProfiles.filter(\.enabled) }
 
@@ -894,6 +913,8 @@ final class HibernationSettingsModel: ObservableObject {
     @Published var sensitivity = "normal"
     @Published var floorMinutes = 30.0
     @Published var keepFloor = 3
+    /// Not a hibernation rule (`ScheduledWake.keepOnCloseKey`): it applies with automatic sleep off too.
+    @Published var keepOnClose = true
     @Published var now: Snapshot?
     @Published var lastRun: String?
     @Published var message: SettingsMessage?
@@ -940,7 +961,9 @@ final class HibernationSettingsModel: ObservableObject {
             sensitivity = v["hibernation.sensitivity"]?.stringValue ?? "normal"
             floorMinutes = v["hibernation.floor_minutes"]?.doubleValue ?? 30
             keepFloor = Int(v["hibernation.keep_floor"]?.intValue ?? 3)
-            server = ["enabled": .bool(enabled), "mode": .string(observe ? "observe" : "act"), "idle_hours": .double(idleHours),
+            keepOnClose = v[ScheduledWake.keepOnCloseKey]?.boolValue ?? true
+            server = [ScheduledWake.keepOnCloseKey: .bool(keepOnClose),
+                      "enabled": .bool(enabled), "mode": .string(observe ? "observe" : "act"), "idle_hours": .double(idleHours),
                       "keep_recent": .int(Int64(keepRecent)), "policy": .string(policy), "adaptive": .bool(adaptive),
                       "sensitivity": .string(sensitivity), "floor_minutes": .double(floorMinutes), "keep_floor": .int(Int64(keepFloor))]
             if let lr = v["hibernation.last_run"], lr != .null {
@@ -962,6 +985,13 @@ final class HibernationSettingsModel: ObservableObject {
             await model.act("settings.set", ["key": .string("hibernation.\(key)"), "value": value], onRefused: { self.message = .failure($0) })
             await refresh(model)
         }
+    }
+
+    func setKeepOnClose(_ model: AppModel, _ on: Bool) {
+        let key = ScheduledWake.keepOnCloseKey
+        guard loaded, server[key] != .bool(on) else { return }
+        server[key] = .bool(on)
+        Task { await model.act("settings.set", ["key": .string(key), "value": .bool(on)], onRefused: { self.message = .failure($0) }) }
     }
 
     func refresh(_ model: AppModel) async {
@@ -1078,7 +1108,7 @@ struct HibernationSettings: View {
                     Stepper(L(format: "After %@ idle", PressureTable.delay(h.idleHours)), value: $h.idleHours, in: 1...168)
                 }
                 Stepper(Self.keepLabel(h.keepRecent), value: $h.keepRecent, in: 0...30)
-                Text("Also never put to sleep: pinned or busy sessions, and those with a running command or a scheduled wakeup.")
+                Text("Also never put to sleep: pinned or busy sessions, those with a running command, and those with a wake-up due within the hour or that sleep would cancel. A session with a later wake-up sleeps until then: Agent Companion reopens it for it.")
                     .font(Typo.secondary).foregroundStyle(.secondary)
             } header: {
                 SectionHeading("Rules", "What decides, in normal conditions, which idle sessions are put to sleep.")
@@ -1119,9 +1149,17 @@ struct HibernationSettings: View {
             } header: {
                 SectionHeading("Right now", "What these settings produce right now, given the Mac's current memory.")
             }
+            Section {
+                Toggle("Reopen a closed session for its wake-up", isOn: $h.keepOnClose)
+                Text("A session whose tab you close (⌘W) while it has a one-time wake-up to come (CronCreate) is reopened two minutes before, as if you had put it to sleep. A notification tells you when you close it, with a button to leave it closed. With /exit, Claude Code asks you first: “Exit and stop tasks” cancels the wake-up.")
+                    .font(Typo.secondary).foregroundStyle(.secondary)
+            } header: {
+                SectionHeading("Scheduled wake-ups", "Sessions Claude Code has to wake at a given time.")
+            }
             KeepAwakeSection()
         }
         .formStyle(.grouped)
+        .onChange(of: h.keepOnClose) { _, v in h.setKeepOnClose(model, v) }
         .onChange(of: h.enabled) { _, v in h.set(model, "enabled", .bool(v)) }
         .onChange(of: h.observe) { _, v in h.set(model, "mode", .string(v ? "observe" : "act")) }
         .onChange(of: h.policy) { _, v in h.set(model, "policy", .string(v)) }

@@ -140,7 +140,7 @@ SESSIONS = [
          tags=["terraform", "infra", "upgrade"],
          points=["Book the production window", "Pin the AWS provider before upgrading production"]),
     dict(slug="batch-inserts", profile="work", project="data-pipeline", branch="perf/batch-inserts",
-         model="claude-opus-5-5", state="asleep:manual", ago=310, turns=52, mem=0, freed=412,
+         model="claude-opus-5-5", state="asleep:manual", ago=310, turns=52, mem=0, freed=412, wake=165,
          title="Batch inserts: 4x faster nightly load",
          prompt="The nightly load takes 50 minutes, most of it in row-by-row inserts. Batch them and measure.",
          files=["pipeline/load/writer.py", "pipeline/load/batching.py", "tests/load/test_batching.py", "bench/nightly.py"],
@@ -534,6 +534,9 @@ def seed_db(home):
                               VALUES(?,?,?,?,?,?,?)""",
                            (session, at + 20 * 60_000, f"cd '{cwd}' && CLAUDE_CONFIG_DIR='{config}' claude --resume '{session}'",
                             cwd, profile_id[s["profile"]], s["state"].split(":")[1], s["freed"] * 1_000_000))
+        # Réveil programmé d'une session endormie (`ScheduledWake`) : dans `wake` minutes.
+        plans = [dict(session=sid(s["slug"]), at=now_ms + s["wake"] * 60_000, createdAt=now_ms) for s in SESSIONS if s.get("wake")]
+        db.execute("INSERT OR REPLACE INTO settings(key, value) VALUES('sessions.scheduled_wakeups', ?)", (json.dumps(plans),))
         # Heure de fermeture : les transcripts viennent d'être écrits, leur date dirait « à l'instant » partout.
         for s in all_sessions():
             if s["state"] == "closed" or s["state"].startswith("asleep"):

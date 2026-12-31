@@ -101,7 +101,7 @@ public struct UsageMix: Equatable, Sendable {
     public var efforts: [EffortLine] = []
 
     /// Order of Claude Code effort levels; an unknown level comes after.
-    public static let effortLevels = ["low", "medium", "high", "xhigh", "max"]
+    public static let effortLevels = EffortLevel.order
     /// Efforts whose thinking costs: those that switching to medium would lower.
     public var highEfforts: [EffortLine] { efforts.filter { ["high", "xhigh", "max"].contains($0.effort) } }
     public var lowEffortCost: Double { efforts.filter { ["low", "medium"].contains($0.effort) }.reduce(0) { $0 + $1.cost } }

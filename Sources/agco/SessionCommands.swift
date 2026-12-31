@@ -205,6 +205,7 @@ struct ShowCommand: ParsableCommand {
         print("\(s.title)")
         print("\(stateSymbol(s.state)) \(s.state.label) · \(s.id)")
         if let w = s.waitingFor { print("✋ \(Waiting.label(w, since: s.statusSince))") }
+        if let at = s.wakeAt { print("⏰ " + L(format: "wakes at %@", ScheduledWake.time(at))) }
         if s.isStalled, let since = s.noOutputSince { print("⚠️ \(StallDetector.label(since: since))") }
         print(L(format: "project  %@", s.project ?? "—") + (s.gitBranch.map { " (\($0))" } ?? ""))
         print(L(format: "period   %@ → %@ · %lld messages · %lld tool calls", dateString(s.startedAt), dateString(s.lastMessageAt), s.messageCount, d.toolCallCount))

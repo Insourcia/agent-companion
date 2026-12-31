@@ -37,6 +37,13 @@ missing and leaves alone what differs on both sides.
 The choice, in order: an account named on the command line, the profile of the session being resumed, the pinned
 profile, a folder rule, otherwise the profile with the most headroom on its quotas.
 
+- “Right now, I use” (top of “Quotas”, menu bar window, Settings › Profiles) sets the account, model and effort of new
+  sessions and, with “Also for resumed sessions”, of the ones Agent Companion resumes: the session is copied to that
+  account first if needed. A session whose prompt cache is still warm keeps its account and model, unless its account is
+  at its limit. “Always keep its own account and model” on a session leaves it out, “Resume as it was” does it once.
+  `agco use` shows the choice, `agco use --account <profile> --model opus --effort low` sets it (`auto` undoes one),
+  `--no-resumed` limits it to new sessions, `--keep <session>` leaves one out, `agco wake <session> --as-is` once.
+  A `claude --resume` typed by hand is not covered.
 - Pin a profile for every new session: `agco profiles pin <profile>`; back to automatic: `agco profiles pin --auto`.
   In the app: Settings › “Profiles” › “Profile used”.
 - Folder rule, for a project that must always use one account:

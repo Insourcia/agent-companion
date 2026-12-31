@@ -77,7 +77,7 @@ struct RootView: View {
         }
         .sheet(item: $model.shownAnalysis) { a in AnalysisSheet(analysis: a) }
         .sheet(item: $model.exportTarget) { t in ExportSheet(target: t) }
-        .sheet(item: $model.switchFrom) { ProfileSwitchSheet(from: $0) }
+        .sheet(item: $model.switchRequest) { ProfileSwitchSheet(from: $0.card, mode: $0.mode) }
         .sheet(isPresented: $model.showRestart) { RestartSessionsSheet() }
         .navigationTitle(model.pane.label)
         .onChange(of: model.settingsRequest) { _, pane in
@@ -335,9 +335,13 @@ struct AppCommands: Commands {
             // Always reachable, whatever the quotas: one entry per profile that has another account to move to.
             let movable = model.quotaCards.filter { c in model.quotaCards.contains { ProfileSwitchSheet.isTarget($0, for: c) } }
             Menu("Move recent sessions from") {
-                ForEach(movable) { c in Button(c.label) { model.switchFrom = c } }
+                ForEach(movable) { c in Button(c.label) { model.switchRequest = .init(card: c, mode: .move) } }
             }
             .disabled(movable.isEmpty)
+            Menu("Change the effort of open sessions of") {
+                ForEach(model.quotaCards) { c in Button(c.label) { model.switchRequest = .init(card: c, mode: .effort) } }
+            }
+            .disabled(model.quotaCards.isEmpty)
             Button("Restart open sessions…") { model.showRestart = true }
             Divider()
             Button("Go to tab / Wake") { model.primaryAction(model.selection) }

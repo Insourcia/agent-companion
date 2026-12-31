@@ -338,10 +338,11 @@ extension Services {
                 throw AgtError.invalid(L(format: "folder not found: %@", cwd))
             }
             let configDir = try newSessionProfile(d, cwd: cwd)
+            let setup = try d.db.read { try CurrentSetup.load($0) }
             let id = UUID().uuidString.lowercased()
             let brief = BusStart.prompt(bus: name, busLabel: c.label, thread: thread, me: c.identity, messages: messages)
             let file = try BusStart.writePrompt(brief.text, session: id)
-            let cmd = BusStart.launchCommand(cwd: cwd, configDir: configDir, session: id, promptFile: file)
+            let cmd = BusStart.launchCommand(cwd: cwd, configDir: configDir, session: id, promptFile: file, model: setup.model, effort: setup.effort)
             busStarts.add(id, .init(bus: name, identity: c.identity, thread: thread, carried: brief.carried, promptFile: file, at: nowMs()))
             var out: [String: JSONValue]
             do {

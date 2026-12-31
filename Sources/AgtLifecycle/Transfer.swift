@@ -15,6 +15,22 @@ public final class Transfer: @unchecked Sendable {
     public init(lifecycle: Lifecycle, supportDir: URL) {
         self.lifecycle = lifecycle
         self.supportDir = supportDir
+        lifecycle.bringCopy = { [weak self] id, dir in
+            guard let self else { return }
+            _ = try self.bring(id, to: try self.profile(dir))
+        }
+    }
+
+    /// Copies or updates the session in `dest` unless its copy there is up to date; returns what was done.
+    @discardableResult
+    public func bring(_ id: String, to dest: ProfileRow) throws -> String? {
+        let state = try lifecycle.db.read { db in
+            try String.fetchOne(db, sql: """
+                SELECT state FROM session_copies WHERE session_id=? AND profile_id=? AND is_subagent=0 AND state IS NOT 'gone'
+                ORDER BY uuid_count DESC LIMIT 1
+                """, arguments: [id, dest.id])
+        }
+        return state == "identical" ? nil : try move(id, to: dest.configDir).action
     }
 
     /// Claude Code project folder name: every character outside [A-Za-z0-9] becomes "-".

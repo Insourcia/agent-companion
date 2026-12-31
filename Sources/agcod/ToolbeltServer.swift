@@ -261,7 +261,9 @@ final class ToolbeltServer: @unchecked Sendable {
         if let w = s.waitingFor { o["waiting"] = .string(Waiting.label(w)) }
         if s.isUnread { o["unread"] = .bool(true) }
         if s.isStalled { o["stalled"] = .bool(true) }
+        if s.isOpenCode { o["no_sleep"] = .bool(true) }
         if let at = s.sleptAt { o["slept_at"] = .int(at) }
+        if let at = s.wakeAt { o["wake_at"] = .string(ScheduledWake.time(at)) }
         if s.isArchived { o["archived"] = .bool(true) }
         if let at = s.lastMessageAt { o["last_at"] = .int(at) }
         // When it last changed state, which orders the open sessions (`ToolbeltPage`): unlike its last message, this
@@ -339,12 +341,16 @@ final class ToolbeltServer: @unchecked Sendable {
                 let a = QuotaQueries.adaptation(w, readAt: readAt, history: hist[c.profileID]?[w.window] ?? [], now: now)
                 if let f = QuotaForecast(window: w.window, utilization: w.utilization, resetsAt: w.resetsAt, readAt: readAt,
                                          cycleStart: a.cycleStart.map { Int64($0.timeIntervalSince1970 * 1000) }, rhythm: a.rhythm?.perHour) {
-                    o["pace"] = .double((f.paceDelta * 10).rounded() / 10)
+                    if f.isOld(at: now) {
+                        o["read"] = .string(QuotaText.readDate(f.observedAt, now: now))
+                    } else {
+                        o["pace"] = .double((f.paceDelta * 10).rounded() / 10)
+                    }
                     o["remaining"] = .double((f.remaining * 10).rounded() / 10)
-                    // Same verdict as the menu bar dot: on track, tight or at risk.
+                    // Same verdict as the menu bar dot: on track, tight, at risk, or a reading too old to tell.
                     let five = w.window == "five_hour"
                     if let v = QuotaVerdicts.verdict(session: five ? f : nil, weekly: five ? nil : f, now: now) {
-                        o["level"] = .string(v.level == .risk ? "risk" : v.level == .tight ? "tight" : "ok")
+                        o["level"] = .string(v.level.rawValue)
                     }
                 }
                 return .object(o)

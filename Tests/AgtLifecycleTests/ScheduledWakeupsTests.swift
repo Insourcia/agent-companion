@@ -1,3 +1,4 @@
+import AgtCore
 @testable import AgtLifecycle
 import Foundation
 import Testing
@@ -20,6 +21,13 @@ import Testing
     func loop(_ input: String, at: Int64) -> String {
         #"{"type":"assistant","timestamp":"\#(iso(at))","message":{"role":"assistant","content":[{"type":"tool_use","id":"tu_w","name":"ScheduleWakeup","input":\#(input)}]}}"#
     }
+    func call(_ id: String, prompt: String, at: Int64) -> String {
+        #"{"type":"assistant","timestamp":"\#(iso(at))","message":{"role":"assistant","content":[{"type":"tool_use","id":"tu_\#(id)","name":"CronCreate","input":{"cron":"47 12 * * *","prompt":"\#(prompt)","recurring":false}}]}}"#
+    }
+    func fired(_ id: String, at: Int64) -> String {
+        #"{"type":"system","subtype":"scheduled_task_fire","timestamp":"\#(iso(at))","taskId":"\#(id)","cron":"47 12 * * *","prompt":"x"}"#
+    }
+    func split(_ lines: [String]) -> [Substring] { lines.joined(separator: "\n").split(separator: "\n") }
     func pending(_ lines: [String], now: Int64, start: Int64 = 0) -> [String] {
         ScheduledWakeups.pending(lines: lines.joined(separator: "\n").split(separator: "\n"), now: now, processStart: start).map(\.id)
     }
@@ -36,10 +44,26 @@ import Testing
         #expect(pending(lines, now: t0 + 60_000) == ["b2"], "remplacé : seul le nouveau compte")
     }
 
-    @Test func aRecurringCronLastsSevenDays() {
+    @Test func exitStopsTheWakeupsItSaysItStops() {
+        let carry = { (tasks: String, ended: String) in
+            #"{"type":"attachment","timestamp":"\#(iso(t0 + 1000))","attachment":{"type":"session_cron_carry","tasks":[\#(tasks)]\#(ended)}}"#
+        }
+        let two = [create("a1", at: t0, next: t0 + 3_600_000), create("b2", at: t0, next: t0 + 7_200_000)]
+        #expect(pending(two + [carry("", #","ended":["a1"]"#)], now: t0 + 60_000) == ["b2"], "Exit and stop tasks")
+        #expect(pending(two + [carry(#"{"id":"a1"}"#, "")], now: t0 + 60_000) == ["a1", "b2"], "carried over, not stopped")
+    }
+
+    @Test func aSessionMovedToTheBackgroundLeavesItsWakeupsThere() {
+        let moved = #"{"type":"continued-in","timestamp":"\#(iso(t0 + 1000))","sessionId":"s","continuedInSessionId":"t"}"#
+        let lines = [create("a1", at: t0, next: t0 + 3_600_000), moved]
+        #expect(pending(lines, now: t0 + 60_000).isEmpty, "the other session runs it")
+        #expect(pending(lines + [create("b2", at: t0 + 2000, next: t0 + 3_600_000)], now: t0 + 60_000) == ["b2"], "scheduled since")
+    }
+
+    @Test func aRecurringCronLastsThirtyDays() {
         let lines = [create("r1", at: t0, next: t0 + 60_000, recurring: true)]
-        #expect(pending(lines, now: t0 + 6 * 24 * 3_600_000) == ["r1"])
-        #expect(pending(lines, now: t0 + 8 * 24 * 3_600_000).isEmpty, "expiré seul au bout de 7 jours")
+        #expect(pending(lines, now: t0 + 29 * 24 * 3_600_000) == ["r1"])
+        #expect(pending(lines, now: t0 + 31 * 24 * 3_600_000).isEmpty, "expires on its own after 30 days")
     }
 
     @Test func aLoopWakeupAndItsStop() {
@@ -54,11 +78,64 @@ import Testing
         #expect(pending(lines, now: t0).isEmpty)
     }
 
-    @Test func aSessionOnlyCronDiesWithItsProcess() {
-        let lines = [create("old", at: t0, next: t0 + 60_000, recurring: true), create("disk", at: t0, next: t0 + 60_000, recurring: true, durable: true),
-                     create("new", at: t0 + 7_200_000, next: t0 + 9_000_000)]
-        #expect(pending(lines, now: t0 + 7_300_000, start: t0 + 3_600_000) == ["disk", "new"],
-                "redémarrée après la création de « old » : seul un réveil durable survit")
+    @Test func aWakeupSurvivesAResumeMadeBeforeItsTime() {
+        let start = t0 + 3_600_000
+        let lines = [create("later", at: t0, next: start + 600_000), create("lost", at: t0, next: start - 1000),
+                     create("disk", at: t0, next: start - 1000, durable: true), loop(#"{"delaySeconds":3600,"prompt":"go"}"#, at: t0 + 60_000)]
+        #expect(pending(lines, now: start + 60_000, start: start) == ["later", "disk"],
+                "due before the resume: dropped by Claude Code, except a durable one; a /loop never comes back")
+        #expect(pending(lines, now: start - 60_000, start: t0 - 1000) == ["later", "lost", "disk", "loop"], "same process")
+    }
+
+    @Test func aOneShotThatRanIsNotPendingAndARecurringOneStays() {
+        let lines = [create("a1", at: t0, next: t0 + 60_000), create("r1", at: t0, next: t0 + 60_000, recurring: true),
+                     fired("a1", at: t0 + 60_000), fired("r1", at: t0 + 60_000)]
+        #expect(pending(lines, now: t0 + 90_000) == ["r1"])
+    }
+
+    @Test func aMissedWakeupComesWithItsPrompt() {
+        let due = t0 + 3_600_000
+        let lines = split([call("a1", prompt: "check the pipeline", at: t0), create("a1", at: t0, next: due),
+                           create("b2", at: t0, next: due + 3_600_000), create("old", at: t0, next: t0 + 1000),
+                           create("r1", at: t0, next: due, recurring: true)])
+        func missed(from: Int64, start: Int64, now: Int64) -> [ScheduledWakeups.Wakeup] {
+            ScheduledWakeups.missed(lines: lines, from: from, processStart: start, now: now)
+        }
+        // Resumed after the time: lost at once.
+        let late = missed(from: t0 + 60_000, start: due + 600_000, now: due + 660_000)
+        #expect(late.map(\.id) == ["a1"] && late.first?.prompt == "check the pipeline")
+        // Resumed before: Claude Code gets five minutes to run it.
+        #expect(missed(from: t0 + 60_000, start: due - 120_000, now: due + 60_000).isEmpty)
+        #expect(missed(from: t0 + 60_000, start: due - 120_000, now: due + ScheduledWake.confirmMs).map(\.id) == ["a1"])
+        // It ran, or was cancelled.
+        for end in [fired("a1", at: due), delete("a1", at: due - 1000)] {
+            #expect(ScheduledWakeups.missed(lines: lines + split([end]), from: t0 + 60_000, processStart: due - 120_000, now: due + 600_000).isEmpty)
+        }
+    }
+
+    @Test func theNextWakeupIsReadFromTheTranscript() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("agco-wake-\(UUID().uuidString).jsonl")
+        defer { try? FileManager.default.removeItem(at: file) }
+        let lines = [create("b2", at: t0, next: t0 + 7_200_000), create("a1", at: t0, next: t0 + 3_600_000),
+                     create("r1", at: t0, next: t0 + 60_000, recurring: true), loop(#"{"delaySeconds":600,"prompt":"go"}"#, at: t0)]
+        try lines.joined(separator: "\n").write(to: file, atomically: true, encoding: .utf8)
+        #expect(ScheduledWakeups.next(transcript: file.path, now: t0 + 1000) == t0 + 3_600_000, "the closest one-shot, never the others")
+        #expect(ScheduledWakeups.next(transcript: file.path, now: t0 + 3_700_000) == t0 + 7_200_000)
+        #expect(ScheduledWakeups.next(transcript: file.path, now: t0 + 7_300_000) == nil)
+        #expect(ScheduledWakeups.next(transcript: "/nowhere.jsonl", now: t0) == nil)
+    }
+
+    @Test func automaticSleepLeavesOnlyDistantOneShots() {
+        func keep(_ lines: [String], canReopen: Bool = true) -> Bool {
+            ScheduledWakeups.keepAwake(ScheduledWakeups.pending(lines: split(lines), now: t0), now: t0, canReopen: canReopen)
+        }
+        let distant = create("a1", at: t0, next: t0 + 2 * 3_600_000)
+        #expect(!keep([]) && !keep([distant]))
+        #expect(keep([distant], canReopen: false), "no terminal to reopen it in")
+        #expect(keep([distant, create("b2", at: t0, next: t0 + 1_800_000)]), "less than an hour away")
+        #expect(keep([create("r1", at: t0, next: t0 + 2 * 3_600_000, recurring: true)]))
+        #expect(keep([create("d1", at: t0, next: t0 + 2 * 3_600_000, durable: true)]))
+        #expect(keep([loop(#"{"delaySeconds":3600,"prompt":"go"}"#, at: t0)]))
     }
 }
 

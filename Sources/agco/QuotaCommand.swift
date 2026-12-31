@@ -7,7 +7,7 @@ import GRDB
 struct QuotasCommand: ParsableCommand {
     static let configuration = CommandConfiguration(commandName: "quotas",
         abstract: L("Claude Code quotas per profile (5 h window, week, per model) and switch advice."),
-        subcommands: [QuotasShowCommand.self, QuotasTeamCommand.self, QuotasCompareCommand.self, QuotasStatuslineCommand.self, QuotasDirectCommand.self], defaultSubcommand: QuotasShowCommand.self)
+        subcommands: [QuotasShowCommand.self, QuotasTeamCommand.self, QuotasCompareCommand.self, QuotasStatuslineCommand.self, QuotasDirectCommand.self, QuotasOpenWindowCommand.self], defaultSubcommand: QuotasShowCommand.self)
 }
 
 struct QuotasShowCommand: ParsableCommand {
@@ -34,13 +34,15 @@ struct QuotasShowCommand: ParsableCommand {
                 let rest = QuotaText.percent(max(0, 100 - used)).padding(toLength: 7, withPad: " ", startingAt: 0)
                 let detail = fc.map { f in
                     let r = f.reset > now ? L(format: "resets in %@", QuotaText.duration(f.reset.timeIntervalSince(now))) : L("already reset")
-                    return " " + L(format: "left · %@ · %@", QuotaText.pace(f.paceDelta), r)
+                    // No pace from an old reading: the line above gives its date, the verdict below says so.
+                    return " " + (f.isOld(at: now) ? L("left") + " · " + r : L(format: "left · %@ · %@", QuotaText.pace(f.paceDelta), r))
                 } ?? " " + L("left")
                 print("  \(label.padding(toLength: 16, withPad: " ", startingAt: 0)) \(rest)\(detail)")
             }
             let session = forecasts["five_hour"].flatMap { $0.reset > now ? $0 : nil }
             if let v = QuotaVerdicts.verdict(session: session, weekly: forecasts["seven_day"], now: now) {
-                print("  \(v.level == .risk ? "⚠" : v.level == .tight ? "~" : "✓") \(v.headline) \(v.detail)")
+                let mark = switch v.level { case .risk: "⚠"; case .tight: "~"; case .ok: "✓"; case .old: "?" }
+                print("  \(mark) \(v.headline) \(v.detail)")
             }
             if let e = p["error"]?.stringValue { print("  ! \(e)") }
             if let a = p["advice"]?.stringValue { print("  → \(a)") }
@@ -144,6 +146,37 @@ struct QuotasDirectCommand: ParsableCommand {
         let r = daemonCall("quota.direct", .object(params))
         print(r["enabled"]?.boolValue == true ? L("direct reading: on (Claude Code token, usage endpoint)")
                                                : L("direct reading: off (quotas from the statusline)"))
+    }
+}
+
+/// Opens the 5-hour window as soon as it is free (`WindowOpener`): state and counter, on or off for a profile's account.
+struct QuotasOpenWindowCommand: ParsableCommand {
+    static let configuration = CommandConfiguration(commandName: "open-window",
+        abstract: L("Open the 5-hour window as soon as it is free: status, on or off."),
+        discussion: L("""
+        Sends one word to Haiku with claude -p after each reset, day and night, while the Mac is awake. It uses a little \
+        of the account's quota, and leaves no session. Off by default.
+        """))
+    @Argument(help: ArgumentHelp(L("on or off; with no argument, shows the status."))) var state: String?
+    @Option(name: .long, help: ArgumentHelp(L("Profile (label or folder)."))) var profile: String?
+    func run() throws {
+        let cards = (daemonCall("quota.status", .object([:])).arrayValue ?? []).filter { $0["open_window"] != nil }
+        func name(_ c: JSONValue) -> String { c["label"]?.stringValue ?? "?" }
+        let chosen = profile.map { p in cards.filter { name($0) == p || ($0["config_dir"]?.stringValue as NSString?)?.lastPathComponent == p || $0["config_dir"]?.stringValue == p } } ?? cards
+        guard !chosen.isEmpty else { fail(L("No account with a 5-hour window here."), code: ExitCode.validationFailure.rawValue) }
+        if let st = state {
+            guard st == "on" || st == "off" else { fail(L("on or off expected"), code: ExitCode.validationFailure.rawValue) }
+            guard chosen.count == 1 else { fail(L(format: "Several accounts: choose one with --profile (%@).", chosen.map(name).joined(separator: ", ")), code: ExitCode.validationFailure.rawValue) }
+            let r = daemonCall("quota.open_window", ["profile": .int(chosen[0]["profile_id"]?.intValue ?? 0), "enabled": .bool(st == "on")])
+            print("\(name(chosen[0])): \(r["enabled"]?.boolValue == true ? "on" : "off")")
+            return
+        }
+        for c in chosen {
+            let o = c["open_window"]
+            print("\(name(c)): \(o?["enabled"]?.boolValue == true ? "on" : "off")"
+                + (WindowOpener.Summary(opened: Int(o?["opened"]?.intValue ?? 0), used: Int(o?["used"]?.intValue ?? 0), gainedMs: o?["gained_ms"]?.intValue ?? 0).text.map { " · \($0)" } ?? ""))
+            if let e = o?["error"]?.stringValue { print("  ! \(e)") }
+        }
     }
 }
 

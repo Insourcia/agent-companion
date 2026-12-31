@@ -57,11 +57,13 @@ struct OpenCommand: ParsableCommand {
         abstract: L("Focus the tab of a live session, otherwise resume it in a new iTerm tab."))
     @OptionGroup var ref: SessionRef
     @Option(name: .long, help: ArgumentHelp(L("Profile to resume in (claude-1, ~/.claude-2…): its copy is brought up to date first; a session running elsewhere is moved."))) var profile: String?
+    @Flag(name: .long, help: ArgumentHelp(L("Resume with its own account, model and effort, whatever agco use says."))) var asIs = false
     @OptionGroup var opts: JSONOption
 
     func run() throws {
         var p: [String: JSONValue] = ["id": .string(resolveForAction(ref)), "local_ok": true]
         if let profile { p["profile"] = .string(profile) }
+        if asIs { p["as_is"] = true }
         let r = daemonCall("sessions.open", .object(p))
         runHandoffs(r)
         if opts.json { printJSON(r); return }
@@ -95,7 +97,10 @@ struct SleepCommand: ParsableCommand {
         let r = daemonCall("sessions.sleep", .object(p))
         runHandoffs(r)
         if opts.json { printJSON(r); return }
-        for s in r["slept"]?.stringArray ?? [] { print(L(format: "💤 %@ asleep", String(s.prefix(8)))) }
+        for s in r["slept"]?.stringArray ?? [] {
+            print(L(format: "💤 %@ asleep", String(s.prefix(8))))
+            if let at = r["wake_at"]?[s]?.intValue { print("   ⏰ " + L(format: "Agent Companion reopens it for its wake-up scheduled at %@.", ScheduledWake.time(at))) }
+        }
         if let f = r["freed_bytes"]?.intValue, f > 0 { print(L(format: "memory freed: %@", humanBytes(f))) }
         for s in r["scheduled"]?.stringArray ?? [] { print(L(format: "💤 %@ will be put to sleep at the end of the current turn", String(s.prefix(8)))) }
         for k in r["skipped"]?.arrayValue ?? [] {
@@ -111,6 +116,7 @@ struct WakeCommand: ParsableCommand {
     @Flag(name: .long, help: ArgumentHelp(L("Forget the asleep state without resuming the session."))) var forget = false
     @Flag(name: .long, help: ArgumentHelp(L("Resume in this terminal rather than in a new tab (command typed by the app when putting to sleep)."))) var here = false
     @Option(name: .long, help: ArgumentHelp(L("Profile to resume in (claude-1, ~/.claude-2…): its copy is brought up to date first; a session running elsewhere is moved."))) var profile: String?
+    @Flag(name: .long, help: ArgumentHelp(L("Resume with its own account, model and effort, whatever agco use says."))) var asIs = false
     @OptionGroup var opts: JSONOption
 
     func run() throws {
@@ -123,6 +129,7 @@ struct WakeCommand: ParsableCommand {
         }
         var p: [String: JSONValue] = ["id": .string(resolveForAction(ref)), "local_ok": true]
         if let profile { p["profile"] = .string(profile) }
+        if asIs { p["as_is"] = true }
         let r = daemonCall("sessions.wake", .object(p))
         runHandoffs(r)
         if opts.json { printJSON(r); return }
@@ -131,14 +138,14 @@ struct WakeCommand: ParsableCommand {
 
     /// The daemon forgets the asleep state, then this process becomes `claude --resume`: same tab, same shell.
     func resumeHere() throws -> Never {
-        let r = daemonCall("sessions.wake_here", ["id": .string(resolveForAction(ref))])
+        let r = daemonCall("sessions.wake_here", ["id": .string(resolveForAction(ref)), "as_is": .bool(asIs)])
         guard let id = r["session"]?.stringValue, let dir = r["config_dir"]?.stringValue else { fail(L("incomplete daemon response"), code: Exit.error) }
         if let cwd = r["cwd"]?.stringValue, !FileManager.default.changeCurrentDirectoryPath(cwd) {
             fail(L(format: "folder %@ not accessible", cwd), code: Exit.error)
         }
         if getenv("CLAUDE_CLIENT_PRESENCE_FILE") == nil { setenv("CLAUDE_CLIENT_PRESENCE_FILE", AgtPaths().presenceFile.path, 1) }
-        let model = r["model"]?.stringValue.map { ["--model", $0] } ?? []
-        ProfileLaunchExecutor.exec(configDir: dir, arguments: ["--resume", id] + model)
+        let options = CurrentSetup.options(model: r["model"]?.stringValue, effort: r["effort"]?.stringValue)
+        ProfileLaunchExecutor.exec(configDir: dir, arguments: ["--resume", id] + options)
     }
 }
 

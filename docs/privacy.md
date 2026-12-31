@@ -14,7 +14,7 @@ The app reads data only from the profiles you choose to follow (Settings › Pro
 | Claude Code settings | `<profile>/settings.json` | Statusline, hooks, declared MCP servers |
 | Processes | the macOS process table | Memory and activity of live sessions. For processes adopted by launchd: their command line and the variables Claude Code sets (`CLAUDECODE`, `CLAUDE_CODE_SESSION_ID`, `CLAUDE_PID`), to find what closed sessions left running |
 | Terminal tabs | iTerm2 or Terminal, through AppleScript | Going to the tab of a session, only with your macOS authorization |
-| opencode sessions | `~/.local/share/opencode/opencode.db`, read-only, if it exists | List, search, cost, resume command |
+| opencode sessions | `~/.local/share/opencode/opencode.db`, read-only, if it exists | List, search, cost, resume command, open sessions |
 | Claude Code's token | the macOS keychain | Reading usage limits, on by default. Turn it off in Settings › Profiles |
 
 No transcript is modified, with one exception: when you move a session that went on separately in two profiles, its two copies are joined into one conversation. The originals are kept for up to 7 days in the app's folder.
@@ -52,6 +52,7 @@ Usage readings go to Anthropic as soon as you follow a profile, the update check
 | Setting | Recipient | What is sent |
 |---|---|---|
 | LLM engine (titles, logs, analyses) | The provider you chose: `claude -p` (your Claude subscription), the Anthropic API, OpenRouter, or an OpenAI-compatible server (local or remote) | Excerpts of the session being analyzed. Background tasks are off by default, and an on-demand analysis is only sent when you click |
+| Opening the 5-hour window (Quotas, off by default) | Anthropic, through `claude -p` with your subscription | One word ("ok") after each reset of the window. Nothing about your sessions |
 | Search by the model | The same provider | Your question, the list of project folders, then the card (title, summary, first and last prompt) and three excerpts from each of about thirty candidate sessions. Only when you ask the model a question (the "Model" mode of the session search, `agco search --nl`) |
 | Notion destination | The Notion API | Title, summary, log and open points of the session you send |
 | Webhook (off by default) | The URL you enter in Settings › Integrations | Signed JSON events: session, project folder name, profile, states, quota numbers, bus sender name, failed task kind. Session titles only if you choose the `titles` level. Never prompts, messages or transcripts. Details in `docs/integrations.md` |

@@ -30,6 +30,7 @@ extension Services {
         if ProcessInfo.processInfo.environment["AGT_QUOTA_DISABLED"] == nil { svc.start() }
         registerQuotaMethods(d, svc)
         startLimits(d)
+        startWindowOpener(d, svc)
     }
 
     /// Alert title: read in a banner that stays a few seconds, so the figure and the window only.
@@ -116,8 +117,12 @@ extension Services {
         let outcomes = QuotaOutcomeCache.shared.get { try d.db.read { try QuotaQueries.outcomes($0) } }
         let now = Date()
         let resets = (try? d.db.read { try LimitResetReminder.read($0) }) ?? [:]
+        let openers = (try? d.db.read { try WindowOpener.read($0) }) ?? [:]
+        let loans = AccountLoanSecrets()
         let accounts = Dictionary(uniqueKeysWithValues: profiles.compactMap { p in p.accountUUID.map { (p.id, $0) } })
-        let advice = QuotaQueries.advice(current, labels: labels, accounts: accounts)
+        // Like the choice of a profile at launch: an old reading neither calls for a move nor makes a target.
+        let recent = current.filter { now.timeIntervalSince(Date(ms: $0.readAt)) <= QuotaForecast.oldAfter }
+        let advice = QuotaQueries.advice(recent, labels: labels, accounts: accounts)
         let emails = Dictionary((try? d.db.read { try Row.fetchAll($0, sql: "SELECT id, account_email FROM profiles") })?.compactMap { r -> (Int64, String)? in
             let e: String? = r["account_email"]; return e.map { (r["id"], $0) } } ?? [], uniquingKeysWith: { a, _ in a })
         return .array(profiles.map { p in
@@ -144,6 +149,9 @@ extension Services {
             if let c = current.first(where: { $0.profileID == p.id }) {
                 o["source"] = .string(c.source)
                 o["read_at"] = .int(c.readAt)
+                if !loans.isLoanProfile(configDir: p.configDir) {
+                    o["open_window"] = openWindowStatus(openers[WindowOpener.accountKey(profile: p.id, account: p.accountUUID)], windows: c.windows)
+                }
                 o["windows"] = .array(c.windows.map { w in
                     var x: [String: JSONValue] = ["window": .string(w.window), "utilization": .double(w.utilization)]
                     if let r = w.resetsAt { x["resets_at"] = .int(r) }

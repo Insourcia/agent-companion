@@ -10,6 +10,11 @@ public final class LiveService: @unchecked Sendable {
     var timer: DispatchSourceTimer?
     var lastSignature = ""
     var current: [LiveSession] = []
+    /// Open opencode sessions, never mixed with Claude Code's (`OpenCodeLive`).
+    var openCode: [OpenCodeLive.Open] = []
+    /// opencode's data folder, nil to leave opencode out.
+    public var openCodeDir: String?
+    var openCodeError: String?
     var currentTabs: [ITerm.Tab] = []
     /// List of the terminals' tabs, read through AppleScript on its own queue: the process scan (every
     /// 5 s, and `refreshNow` from requests) never waits for a slow terminal or a permission check.
@@ -38,6 +43,13 @@ public final class LiveService: @unchecked Sendable {
     public var onConfigDirsSeen: ((Set<String>) -> Void)?
     /// Sleeping sessions running again (resumed by hand or by `wake`).
     public var onWoke: (([String]) -> Void)?
+    /// Sessions their user has just closed (`CloseWatch`).
+    public var onClosed: (([LiveSession]) -> Void)?
+    var closeWatch = CloseWatch()
+    /// Closed ones not told yet: a scan that could not write its result tells them at the next one.
+    var closedToTell: [LiveSession] = []
+    /// Sessions whose tab was closed while their process runs on; guarded by `lock`.
+    var tabless: [LiveSession] = []
     /// Called after each refresh with the live sessions it found (outbound events, `EventHub`).
     public var onSnapshot: (([LiveSession]) -> Void)?
     var tick = 0
@@ -132,6 +144,31 @@ public final class LiveService: @unchecked Sendable {
         return a == 0 ? nil : a
     }
 
+    /// Open opencode session `id`: only its tab can be reached.
+    public func openCode(sessionID id: String) -> OpenCodeLive.Open? {
+        lock.lock(); defer { lock.unlock() }
+        return openCode.first { $0.session.id == id }
+    }
+
+    static func processKey(_ p: OpenCodeLive.Process) -> String { "\(p.pid):\(p.startSec)" }
+
+    /// opencode windows open in a terminal and the session each one shows.
+    func readOpenCode(_ table: [Processes.Info]) -> [OpenCodeLive.Open] {
+        guard let dir = openCodeDir else { return [] }
+        let found = OpenCodeLive.processes(table)
+        guard !found.isEmpty else { return [] }
+        let names = Dictionary(tabs().compactMap { t in t.tty.map { ($0, t.name) } }, uniquingKeysWith: { a, _ in a })
+        do {
+            let sessions = try OpenCodeLive.sessions(databasePath: OpenCode.databasePath(dataDir: dir))
+            openCodeError = nil
+            return OpenCodeLive.match(found, sessions: sessions) { names[$0] ?? nil }.filter { !isExcluded($0.session.directory) }
+        } catch {
+            // Busy for a moment: what the last scan found still holds for the processes that run.
+            if openCodeError != "\(error)" { AgtLog.shared.error("opencode, open sessions: \(error)"); openCodeError = "\(error)" }
+            return lock.withLock { openCode }.filter { found.contains($0.process) }
+        }
+    }
+
     static func processKey(_ s: LiveSession) -> String { "\(s.entry.pid):\(s.startSec)" }
 
     /// Rereads the tabs when the sessions' terminals have changed, or after 30 s; never two reads at once.
@@ -176,6 +213,11 @@ public final class LiveService: @unchecked Sendable {
             // Tabs named in `live_processes` follow on the next scan, right away if they changed.
             if changed || closedChanged { refreshSoon() }
         }
+    }
+
+    /// Session whose tab was closed and whose process still runs (Undo Close).
+    public func tabless(sessionID: String) -> LiveSession? {
+        lock.withLock { tabless.first { $0.entry.sessionId == sessionID } }
     }
 
     public func live(sessionID: String) -> LiveSession? {
@@ -225,7 +267,7 @@ public final class LiveService: @unchecked Sendable {
     public func session(inTerminal id: String) -> String? {
         lock.lock(); defer { lock.unlock() }
         guard let tty = currentTabs.first(where: { $0.id == id })?.tty else { return nil }
-        return current.first { $0.tty == tty }?.entry.sessionId
+        return current.first { $0.tty == tty }?.entry.sessionId ?? openCode.first { $0.process.tty == tty }?.session.id
     }
 
     /// Records the visit, only if a finished turn was waiting for it.
@@ -271,7 +313,9 @@ public final class LiveService: @unchecked Sendable {
 
     func refresh() {
         tick += 1
-        guard let profiles = try? db.read({ try ProfileRow.fetchAll($0).filter { $0.agent == "claude-code" } }) else { return }
+        guard let every = try? db.read({ try ProfileRow.fetchAll($0) }) else { return }
+        let profiles = every.filter { $0.agent == "claude-code" }
+        let openCodeProfile = every.first { $0.agent == OpenCode.agent && $0.enabled }?.id
         let table = Processes.all()
         let all = Registry.live(profiles: profiles, table: table)
         leftovers.observe(table: table, sessions: all)
@@ -281,19 +325,24 @@ public final class LiveService: @unchecked Sendable {
         }) ?? []
         Self.overlayHooks(&live, Dictionary(hookStates.map { ($0.sessionID, $0) }, uniquingKeysWith: { a, _ in a }))
         let now = nowMs()
-        scheduleTabsIfNeeded(ttyKey: live.compactMap(\.tty).sorted().joined(separator: ","), now: now)
+        var windows = openCodeProfile == nil ? [] : readOpenCode(table)
+        scheduleTabsIfNeeded(ttyKey: (live.compactMap(\.tty) + windows.map(\.process.tty)).sorted().joined(separator: ","), now: now)
         // A session whose tab was closed is not live for anyone: iTerm keeps its process for the undo-close timeout.
         // Still counted in the Performance view, since it still holds its memory.
         lock.lock()
-        scanned = live.map { (Self.processKey($0), $0.tty) }
+        scanned = live.map { (Self.processKey($0), $0.tty) } + windows.map { (Self.processKey($0.process), $0.process.tty) }
         let tabClosed = tabWatch.closed
         lock.unlock()
+        closedToTell += closeWatch.update(running: live, tabClosed: tabClosed)
         let orphans = live.filter { tabClosed.contains(Self.processKey($0)) }
         if !orphans.isEmpty { live.removeAll { tabClosed.contains(Self.processKey($0)) } }
+        windows.removeAll { tabClosed.contains(Self.processKey($0.process)) }
         let tabs = self.tabs()
         let byTTY = Dictionary(tabs.compactMap { t in t.tty.map { ($0, t) } }, uniquingKeysWith: { a, _ in a })
         lock.lock()
         current = live
+        tabless = orphans
+        openCode = windows
         var seen: [String: (cpuMs: Int64, at: Int64, activeAt: Int64)] = [:]
         for s in live {
             let k = "\(s.entry.pid):\(s.startSec)"
@@ -313,6 +362,7 @@ public final class LiveService: @unchecked Sendable {
         if tick % 12 == 1 { onConfigDirsSeen?(Registry.configDirsInUse()) }
         let sig = live.map { "\($0.entry.pid):\($0.entry.sessionId):\($0.entry.status ?? ""):\($0.entry.waitingFor ?? ""):\($0.memory / 50_000_000):\($0.tty.flatMap { byTTY[$0]?.id } ?? "")" }
             .sorted().joined(separator: "|")
+            + windows.map { "|\($0.process.pid):\($0.session.id):\($0.status?.value ?? ""):\(byTTY[$0.process.tty]?.id ?? "")" }.joined()
         var woke: [String] = [], released = 0
         do {
             try db.write { db in
@@ -343,19 +393,31 @@ public final class LiveService: @unchecked Sendable {
                           cwd=COALESCE(sessions.cwd, excluded.cwd)
                         """, arguments: [s.entry.sessionId, projectID, s.entry.cwd.map(normalizeCwd), Int64(s.startSec) * 1000])
                 }
+                for w in windows {
+                    let p = w.process, tab = byTTY[p.tty], usage = Processes.usage(p.pid)
+                    try db.execute(sql: """
+                        INSERT OR REPLACE INTO live_processes(pid, proc_start, session_id, profile_id, status, tty, cwd,
+                          iterm_session_id, iterm_window, iterm_tab, rss_bytes, children_rss_bytes, cpu_time_ms, seen_at, status_since)
+                        VALUES(?,?,?,?,?,?,?,?,?,?,?,0,?,?,?)
+                        """, arguments: [p.pid, p.startSec, w.session.id, openCodeProfile, w.status?.value, p.tty, w.session.directory,
+                                         tab?.id, tab?.window, tab?.tab, usage?.footprint ?? 0, usage?.cpuMs ?? 0, now, w.status?.since])
+                }
                 try SessionEnds.record(db, before: running, now: now)
                 released = try SessionArchive.release(db)
                 // A sleeping session running again is no longer asleep. The 10 s delay covers
                 // the stop in progress (the state is written before the signal).
                 let asleep = try Row.fetchAll(db, sql: "SELECT session_id, slept_at FROM sleep_states")
+                // Closed by the user and kept for a wake-up: nothing of ours is stopping it, and Undo Close brings the
+                // same process back.
+                let kept = Set(try ScheduledWake.plans(db).filter { $0.closed == true }.map(\.session))
                 let liveIDs = Set(live.map(\.entry.sessionId))
                 for r in asleep {
                     let sid: String = r["session_id"]
                     let at: Int64 = r["slept_at"] ?? 0
                     if liveIDs.contains(sid), let s = live.first(where: { $0.entry.sessionId == sid }),
-                       Int64(s.startSec) * 1000 > at - 1000, now - at > 10_000 {
+                       kept.contains(sid) || (Int64(s.startSec) * 1000 > at - 1000 && now - at > 10_000) {
                         try db.execute(sql: "DELETE FROM sleep_states WHERE session_id=?", arguments: [sid])
-                        try SleepHistory.record(db, sessionID: sid, event: .wake, at: now)
+                        if !kept.contains(sid) { try SleepHistory.record(db, sessionID: sid, event: .wake, at: now) }
                         woke.append(sid)
                     }
                 }
@@ -369,6 +431,10 @@ public final class LiveService: @unchecked Sendable {
         if released > 0 { onChange?(["sessions"]) }
         if !woke.isEmpty { onWoke?(woke) }
         onSnapshot?(live)
+        if !closedToTell.isEmpty {
+            onClosed?(closedToTell)
+            closedToTell = []
+        }
         trackFocus(live)
         if now - perf.lastAt >= PerfSampler.interval {
             let forks = Set((try? db.read { try String.fetchAll($0, sql: "SELECT fork_id FROM ask_forks") }) ?? [])

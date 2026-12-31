@@ -15,7 +15,7 @@ extension Services {
     static func startLimits(_ d: Daemon) {
         let t = DispatchSource.makeTimerSource(queue: limitQueue)
         t.schedule(deadline: .now() + 30, repeating: 30)
-        t.setEventHandler { runLimitWakeups(d); remindLimitResets(d) }
+        t.setEventHandler { runLimitWakeups(d); remindLimitResets(d); offerEffortBack(d) }
         t.resume()
         limitTimer = t
         registerLimitMethods(d)
@@ -119,11 +119,14 @@ extension Services {
         }
         let m = try transfer.move(id, to: ref)
         cancelWake(d, session: id)
-        let o = try lifecycle.newTab(command: m.resume_command, ask: true, localOK: localOK)
+        // The account was chosen here; the model and the effort follow the current setup.
+        let t = lifecycle.conform(try lifecycle.target(id, configDir: try transfer.profile(ref).configDir), accountChosen: true)
+        let command = Lifecycle.resume(m.resume_command, model: t.model, effort: t.effort)
+        let o = try lifecycle.newTab(command: command, ask: true, localOK: localOK)
         lifecycle.clearSleep([id])
         AgtLog.shared.info("session \(id.prefix(8)) déplacée vers \(m.to) et reprise")
         var out = outcome(o)
-        out["to"] = .string(m.to); out["action"] = .string(m.action); out["resume_command"] = .string(m.resume_command)
+        out["to"] = .string(m.to); out["action"] = .string(m.action); out["resume_command"] = .string(command)
         return .object(out)
     }
 
@@ -138,13 +141,7 @@ extension Services {
         }
         var copyAction: String?
         if live.live(sessionID: id) == nil {
-            let state = try d.db.read { db in
-                try String.fetchOne(db, sql: """
-                    SELECT state FROM session_copies WHERE session_id=? AND profile_id=? AND is_subagent=0 AND state IS NOT 'gone'
-                    ORDER BY uuid_count DESC LIMIT 1
-                    """, arguments: [id, dest.id])
-            }
-            if state != "identical" { copyAction = try transfer.move(id, to: dest.configDir).action }
+            copyAction = try transfer.bring(id, to: dest)
         }
         let r = try lifecycle.wake(id, configDir: dest.configDir, ask: ask, localOK: localOK)
         AgtLog.shared.info("session \(id.prefix(8)) reprise dans \(dest.displayLabel)\(copyAction.map { " (\($0))" } ?? "")")
